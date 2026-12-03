@@ -42,7 +42,8 @@ def init(project, name):
         return (3, ["REFUS : vault déjà présent : " + vault])
     env = _git_env()
     if not os.path.isdir(os.path.join(project, ".git")):
-        subprocess.run(["git", "-C", project, "init", "-q"], env=env)
+        if subprocess.run(["git", "-C", project, "init", "-q"], env=env).returncode != 0:
+            return (4, ["ÉCHEC : git init dans " + project])
     today = datetime.date.today().isoformat()
     try:
         vault_new.create(project, name, today)
@@ -50,15 +51,12 @@ def init(project, name):
         return (3, ["REFUS : vault déjà présent : " + vault])
     with open(os.path.join(project, ".memoire"), "w", encoding="utf-8") as handle:
         handle.write("vault\n")
-    hooks_dir = os.path.join(project, ".sealwiki", "hooks")
-    os.makedirs(hooks_dir, exist_ok=True)
-    hook_path = os.path.join(hooks_dir, "pre-commit")
-    with open(hook_path, "w", encoding="utf-8") as handle:
-        handle.write("#!/bin/sh\nexec python3 \"" + os.path.join(BIN, "sealwiki.py")
-                     + "\" check --project \"" + project + "\"\n")
-    os.chmod(hook_path, 0o755)
-    subprocess.run(["git", "-C", project, "config", "core.hooksPath", ".sealwiki/hooks"], env=env)
-    return (0, ["INIT FAIT : " + vault + " (" + name + ")", "core.hooksPath -> .sealwiki/hooks"])
+    import hooks_chain  # existing git hooks are chained, git errors reported (2026-12-03)
+    own = "python3 \"" + os.path.join(BIN, "sealwiki.py") + "\" check --project \"" + project + "\""
+    code, lines = hooks_chain.install(project, own, env)
+    if code != 0:
+        return (code, lines)
+    return (0, ["INIT FAIT : " + vault + " (" + name + ")"] + lines)
 
 
 def check(project):
