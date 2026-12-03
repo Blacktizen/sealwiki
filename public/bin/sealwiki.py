@@ -51,6 +51,55 @@ def _commands(hooks, event):
     return out
 
 
+def _read_json(path):
+    """Return the JSON object at path, or None if the file is absent or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _stop_commands(doc):
+    """Return the commands under hooks.Stop of a settings document."""
+    if not isinstance(doc, dict):
+        return []
+    hooks = doc.get("hooks")
+    if not isinstance(hooks, dict):
+        return []
+    out = []
+    for group in hooks.get("Stop", []):
+        if not isinstance(group, dict):
+            continue
+        for item in group.get("hooks", []):
+            if isinstance(item, dict):
+                out.append(str(item.get("command", "")))
+    return out
+
+
+def _claude_installed(directory):
+    """True if Claude Code really has the sealwiki hooks installed for this project."""
+    home = os.path.expanduser("~")
+    user_settings = _read_json(os.path.join(home, ".claude", "settings.json"))
+    if user_settings is not None:
+        enabled = user_settings.get("enabledPlugins")
+        if isinstance(enabled, dict):
+            keys = [k for k, v in enabled.items()
+                    if isinstance(k, str) and k.startswith("sealwiki@") and v is True]
+            if keys:
+                installed = _read_json(os.path.join(home, ".claude", "plugins", "installed_plugins.json"))
+                plugins = installed.get("plugins") if installed is not None else None
+                if isinstance(plugins, dict) and any(k in plugins for k in keys):
+                    return True
+    for path in (os.path.join(home, ".claude", "settings.json"),
+                 os.path.join(directory, ".claude", "settings.json"),
+                 os.path.join(directory, ".claude", "settings.local.json")):
+        if any("r1_guard.py" in c for c in _stop_commands(_read_json(path))):
+            return True
+    return False
+
+
 def _vault_fix(directory):
     return ("python3 " + os.path.join(BIN, "vault_new.py") + " --root " + os.path.abspath(directory)
             + " --name " + os.path.basename(os.path.abspath(directory)))
@@ -66,6 +115,9 @@ def _locate(directory):
 
 
 def _check_r1(directory):
+    if not _claude_installed(directory):
+        return ("ROUGE", "R1", "crochets non installés dans Claude Code",
+                "claude plugin install sealwiki@sealwiki")
     hooks = None
     try:
         hooks = _load_hooks()
@@ -120,7 +172,10 @@ def _check_vault(directory):
     root, vault, has_log = _locate(directory)
     if not has_log:
         return ("ROUGE", "vault", "pas de vault avec log.md", _vault_fix(directory))
-    return ("VERT", "vault", vault, "")
+    detail = vault
+    if root != os.path.abspath(directory):
+        detail += " (trouvé dans un parent, hors du dossier courant : " + root + ")"
+    return ("VERT", "vault", detail, "")
 
 
 def _check_manques(directory):
@@ -277,17 +332,26 @@ def main(argv=None):
 
 
 def _run_autotest():
-    """Five proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
+    """Ten proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
+    SETTINGS_PLUGIN = '{"enabledPlugins": {"sealwiki@sealwiki": true}}'
+    INSTALLED_PLUGINS = ('{"version": 2, "plugins": {"sealwiki@sealwiki": '
+                         '[{"scope": "user", "installPath": "/x", "version": "0.1.0"}]}}')
+    SETTINGS_PROJECT = ('{"hooks": {"Stop": [{"hooks": [{"type": "command", '
+                        '"command": "python3 -I /x/r1_guard.py"}]}]}}')
     tmp = tempfile.mkdtemp()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["SEALWIKI_HOME"] = os.path.join(tmp, "home")
+    env["HOME"] = os.path.join(tmp, "home")
     env["PYTHONPYCACHEPREFIX"] = os.path.join(tmp, "pycache")
     me = os.path.abspath(__file__)
     failures = 0
 
     def run(args, stdin="", extra=None):
+        e = dict(env)
+        if extra:
+            e.update(extra)
         return subprocess.run([sys.executable, "-I", me] + args, capture_output=True, text=True,
-                              input=stdin, env=env, cwd=tmp)
+                              input=stdin, env=e, cwd=tmp)
 
     def report(index, ok, expected, got):
         nonlocal failures
@@ -296,6 +360,13 @@ def _run_autotest():
         print(("PASS" if ok else "FAIL") + " epreuve " + str(index) + " : attendu " + expected + ", obtenu " + got)
 
     try:
+        # the plugin fixtures make R1 VERT in the proofs that need a healthy project
+        os.makedirs(os.path.join(tmp, "home", ".claude", "plugins"), exist_ok=True)
+        with open(os.path.join(tmp, "home", ".claude", "settings.json"), "w", encoding="utf-8") as handle:
+            handle.write(SETTINGS_PLUGIN)
+        with open(os.path.join(tmp, "home", ".claude", "plugins", "installed_plugins.json"), "w", encoding="utf-8") as handle:
+            handle.write(INSTALLED_PLUGINS)
+
         proj = os.path.join(tmp, "PROJ")
         new = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj, "--name", "demo"],
                              capture_output=True, text=True, env=env, cwd=tmp)
@@ -365,6 +436,43 @@ def _run_autotest():
                   (r7b.returncode in (0, 1) and "CLÔTURE" in r7b.stdout)
         report(7, ok7, "code 3 avec pas de vault en stderr ; code 0 ou 1 avec CLÔTURE en stdout",
                "code " + str(r7a.returncode) + " stderr=" + repr(r7a.stderr) + " ; code " + str(r7b.returncode) + " stdout=" + repr(r7b.stdout))
+
+        # 8: an empty HOME gives the exact ROUGE R1 line; the two plugin fixtures give VERT.
+        home_empty = os.path.join(tmp, "home_empty")
+        os.makedirs(home_empty)
+        r = run(["doctor", "--project", proj], extra={"HOME": home_empty})
+        line8 = next((ln for ln in r.stdout.splitlines() if "R1" in ln), "")
+        rouge8 = line8 == ("ROUGE R1 : crochets non installés dans Claude Code. "
+                           "Pour corriger : claude plugin install sealwiki@sealwiki")
+        home_fix = os.path.join(tmp, "home_fix")
+        os.makedirs(os.path.join(home_fix, ".claude", "plugins"))
+        with open(os.path.join(home_fix, ".claude", "settings.json"), "w", encoding="utf-8") as handle:
+            handle.write(SETTINGS_PLUGIN)
+        with open(os.path.join(home_fix, ".claude", "plugins", "installed_plugins.json"), "w", encoding="utf-8") as handle:
+            handle.write(INSTALLED_PLUGINS)
+        r = run(["doctor", "--project", proj], extra={"HOME": home_fix})
+        vert8 = any(ln.startswith("VERT  R1") for ln in r.stdout.splitlines())
+        ok8 = rouge8 and vert8
+        report(8, ok8, "HOME vide : ROUGE R1 exact ; fixtures plugin : VERT R1",
+               "ROUGE=" + str(rouge8) + " VERT=" + str(vert8))
+
+        # 9: the project settings.json fixture with r1_guard.py on Stop installs the hooks, empty HOME.
+        proj9 = os.path.join(tmp, "PROJ9")
+        os.makedirs(os.path.join(proj9, ".claude"))
+        with open(os.path.join(proj9, ".claude", "settings.json"), "w", encoding="utf-8") as handle:
+            handle.write(SETTINGS_PROJECT)
+        r = run(["doctor", "--project", proj9], extra={"HOME": home_empty})
+        vert9 = any(ln.startswith("VERT  R1") for ln in r.stdout.splitlines())
+        report(9, vert9, "fixture hooks.Stop du projet : VERT R1", "VERT R1=" + str(vert9))
+
+        # 10: a vault found in a parent is announced on the VERT vault line.
+        sub10 = os.path.join(proj, "sous-dossier")
+        os.makedirs(sub10, exist_ok=True)
+        r = run(["doctor", "--project", sub10])
+        line10 = next((ln for ln in r.stdout.splitlines() if ln.startswith("VERT  vault")), "")
+        ok10 = (" (trouvé dans un parent, hors du dossier courant : " + proj + ")" in line10)
+        report(10, ok10, "VERT vault avec (trouvé dans un parent, hors du dossier courant : ...)",
+               "ligne=" + repr(line10))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return 0 if failures == 0 else 1
