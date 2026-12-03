@@ -14,12 +14,13 @@ import journal_guard
 
 ATTEST = ".reading.json"
 
-USAGE = "usage: reading_gate.py --vault DIR (--show | --attest FILE | --status) | --notice | --autotest"
+USAGE = "usage: reading_gate.py --vault DIR [--session ID] (--show | --attest FILE | --status) | --notice | --autotest"
 
 NOTICE = (
     "NAME      reading_gate.py - the vault's reading gate: shows the bearing lines of the required pages, attests a reading only when a restatement repeats every one of them, and, run as a check of the guard hook, refuses the first write into a vault that asks for a reading.\n"
     "READS     --vault: the REQUIRED-READING block of SCHEMA.md at the vault root and the pages it names, found by name anywhere in the vault except raw/; --attest: the restatement file.\n"
     "WRITES    <vault>/.reading.json: on a full restatement, or by the guard hook's check at the moment it refuses the first write. Never by hand. Exit 0 ok, 2 usage, 3 page missing or ambiguous, 4 lines missing, 5 unread or stale.\n"
+    "SESSION   --session ID binds an attestation to a session: --attest records it, --status --session ID answers 5 when the attestation names another session or none. An attestation whose time is older than 12 h answers 5 (STALE de plus de 12 h), with or without --session.\n"
     "EXAMPLE   python3 reading_gate.py --vault ~/projects/demo/vault --attest restatement.txt\n"
     "PITFALLS  2026-09-22 moving a page into a subfolder made the old gate refuse every write, its own repair included.\n"
     "          Pages are resolved by name; a moved page keeps the same fingerprint, so the attestation stays valid.\n"
@@ -71,7 +72,7 @@ def missing_lines(pages, restitution):
     return result
 
 
-def status(vault, pages):
+def status(vault, pages, session=None):
     """Check attestation state. Returns (exit_code, message)."""
     a = os.path.join(vault, ATTEST)
     if not os.path.exists(a):
@@ -81,9 +82,21 @@ def status(vault, pages):
             data = json.load(fh)
     except (OSError, json.JSONDecodeError):
         return (5, "UNREAD attestation unreadable")
-    if data.get("fingerprint") == page_rules.fingerprint(pages):
-        return (0, "READ attestation matches the pages")
-    return (5, "STALE pages changed since the attestation")
+    if data.get("fingerprint") != page_rules.fingerprint(pages):
+        return (5, "STALE pages changed since the attestation")
+    too_old = False
+    try:
+        attested_at = datetime.datetime.fromisoformat(data.get("time"))
+    except (TypeError, ValueError):
+        too_old = True
+    else:
+        if datetime.datetime.now() - attested_at > datetime.timedelta(hours=12):
+            too_old = True
+    if too_old:
+        return (5, "STALE attestation de plus de 12 h")
+    if session is not None and data.get("session") != session:
+        return (5, "STALE attestation d une autre session")
+    return (0, "READ attestation matches the pages")
 
 
 # --- the gate as a check of the guard hook (guard_checks.build runs check()) ---
@@ -127,7 +140,7 @@ def gated_vault(path, cwd):
     return gated_dir(os.path.dirname(absolute(path, cwd)))
 
 
-def attest_refusal(vault, pages):
+def attest_refusal(vault, pages, session=None):
     """Write the attestation of this refusal: the same fingerprint --status reads."""
     total = sum(len(page_rules.bearing_lines(t)) for _p, t in pages)
     payload = {
@@ -136,6 +149,8 @@ def attest_refusal(vault, pages):
         "lines": total,
         "attestation": "hook",
     }
+    if session is not None:
+        payload["session"] = session
     with open(os.path.join(vault, ATTEST), "w", encoding="utf-8") as fh:
         fh.write(json.dumps(payload))
     return total
@@ -206,7 +221,7 @@ def _attest_rendered(vault, pages, ctx):
     In observe mode the refusal becomes an allow: no restitution reaches the
     assistant, so attesting it would let the next write pass without a reading."""
     if isinstance(ctx, dict) and ctx.get("mode") == "active":
-        attest_refusal(vault, pages)
+        attest_refusal(vault, pages, session=ctx.get("session_id"))
 
 
 def check(tool_name, tool_input, config, ctx):
@@ -293,7 +308,7 @@ def check(tool_name, tool_input, config, ctx):
 
 
 def _run_autotest():
-    """Execute five proofs as subprocess invocations and report PASS/FAIL."""
+    """Execute ten proofs as subprocess invocations and report PASS/FAIL."""
     script = os.path.abspath(__file__)
     all_pass = True
 
@@ -443,6 +458,113 @@ def _run_autotest():
     finally:
         shutil.rmtree(V, ignore_errors=True)
 
+    def full_restitution(v):
+        """Fixture: the --show output without the lines starting by PAGE or FINGERPRINT."""
+        code, out = run("--vault", v, "--show")
+        kept = [l for l in out.split("\n") if l and not l.startswith("PAGE ") and not l.startswith("FINGERPRINT ")]
+        return "\n".join(kept) + "\n"
+
+    # Proof 6: --attest full restitution --session s1, then --status --session s1
+    V = tempfile.mkdtemp()
+    F = os.path.join(V, "rest.txt")
+    try:
+        make(V)
+        with open(F, "w", encoding="utf-8") as fh:
+            fh.write(full_restitution(V))
+        code, out = run("--vault", V, "--attest", F, "--session", "s1")
+        ok = code == 0
+        if ok:
+            with open(os.path.join(V, ATTEST), "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            ok = data.get("session") == "s1"
+        if ok:
+            code2, out2 = run("--vault", V, "--session", "s1", "--status")
+            ok = code2 == 0
+        if ok:
+            print("PASS proof 6: --attest --session s1 exit 0, .reading.json session s1, --status --session s1 exit 0")
+        else:
+            print("FAIL proof 6: expected (0, session s1 in .reading.json, 0), got ({}, {!r})".format(code, out))
+            all_pass = False
+    finally:
+        shutil.rmtree(V, ignore_errors=True)
+
+    # Proof 7: --status --session s2 on an attestation bound to s1
+    V = tempfile.mkdtemp()
+    F = os.path.join(V, "rest.txt")
+    try:
+        make(V)
+        with open(F, "w", encoding="utf-8") as fh:
+            fh.write(full_restitution(V))
+        run("--vault", V, "--attest", F, "--session", "s1")
+        code, out = run("--vault", V, "--status", "--session", "s2")
+        ok = code == 5 and "session" in out
+        if ok:
+            print("PASS proof 7: --status --session s2 exit 5, message names session")
+        else:
+            print("FAIL proof 7: expected (5, message with 'session'), got ({}, {!r})".format(code, out))
+            all_pass = False
+    finally:
+        shutil.rmtree(V, ignore_errors=True)
+
+    # Proof 8: --status without --session on a session-bound attestation
+    V = tempfile.mkdtemp()
+    F = os.path.join(V, "rest.txt")
+    try:
+        make(V)
+        with open(F, "w", encoding="utf-8") as fh:
+            fh.write(full_restitution(V))
+        run("--vault", V, "--attest", F, "--session", "s1")
+        code, out = run("--vault", V, "--status")
+        ok = code == 0
+        if ok:
+            print("PASS proof 8: --status without --session exit 0 on a session-bound attestation")
+        else:
+            print("FAIL proof 8: expected (0), got ({}, {!r})".format(code, out))
+            all_pass = False
+    finally:
+        shutil.rmtree(V, ignore_errors=True)
+
+    # Proof 9: attestation aged 13 h -> --status 5
+    V = tempfile.mkdtemp()
+    F = os.path.join(V, "rest.txt")
+    try:
+        make(V)
+        with open(F, "w", encoding="utf-8") as fh:
+            fh.write(full_restitution(V))
+        run("--vault", V, "--attest", F)
+        a = os.path.join(V, ATTEST)
+        with open(a, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["time"] = (datetime.datetime.now() - datetime.timedelta(hours=13)).isoformat(timespec="seconds")
+        with open(a, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(data))
+        code, out = run("--vault", V, "--status")
+        ok = code == 5 and "12 h" in out
+        if ok:
+            print("PASS proof 9: aged attestation -> --status exit 5, message names 12 h")
+        else:
+            print("FAIL proof 9: expected (5, message with '12 h'), got ({}, {!r})".format(code, out))
+            all_pass = False
+    finally:
+        shutil.rmtree(V, ignore_errors=True)
+
+    # Proof 10: empty restitution -> 4
+    V = tempfile.mkdtemp()
+    F = os.path.join(V, "rest.txt")
+    try:
+        make(V)
+        with open(F, "w", encoding="utf-8") as fh:
+            fh.write("")
+        code, out = run("--vault", V, "--attest", F)
+        ok = code == 4
+        if ok:
+            print("PASS proof 10: empty restitution exit 4")
+        else:
+            print("FAIL proof 10: expected 4, got ({}, {!r})".format(code, out))
+            all_pass = False
+    finally:
+        shutil.rmtree(V, ignore_errors=True)
+
     sys.exit(0 if all_pass else 1)
 
 
@@ -460,6 +582,7 @@ def main():
     vault = None
     mode = None
     attest_file = None
+    session = None
     i = 0
     while i < len(args):
         if args[i] == "--vault":
@@ -479,6 +602,12 @@ def main():
             mode = "attest"
         elif args[i] == "--status":
             mode = "status"
+        elif args[i] == "--session":
+            i += 1
+            if i >= len(args):
+                sys.stdout.write(USAGE + "\n")
+                sys.exit(2)
+            session = args[i]
         else:
             sys.stdout.write(USAGE + "\n")
             sys.exit(2)
@@ -526,13 +655,15 @@ def main():
             "time": datetime.datetime.now().isoformat(timespec="seconds"),
             "lines": total,
         }
+        if session is not None:
+            payload["session"] = session
         with open(os.path.join(vault, ATTEST), "w", encoding="utf-8") as fh:
             fh.write(json.dumps(payload))
         sys.stdout.write("ATTESTED " + str(total) + " bearing lines\n")
         sys.exit(0)
 
     if mode == "status":
-        code, message = status(vault, pages)
+        code, message = status(vault, pages, session)
         sys.stdout.write(message + "\n")
         sys.exit(code)
 
