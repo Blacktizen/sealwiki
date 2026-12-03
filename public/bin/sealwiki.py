@@ -29,14 +29,14 @@ NO_PROJECT = ("sealwiki : le dossier %s n'appartient à aucun projet connu (aucu
 USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] | version | modules | --notice | --autotest"
 
 NOTICE = (
-    "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints five VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture.\n"
+    "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints six VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture, garde-fous.\n"
     "READS     hooks/hooks.json, public/bin/r1_guard.py, $SEALWIKI_HOME (default ~/.sealwiki)/preferences.json, <project>/vault/log.md, <project>/.sealwiki/manques.jsonl and point.json; with --hook the SessionStart JSON on stdin.\n"
-    "WRITES    five lines on stdout (exit 0 when all VERT, else 1); with --hook one JSON line {systemMessage} and always exit 0, nothing when the folder has no project. Usage on stderr, exit 2.\n"
+    "WRITES    six lines on stdout (exit 0 when all VERT, else 1); with --hook one JSON line {systemMessage} and always exit 0; outside a project a one-line guard summary (systemMessage) and the new-or-existing question. Usage on stderr, exit 2.\n"
     "EXAMPLE   python3 sealwiki.py doctor --project ~/projects/demo\n"
     "PITFALLS  2026-12-03 a guard unplugged from hooks.json looked healthy because nothing ran it; doctor reads the wiring itself, and each ROUGE line says how to fix it.\n"
 )
 
-NAMES = ("R1", "R2 chaîne", "vault", "manques", "dernière clôture")
+NAMES = ("R1", "R2 chaîne", "vault", "manques", "dernière clôture", "garde-fous")
 
 
 def _home():
@@ -273,7 +273,21 @@ def _check_close(directory):
     return ("VERT", "dernière clôture", str(ts), "")
 
 
-CHECKS = (_check_r1, _check_r2, _check_vault, _check_manques, _check_close)
+def _guard_states():
+    import guards_report  # every guard of hooks.json, one VERT/ROUGE each (2026-12-03)
+    try:
+        hooks = {"hooks": _load_hooks()}  # guard_states takes the whole hooks.json document
+    except Exception:
+        hooks = None
+    return guards_report, guards_report.guard_states(hooks)
+
+
+def _check_guards(directory):
+    module, states = _guard_states()
+    return module.summary(states)
+
+
+CHECKS = (_check_r1, _check_r2, _check_vault, _check_manques, _check_close, _check_guards)
 
 
 def doctor_lines(directory):
@@ -302,7 +316,9 @@ def _doctor_hook():
             return 0
         import r1_rules
         if not r1_rules.project_root(cwd):
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)}}, ensure_ascii=False))
+            module, states = _guard_states()  # visible to the user even outside a project (2026-12-03)
+            print(json.dumps({"systemMessage": module.startup_line(states) + " Aucun projet ouvert ici.",
+                              "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)}}, ensure_ascii=False))
             return 0
         lines, _ = doctor_lines(cwd)
         print(json.dumps({"systemMessage": "sealwiki doctor\n" + "\n".join(lines)}, ensure_ascii=False))
@@ -466,11 +482,11 @@ def _run_autotest():
         subprocess.run([sys.executable, "-I", os.path.join(BIN, "close_cmd.py"), "--vault", os.path.join(proj, "vault")],
                        capture_output=True, text=True, env=env, cwd=tmp)
 
-        # 1: a healthy project gives five VERT lines and exit 0.
+        # 1: a healthy project gives six VERT lines (garde-fous since 2026-12-03) and exit 0.
         r = run(["doctor", "--project", proj])
         n_green = sum(1 for ln in r.stdout.splitlines() if ln.startswith("VERT"))
-        report(1, new.returncode == 0 and r.returncode == 0 and n_green == 5,
-               "code 0 et 5 VERT", "code " + str(r.returncode) + " et " + str(n_green) + " VERT")
+        report(1, new.returncode == 0 and r.returncode == 0 and n_green == 6,
+               "code 0 et 6 VERT", "code " + str(r.returncode) + " et " + str(n_green) + " VERT")
 
         # 2: a folder without a project gives exit 1 and a ROUGE vault line.
         empty = os.path.join(tmp, "VIDE")
