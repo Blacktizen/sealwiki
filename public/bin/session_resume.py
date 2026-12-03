@@ -15,16 +15,56 @@ import resume_cmd
 NOTICE = (
     "NAME      session_resume.py - SessionStart hook: when the folder has a vault, injects the resume (journal entries by title, open todos, pages to reread) into additionalContext.\n"
     "READS     stdin hook JSON (cwd); cwd/vault through resume_cmd._build_resume_lines (overview.md, todo.md, log.md, SCHEMA.md). Never the vault of the last mounted project.\n"
-    "WRITES    nothing: one JSON object on stdout (hookSpecificOutput.additionalContext), capped at 5000 characters; past the cap, pointers to the vault files replace the text. Nothing when cwd has no vault. Exit 0 in every case; an exception prints one line on stderr and injects nothing.\n"
-    "EXAMPLE   echo '{\"cwd\": \"~/projects/demo\"}' | python3 session_resume.py\n"
-    "PITFALLS  2026-11-14 the resume was a manual command only, so a new session started from memory of the last one; the hook injects it at startup, capped so the whole additionalContext of the SessionStart hooks stays under 6000 characters.\n"
+    "WRITES    nothing: one JSON object on stdout (hookSpecificOutput.additionalContext) holding one PART of the resume. The resume is cut into at most 3 parts of 9500 characters (Claude Code caps each additionalContext at 10000); --part N prints part N (N = 1, 2 or 3; default 1), nothing when part N does not exist; when there is more than one part, each part starts with the line '[reprise <N>/<total>]'. Past RESUME_LIMIT (3 x 9500), pointers to the vault files replace the text; the fallback shrinks until the resume fits in 3 parts, so no tail is lost. Nothing when cwd has no vault. Exit 0 in every case; an exception prints one line on stderr and injects nothing.\n"
+    "EXAMPLE   echo '{\"cwd\": \"~/projects/demo\"}' | python3 session_resume.py --part 2\n"
+    "PITFALLS  2026-11-14 the resume was a manual command only, so a new session started from memory of the last one; the hook injects it at startup.\n"
+    "          2026-12-03 Claude Code caps each additionalContext at 10000 characters: one hook could only carry 5000 and dropped journal entries. hooks.json now runs this script three times, --part 1, --part 2, --part 3, so the resume reaches 3 x 9500 characters.\n"
     "          2026-11-14 resume_cmd falls back to the vault recorded by the last mount; this hook never does: it reads only cwd/vault, so a folder without a vault gets no resume.\n"
+    "          When the log chain is broken, part 1 carries only the two REPRISE BLOQUÉE lines; parts 2 and 3 print nothing.\n"
 )
 
-RESUME_LIMIT = 5000
+PART_LIMIT = 9500
+PARTS = 3
+RESUME_LIMIT = PART_LIMIT * PARTS
 # Room kept inside RESUME_LIMIT for the pointer block written at the end.
 POINTER_RESERVE = 200
 FULL_HANDOFF_LINE = "run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "resume_cmd.py") + " for the full handoff"
+CHAIN_BROKEN_TEXT = (
+    "REPRISE BLOQUÉE : la chaîne du journal est cassée, la reprise normale n'est pas injectée.\n"
+    "Pour corriger : python3 -m sealwiki check, puis reprendre log.md depuis git."
+)
+
+
+def parts(text):
+    """Split the resume text into chunks of at most PART_LIMIT characters,
+    cutting only between two lines. A line longer than PART_LIMIT is cut at
+    PART_LIMIT. Returns a list of chunks."""
+    chunks = []
+    current = []
+    current_len = 0  # len("\n".join(current))
+
+    def flush():
+        nonlocal current, current_len
+        if current:
+            chunks.append("\n".join(current))
+            current = []
+            current_len = 0
+
+    for line in text.split("\n"):
+        while len(line) > PART_LIMIT:
+            flush()
+            chunks.append(line[:PART_LIMIT])
+            line = line[PART_LIMIT:]
+        extra = len(line) if not current else 1 + len(line)
+        if current and current_len + extra > PART_LIMIT:
+            flush()
+            current.append(line)
+            current_len = len(line)
+        else:
+            current.append(line)
+            current_len += extra
+    flush()
+    return chunks
 
 
 def _split_resume_sections(lines):
@@ -57,7 +97,7 @@ def _journal_entry_blocks(body):
     return blocks
 
 
-def _fallback_resume(lines):
+def _fallback_resume(lines, budget=None):
     """Build the capped resume, in this order: the carrier lines (the session
     rules, the Log line), then the journal entries: the convention entries
     (titles holding "convention") first, then the other entries newest first.
@@ -65,6 +105,8 @@ def _fallback_resume(lines):
     last; the other entries are dropped first. Then open todos, then where we
     stand, then pointers to what did not fit. An entry is added whole or not
     at all, never cut mid-line."""
+    if budget is None:
+        budget = RESUME_LIMIT - POINTER_RESERVE
     head, sections = _split_resume_sections(lines)
     rules = recent = todos = stand = None
     for header, body in sections:
@@ -78,7 +120,6 @@ def _fallback_resume(lines):
             stand = body
 
     out = []
-    budget = RESUME_LIMIT - POINTER_RESERVE
 
     def add(line):
         if len("\n".join(out + [line])) <= budget:
@@ -170,20 +211,31 @@ def _fallback_resume(lines):
 
 def build_context(cwd):
     """Return the resume text for cwd, or None when cwd has no vault.
-    Past RESUME_LIMIT the text falls back progressively, never all or nothing."""
+    Past RESUME_LIMIT the text falls back progressively, never all or nothing.
+    When the log chain is broken, the text is the two REPRISE BLOQUÉE lines."""
     import vault_locate
     vault = vault_locate.resolve(cwd)[1]
     if not vault:
         return None
-    lines, _chain_ok = resume_cmd._build_resume_lines(vault, 5)
+    lines, chain_ok = resume_cmd._build_resume_lines(vault, 5)
+    if chain_ok is False:
+        return CHAIN_BROKEN_TEXT
     text = "\n".join(lines)
-    if len(text) <= RESUME_LIMIT:
+    if len(text) <= RESUME_LIMIT and len(parts(text)) <= PARTS:
         return text
-    return _fallback_resume(lines)
+    # The resume must fit in PARTS parts: shrink the fallback budget until
+    # the line-by-line cut yields at most PARTS chunks, so no tail is lost.
+    budget = RESUME_LIMIT - POINTER_RESERVE
+    while True:
+        text = _fallback_resume(lines, budget)
+        if len(parts(text)) <= PARTS or budget <= PART_LIMIT:
+            return text
+        budget -= PART_LIMIT // 10
 
 
-def run_hook():
-    """Read the SessionStart payload on stdin, print the hook JSON on stdout."""
+def run_hook(part):
+    """Read the SessionStart payload on stdin, print the hook JSON on stdout
+    with part N of the resume; print nothing when part N does not exist."""
     try:
         raw = sys.stdin.read()
         data = json.loads(raw)
@@ -197,10 +249,17 @@ def run_hook():
         context = build_context(cwd)
         if context is None:
             return 0
+        chunks = parts(context)
+        total = len(chunks)
+        if part < 1 or part > total:
+            return 0
+        text = chunks[part - 1]
+        if total > 1:
+            text = "[reprise %d/%d]\n" % (part, total) + text
         output_obj = {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": context,
+                "additionalContext": text,
             },
         }
         sys.stdout.write(json.dumps(output_obj))
@@ -240,10 +299,36 @@ def run_autotest():
         sansvault = os.path.join(base, "sansvault")
         os.makedirs(sansvault, exist_ok=True)
 
-        def hook_run(payload_text, cwd):
+        def hook_run(payload_text, cwd, part=None):
+            args = [sys.executable, script]
+            if part is not None:
+                args += ["--part", str(part)]
             return subprocess.run(
-                [sys.executable, script], input=payload_text, cwd=cwd, env=env,
+                args, input=payload_text, cwd=cwd, env=env,
                 capture_output=True, text=True, timeout=30)
+
+        def context_of(r):
+            try:
+                obj = json.loads(r.stdout)
+                specific = obj.get("hookSpecificOutput")
+                if not isinstance(specific, dict):
+                    return None
+                return specific.get("additionalContext")
+            except ValueError:
+                return None
+
+        def parts_concat(payload_text, cwd):
+            """Run --part 1..3, return (all rc 0, concatenated contexts)."""
+            concat = ""
+            ok = True
+            for p in range(1, PARTS + 1):
+                r = hook_run(payload_text, cwd, p)
+                if r.returncode != 0:
+                    ok = False
+                c = context_of(r)
+                if c:
+                    concat += c
+            return ok, concat
 
         # Test 1: vault folder -> hook JSON with the sealed title in additionalContext.
         r1 = hook_run(json.dumps({"hook_event_name": "SessionStart", "cwd": proj}), proj)
@@ -275,30 +360,26 @@ def run_autotest():
                             r2a.stdout[:40], r2b.stdout[:40], r2c.stdout[:40])))
 
         # Test 3: a resume past the cap -> carrier lines and the last entry
-        # kept, the tail of the overview omitted, pointers, cap respected.
-        long_line = "OVERVIEWLONGMARK " + ("filler word " * 30)
+        # kept, the tail of the overview omitted, pointers, cap respected
+        # across the three parts.
+        long_line = "OVERVIEWLONGMARK " + ("filler word " * 230)
         with open(os.path.join(vault, "overview.md"), "w", encoding="utf-8") as fh:
             fh.write("# demo - long overview\n")
             for i in range(20):
                 fh.write("overview line %d %s\n" % (i, long_line))
-        r3 = hook_run(json.dumps({"hook_event_name": "SessionStart", "cwd": proj}), proj)
-        context3 = ""
-        ok3 = r3.returncode == 0
-        if ok3:
-            try:
-                obj = json.loads(r3.stdout)
-                context3 = obj["hookSpecificOutput"]["additionalContext"]
-                ok3 = (FULL_HANDOFF_LINE in context3
-                       and "vault/overview.md" in context3
-                       and "Never edit an old log entry" in context3
-                       and "Picked sqlite" in context3
-                       and "overview line 19" not in context3
-                       and len(context3) < 6000)
-            except (ValueError, KeyError, TypeError):
-                ok3 = False
+        ok3, context3 = parts_concat(
+            json.dumps({"hook_event_name": "SessionStart", "cwd": proj}), proj)
+        ok3 = (ok3
+               and FULL_HANDOFF_LINE in context3
+               and "vault/overview.md" in context3
+               and "Never edit an old log entry" in context3
+               and "Picked sqlite" in context3
+               and "overview line 19" not in context3
+               and len(context3) < RESUME_LIMIT + PARTS * 20)
         results.append(("3 past the cap: carrier lines and last entry kept, "
-                        "overview tail omitted, pointers, under 6000", ok3,
-                        "rc=%d len=%d" % (r3.returncode, len(context3))))
+                        "overview tail omitted, pointers, under %d across the parts"
+                        % (RESUME_LIMIT + PARTS * 20), ok3,
+                        "len=%d" % len(context3)))
 
         # Test 4: --notice exits 0 with the notice.
         r4 = subprocess.run([sys.executable, script, "--notice"],
@@ -321,7 +402,7 @@ def run_autotest():
                 [sys.executable, os.path.join(bin_dir, "journal_add.py"),
                  "--vault", vault, "--title", "long decision %d" % n,
                  "--field", "Decision=long decision %d sealed" % n,
-                 "--field", "Why=" + ("filler text " * 120)],
+                 "--field", "Why=" + ("filler text " * 630)],
                 check=True, capture_output=True, env=env, timeout=30)
         subprocess.run(
             [sys.executable, os.path.join(bin_dir, "journal_add.py"),
@@ -329,25 +410,107 @@ def run_autotest():
              "--field", "Decision=last decision sealed",
              "--field", "Why=kept in the capped resume"],
             check=True, capture_output=True, env=env, timeout=30)
-        r5 = hook_run(json.dumps({"hook_event_name": "SessionStart", "cwd": proj}), proj)
-        context5 = ""
-        ok5 = r5.returncode == 0
-        if ok5:
-            try:
-                obj = json.loads(r5.stdout)
-                context5 = obj["hookSpecificOutput"]["additionalContext"]
-                ok5 = ("Never edit an old log entry" in context5
-                       and "LastDecision" in context5
-                       and "Conventions demo" in context5
-                       and "vault/log.md" in context5
-                       and FULL_HANDOFF_LINE in context5
-                       and len(context5) < 6000)
-            except (ValueError, KeyError, TypeError):
-                ok5 = False
+        ok5, context5 = parts_concat(
+            json.dumps({"hook_event_name": "SessionStart", "cwd": proj}), proj)
+        ok5 = (ok5
+               and "Never edit an old log entry" in context5
+               and "LastDecision" in context5
+               and "Conventions demo" in context5
+               and "vault/log.md" in context5
+               and FULL_HANDOFF_LINE in context5
+               and len(context5) < RESUME_LIMIT + PARTS * 20)
         results.append(("5 big resume: carrier lines, last entry and convention "
                         "entry present, log pointer for omitted entries, "
-                        "under 6000", ok5,
-                        "rc=%d len=%d" % (r5.returncode, len(context5))))
+                        "under %d across the parts" % (RESUME_LIMIT + PARTS * 20), ok5,
+                        "len=%d" % len(context5)))
+
+        # Test 6: big vault fixture -> parts 1 and 2 non empty, each under
+        # 10000 characters, the five witnesses present in the concatenation.
+        proj2 = os.path.join(base, "proj2")
+        vault2 = os.path.join(proj2, "vault")
+        subprocess.run(
+            [sys.executable, os.path.join(bin_dir, "vault_new.py"),
+             "--root", proj2, "--name", "gros", "--today", "2026-12-03"],
+            check=True, capture_output=True, env=env, timeout=30)
+        for i in range(1, 6):
+            subprocess.run(
+                [sys.executable, os.path.join(bin_dir, "journal_add.py"),
+                 "--vault", vault2, "--title", "e%d" % i,
+                 "--field", "Décision=temoin%d " % i + ("mot%d " % i) * 600],
+                check=True, capture_output=True, env=env, timeout=30)
+        payload2 = json.dumps({"hook_event_name": "SessionStart", "cwd": proj2})
+        r6a = hook_run(payload2, proj2, 1)
+        r6b = hook_run(payload2, proj2, 2)
+        c6a = context_of(r6a) or ""
+        c6b = context_of(r6b) or ""
+        ok6 = (r6a.returncode == 0 and r6b.returncode == 0
+               and c6a != "" and c6b != ""
+               and len(c6a) <= 10000 and len(c6b) <= 10000
+               and all("temoin%d" % i in c6a + c6b for i in range(1, 6)))
+        results.append(("6 big vault: parts 1 and 2 non empty, each under 10000, "
+                        "the 5 witnesses in the concatenation", ok6,
+                        "rc=%d/%d len=%d/%d" % (
+                            r6a.returncode, r6b.returncode, len(c6a), len(c6b))))
+
+        # Test 7: a brand new vault -> part 2 prints nothing.
+        proj3 = os.path.join(base, "proj3")
+        vault3 = os.path.join(proj3, "vault")
+        subprocess.run(
+            [sys.executable, os.path.join(bin_dir, "vault_new.py"),
+             "--root", proj3, "--name", "neuf", "--today", "2026-12-03"],
+            check=True, capture_output=True, env=env, timeout=30)
+        payload3 = json.dumps({"hook_event_name": "SessionStart", "cwd": proj3})
+        r7 = hook_run(payload3, proj3, 2)
+        ok7 = r7.returncode == 0 and r7.stdout == ""
+        results.append(("7 new vault: part 2 prints nothing", ok7,
+                        "rc=%d out=%r" % (r7.returncode, r7.stdout[:40])))
+
+        # Test 8: broken chain -> part 1 carries REPRISE BLOQUÉE, part 2 nothing.
+        log_path = os.path.join(vault3, "log.md")
+        with open(log_path, "r", encoding="utf-8") as fh:
+            log_text = fh.read()
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write(log_text.replace("vault created by vault_new.py",
+                                      "vault created by hand"))
+        r8a = hook_run(payload3, proj3, 1)
+        r8b = hook_run(payload3, proj3, 2)
+        c8 = context_of(r8a) or ""
+        ok8 = (r8a.returncode == 0 and "REPRISE BLOQUÉE" in c8
+               and r8b.returncode == 0 and r8b.stdout == "")
+        results.append(("8 broken chain: part 1 carries REPRISE BLOQUÉE, "
+                        "part 2 prints nothing", ok8,
+                        "rc=%d/%d out=%r" % (
+                            r8a.returncode, r8b.returncode, r8b.stdout[:40])))
+
+        # Test 9: no --part prints the same output as --part 1.
+        payload1 = json.dumps({"hook_event_name": "SessionStart", "cwd": proj})
+        r9a = hook_run(payload1, proj)
+        r9b = hook_run(payload1, proj, 1)
+        ok9 = (r9a.returncode == 0 and r9b.returncode == 0
+               and r9a.stdout != "" and r9a.stdout == r9b.stdout)
+        results.append(("9 without --part: output equal to --part 1", ok9,
+                        "rc=%d/%d equal=%s len=%d" % (
+                            r9a.returncode, r9b.returncode,
+                            r9a.stdout == r9b.stdout, len(r9a.stdout))))
+
+        # Test 10: parts() on a 25000-character text made of 100-character
+        # lines -> 3 chunks, none above PART_LIMIT.
+        code = ("import sys, json; sys.path.insert(0, %r); import session_resume; "
+                "text = ('x' * 99 + '\\n') * 250; "
+                "print(json.dumps([len(c) for c in session_resume.parts(text)]))"
+                % bin_dir)
+        r10 = subprocess.run([sys.executable, "-I", "-c", code],
+                             capture_output=True, text=True, env=env, timeout=30)
+        lengths = []
+        try:
+            lengths = json.loads(r10.stdout)
+        except ValueError:
+            pass
+        ok10 = (r10.returncode == 0 and len(lengths) == 3
+                and all(n <= PART_LIMIT for n in lengths))
+        results.append(("10 parts() on 25000 chars in 100-char lines: 3 chunks, "
+                        "none above %d" % PART_LIMIT, ok10,
+                        "rc=%d lengths=%r" % (r10.returncode, lengths)))
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
@@ -358,7 +521,7 @@ def run_autotest():
         else:
             print("FAIL " + desc + " | " + detail)
             all_pass = False
-    print("AUTOTEST %d/5" % (5 if all_pass else sum(1 for _d, p, _x in results if p)))
+    print("AUTOTEST %d/10" % (10 if all_pass else sum(1 for _d, p, _x in results if p)))
     return 0 if all_pass else 1
 
 
@@ -368,8 +531,15 @@ def main(argv):
         return 0
     if argv == ["--autotest"]:
         return run_autotest()
-    # Hook mode: any other argument set still runs the hook, which exits 0.
-    return run_hook()
+    # Hook mode: --part N picks the part; any other argument set still runs
+    # the hook as part 1, which exits 0.
+    part = 1
+    if len(argv) == 2 and argv[0] == "--part":
+        try:
+            part = int(argv[1])
+        except ValueError:
+            return 0
+    return run_hook(part)
 
 
 if __name__ == "__main__":

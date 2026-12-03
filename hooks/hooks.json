@@ -6,7 +6,9 @@
           { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/verrou.py\" start" },
           { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/sealwiki.py\" doctor --hook" },
           { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_log.py\"" },
-          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_resume.py\"" }
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_resume.py\" --part 1" },
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_resume.py\" --part 2" },
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_resume.py\" --part 3" }
         ]
       }
     ],
