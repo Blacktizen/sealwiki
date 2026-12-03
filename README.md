@@ -25,7 +25,7 @@ python3 ~/sealwiki/public/bin/sealwiki.py init --name mon-projet
 python3 ~/sealwiki/public/bin/sealwiki.py doctor
 ```
 
-`init` crée `vault/` (journal scellé, `overview.md`, `todo.md`…), le fichier `.memoire` qui désigne
+`sealwiki init` crée `vault/` (journal scellé, `overview.md`, `todo.md`…), le fichier `.memoire` qui désigne
 le vault, et un crochet git `pre-commit` qui refuse un commit quand la chaîne du journal est cassée.
 Les crochets git que le projet avait déjà (`.git/hooks/`, Husky, Lefthook…) sont chaînés et
 continuent de tourner. Un projet qui a déjà un vault est refusé : rien n'est écrasé. `doctor` doit
