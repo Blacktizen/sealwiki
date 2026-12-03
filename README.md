@@ -7,7 +7,14 @@ seulement, aucune dépendance, aucun réseau.
 
 ## Installation
 
-Une commande dans Claude Code, depuis un clone local du dépôt :
+Dans Claude Code, depuis GitHub :
+
+```
+/plugin marketplace add Blacktizen/sealwiki
+/plugin install sealwiki@sealwiki
+```
+
+Ou depuis un clone local du dépôt :
 
 ```
 /plugin marketplace add /chemin/vers/sealwiki
@@ -54,7 +61,14 @@ sealwiki is a Markdown + Git project memory for Claude Code: a SHA-256 sealed ap
 an end-of-turn check that every state-changing action left an entry, a resume injected at session
 start, and a verifiable close. Python 3.10+ standard library only, no network.
 
-Install from a local clone, inside Claude Code:
+Inside Claude Code, from GitHub:
+
+```
+/plugin marketplace add Blacktizen/sealwiki
+/plugin install sealwiki@sealwiki
+```
+
+Or from a local clone:
 
 ```
 /plugin marketplace add /path/to/sealwiki
