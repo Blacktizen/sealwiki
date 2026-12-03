@@ -81,11 +81,14 @@ def build(payload, now, vault, transcript_lines):
         full = json.dumps(payload.get("tool_input", {}), ensure_ascii=False)
         entry["input"] = full[:INPUT_LIMIT]
         entry["input_sha256"] = hashlib.sha256(full.encode("utf-8")).hexdigest()
-    elif name == "PostToolUse":
+    elif name in ("PostToolUse", "PostToolUseFailure"):
+        # 2026-12-03: a failed call may have changed a state first (git commit && false): it ends the call too
         entry["event"] = "tool_after"
         entry["tool"] = payload.get("tool_name", "")
         entry["id"] = payload.get("tool_use_id", "")
-        response = payload.get("tool_response", "")
+        if name == "PostToolUseFailure":
+            entry["failed"] = True
+        response = payload.get("tool_response", payload.get("error", ""))
         if not isinstance(response, str):
             response = json.dumps(response, ensure_ascii=False)
         entry["response"] = response[:RESPONSE_LIMIT]

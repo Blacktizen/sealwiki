@@ -116,10 +116,8 @@ def command_repo(command, cwd):
 
 
 def executed_commands(entries):
-    done = set()
-    for entry in entries:
-        if entry.get("event") == "tool_after":
-            done.add(entry.get("id"))
+    import call_outcome
+    done = call_outcome.finished_ids(entries)
     result = []
     for entry in entries:
         if entry.get("event") == "tool_before" and entry.get("tool") == "Bash" and entry.get("id") in done:
@@ -178,11 +176,9 @@ def counts_as_write(path, cwd):
 
 def executed_calls(entries):
     """In log order: (entry, "bash", command) and (entry, "write", absolute path) for finished calls."""
-    done = set()
-    for entry in entries:
-        if entry.get("event") == "tool_after":
-            done.add(entry.get("id"))
-    bash = {id(entry): command for entry, command in executed_commands(entries)}
+    import call_outcome
+    done = call_outcome.finished_ids(entries)
+    bash ={id(entry): command for entry, command in executed_commands(entries)}
     for entry in entries:
         if id(entry) in bash:
             yield entry, "bash", bash[id(entry)]
@@ -336,7 +332,8 @@ def _autotest():
         response = after_responses.get(entry_id, "")
         return bool(landed_in(response))
 
-    expected3 = [["git commit -m fix"], ["git commit -m fix"], ["git push"], [], ["git commit -m fix"], [], ["git commit -m fix"]]
+    # NOT_RUN: a lone call without tool_after is the last call, outcome unknown: counted since 2026-12-03
+    expected3 = [["git commit -m fix"], ["git commit -m fix"], ["git push"], ["git push"], ["git commit -m fix"], [], ["git commit -m fix"]]
     got3 = [
         missing_log(RUN_GESTURE),
         missing_log(GESTURE_THEN_LOG),

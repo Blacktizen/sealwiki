@@ -37,6 +37,14 @@
         ]
       }
     ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_log.py\"" }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

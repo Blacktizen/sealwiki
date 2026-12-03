@@ -532,7 +532,8 @@ def autotest():
             ev9 += wcall("w7", "Write", "", raw=cut)
             ev9 += [{"event": "tool_before", "tool": "Write", "id": "w8", "cwd": proj9, "input": json.dumps({"file_path": os.path.join(proj9, "pending.py")})}]
             got9 = r1_rules.missing_log(ev9, exempt)
-            exp9 = ["write: alpha.py, beta.py, gros.py"]
+            # pending.py: last call, no tool_after = outcome unknown, counted since 2026-12-03 (call_outcome.py)
+            exp9 = ["write: alpha.py, beta.py, gros.py, pending.py"]
             if got9 == exp9:
                 results.append(("PASS", "test9 Edit/Write one write gesture", repr(got9)))
             else:
