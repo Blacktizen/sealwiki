@@ -19,6 +19,7 @@ HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
 VERSION = "0.1.0"
 FORMAT_VERSION = 1
+API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
 
 NO_PROJECT = ("sealwiki : le dossier %s n'appartient à aucun projet connu (aucun vault trouvé). "
@@ -79,9 +80,13 @@ def _load_modules():
                 ignored.append((fname, "pas de run"))
                 continue
             name = meta["name"]
-            if meta.get("requires_format") != FORMAT_VERSION:
-                ignored.append((fname, "requires_format " + str(meta.get("requires_format"))
-                                + " different de " + str(FORMAT_VERSION)))
+            # 2026-12-03: a format range (format_min..format_max) or the old exact requires_format
+            lo, hi = meta.get("format_min", meta.get("requires_format")), meta.get("format_max", meta.get("requires_format"))
+            if not (isinstance(lo, int) and isinstance(hi, int) and lo <= FORMAT_VERSION <= hi):
+                ignored.append((fname, "format " + str(lo) + ".." + str(hi) + " hors de " + str(FORMAT_VERSION)))
+                continue
+            if str(meta.get("api_version", API_VERSION)).split(".")[0] != API_VERSION.split(".")[0]:
+                ignored.append((fname, "api_version " + str(meta.get("api_version")) + " incompatible avec " + API_VERSION))
                 continue
             if name in taken:
                 ignored.append((fname, "nom deja pris"))
@@ -333,7 +338,7 @@ def main(argv=None):
     if argv == ["--autotest"]:
         return _run_autotest()
     if argv and argv[0] == "version":
-        print("sealwiki " + VERSION + " (format " + str(FORMAT_VERSION) + ")")
+        print("sealwiki " + VERSION + " (format " + str(FORMAT_VERSION) + ", api " + API_VERSION + ")")
         return 0
     if argv and argv[0] == "modules":
         valid, ignored = _load_modules()
@@ -562,10 +567,10 @@ def _run_autotest():
         report(10, ok10, "VERT vault avec (trouvé dans un parent, hors du dossier courant : ...)",
                "ligne=" + repr(line10))
 
-        # 11: version prints exactly "sealwiki 0.1.0 (format 1)" and exits 0.
+        # 11: version prints exactly "sealwiki 0.1.0 (format 1, api 1.0)" and exits 0.
         r = run(["version"])
-        ok11 = r.returncode == 0 and r.stdout == "sealwiki 0.1.0 (format 1)\n"
-        report(11, ok11, "code 0 et stdout 'sealwiki 0.1.0 (format 1)'",
+        ok11 = r.returncode == 0 and r.stdout == "sealwiki 0.1.0 (format 1, api 1.0)\n"
+        report(11, ok11, "code 0 et stdout 'sealwiki 0.1.0 (format 1, api 1.0)'",
                "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
 
         # 12: compte.py copied into SEALWIKI_HOME/modules is listed by modules,

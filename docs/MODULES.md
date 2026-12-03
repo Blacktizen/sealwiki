@@ -9,7 +9,9 @@ Un module est **un fichier Python** qui définit, au niveau du module :
 ```python
 SEALWIKI_MODULE = {
     "name": "compte",          # nom de la sous-commande : sealwiki compte ...
-    "requires_format": 1,      # version de format du journal et du vault attendue
+    "format_min": 1,           # plage des formats de journal et de vault compris
+    "format_max": 1,           # (l'ancien "requires_format": 1 vaut format_min = format_max = 1)
+    "api_version": "1.0",      # facultatif : version de l'API du cœur utilisée (majeure comparée)
     "summary": "compte les entrées du journal",
 }
 
@@ -32,8 +34,9 @@ Un nom déjà pris par une sous-commande du cœur (`doctor`, `init`, `check`, `c
 `seal-history`, `version`, `modules`) ou par un module trouvé plus tôt est ignoré.
 `sealwiki modules` liste les modules trouvés, avec leur état.
 
-Un module qui lève une exception au chargement, qui n'a pas de `SEALWIKI_MODULE` ou de `run`, ou dont
-`requires_format` ne vaut pas la version du cœur, est **ignoré** avec un avertissement : il ne casse
+Un module qui lève une exception au chargement, qui n'a pas de `SEALWIKI_MODULE` ou de `run`, dont
+la plage de formats ne contient pas celui du cœur, ou dont la version majeure d'`api_version` diffère
+de celle du cœur, est **ignoré** avec un avertissement : il ne casse
 ni le cœur ni les autres modules. L'appeler par son nom sort avec un code non nul sans l'exécuter.
 
 ## Versions de format
@@ -42,10 +45,17 @@ ni le cœur ni les autres modules. L'appeler par son nom sort avec un code non n
 - `format_version` du **journal** : même valeur, elle couvre le format des entrées de `log.md`
   (`## [AAAA-MM-JJ HH:MM] titre`, une ligne `Clé: valeur` par champ, sceau
   `<!-- chain prev=… hash=… -->`).
-- `sealwiki version` imprime la version du cœur et `format 1`.
+- `sealwiki version` imprime la version du cœur, `format 1` et `api 1.0`.
+- **API du cœur** (`api 1.0`) : les modules importables sont `vault_locate`, `chain_rules`,
+  `journal_add`, `session_log`, `r1_rules`. Une signature changée de façon incompatible incrémente la
+  version majeure ; un ajout incrémente la mineure.
 
-Toute évolution incompatible du format incrémente `format_version` ; un module déclare la version
-qu'il comprend par `requires_format`.
+Toute évolution incompatible du format incrémente `format_version` ; un module déclare les formats
+qu'il comprend par `format_min` et `format_max`. La migration d'un vault d'un format à l'autre n'existe
+pas encore : il n'y a qu'un format.
+
+**Confiance** : un module est du code Python exécuté dans le processus de sealwiki, avec vos droits.
+N'installez que des modules dont vous avez lu le code.
 
 ## Exemple
 
