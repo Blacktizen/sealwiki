@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 — 2026-12-03
+
+- Concurrency: one writer at a time per vault (`journal_add.append_locked`, also used by `verrou close`); 24 simultaneous appends used to fork the journal chain and block every later write.
+- The session anchor is written while the session log is still locked, so it never lags the head.
+
 ## 0.2.1 — 2026-12-03
 
 - `doctor` line « inscription »: sealwiki enabled in settings.json, and no leftover of a predecessor memory tool listed by the user in the local `~/.sealwiki/anciens.json` (environment variables, folders, stale patterns in CLAUDE.md and settings hooks).

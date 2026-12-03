@@ -322,7 +322,7 @@ def _cmd_close(args):
     pages = cloture_preuve.seal(root, vault, session, when)
 
     rattrapage_etat = "soldé" if os.path.exists(rpath) else "aucun"
-    code, message = journal_add.append(
+    code, message = journal_add.append_locked(  # one writer at a time (2026-12-03)
         vault,
         when[:16].replace("T", " "),
         "clôture scellée",

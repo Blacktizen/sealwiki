@@ -80,9 +80,13 @@ def append(session, entry):
         handle.seek(0, 2)
         handle.write(session_chain.canonical(line) + "\n")
         handle.flush()
-        fcntl.flock(handle, fcntl.LOCK_UN)
+        _write_anchor(session, line)  # still under the lock: the anchor never lags the head (2026-12-03)
     finally:
-        handle.close()
+        handle.close()  # closing releases the lock
+    return line
+
+
+def _write_anchor(session, line):
     os.makedirs(anchors_root(), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=anchors_root())
     try:

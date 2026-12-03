@@ -37,6 +37,15 @@ def vault_files(vault):
     return sorted(files)
 
 
+def append_locked(vault, *args, **kwargs):
+    """append() with one writer at a time per vault: two concurrent appends forked the chain (2026-12-03)."""
+    import fcntl, hashlib
+    name = "sealwiki-" + hashlib.sha256(os.path.realpath(vault).encode("utf-8")).hexdigest()[:16] + ".lock"
+    with open(os.path.join(tempfile.gettempdir(), name), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return append(vault, *args, **kwargs)
+
+
 def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
     """Append a sealed entry to the vault log after verifying the chain. Returns (code, message)."""
     rel, err = page_rules.resolve("log.md", vault_files(vault))
@@ -291,8 +300,8 @@ def main():
         sys.exit(0)
     if mode == "autotest":
         sys.exit(_autotest())
-    code, msg = append(kw["vault"], kw["when"], kw["title"], kw["fields"],
-                       geste=kw["geste"], sujet=kw["sujet"], remplace=kw["remplace"])
+    code, msg = append_locked(kw["vault"], kw["when"], kw["title"], kw["fields"],
+                              geste=kw["geste"], sujet=kw["sujet"], remplace=kw["remplace"])
     if code == 5:
         sys.stderr.write(msg + "\n")
     else:
