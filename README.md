@@ -52,6 +52,7 @@ python3 -m sealwiki seal-history LOG # scelle d'un bloc un ancien journal
 
 Les données de session vont sous `~/.sealwiki` (ou `$SEALWIKI_HOME`). Chaque module de `public/bin`
 se vérifie avec `--autotest`. Extensions : voir `docs/MODULES.md`.
+Un vault qui cite des commits de plusieurs dépôts : `--repo` répétable dans `close_cmd.py`, ou un `repos.txt` dans le vault (un chemin par ligne, `~` accepté, `#` ignoré).
 
 Licence MIT.
 

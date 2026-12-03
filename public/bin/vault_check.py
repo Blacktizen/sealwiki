@@ -16,7 +16,7 @@ USAGE = "usage: vault_check.py --vault DIR [--repo DIR ...] [--declared ID ...] 
 
 NOTICE = (
     "NAME      vault_check.py - the vault's closing pass: checks the invariants its rules encode (it cannot judge truth).\n"
-    "READS     --vault; --repo (read only, several allowed); --declared (hex ids that are not commits, several allowed).\n"
+    "READS     --vault; --repo (read only, several allowed); repos.txt at the vault root (one repository path per line, ~ expanded, blank lines and # lines ignored, read only when at least one --repo is given); --declared (hex ids that are not commits, several allowed).\n"
     "WRITES    nothing: one PASS, FAIL or SKIP line per check (PAGES, LOG, INDEX, SOURCES, COMMITS), then VAULT OK or VAULT FAILED <n> checks. Exit 0 ok, 2 usage, 6 failed.\n"
     "EXAMPLE   python3 vault_check.py --vault ~/projects/demo/vault --repo ~/projects/demo\n"
     "PITFALLS  2026-09-22 a gist revision cited as proof was checked as a local commit: commit_claims.py now sets it apart, and the count is printed.\n"
@@ -117,6 +117,21 @@ def commit_exists(repo, sha):
     ).returncode == 0
 
 
+def repos_from_file(vault):
+    """Return the repository paths listed in repos.txt at the vault root: blank lines and # lines are ignored, ~ is expanded."""
+    path = os.path.join(vault, "repos.txt")
+    if not os.path.isfile(path):
+        return []
+    extra = []
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            entry = line.strip()
+            if not entry or entry.startswith("#"):
+                continue
+            extra.append(os.path.expanduser(entry))
+    return extra
+
+
 def check_commits(vault, files, repos, declared):
     """Verify every cited commit exists in at least one repository."""
     pairs = []
@@ -175,32 +190,38 @@ def make(vault_dir, files):
             handle.write(text)
 
 
+def git_env():
+    """Return an environment holding no variable that starts with GIT_, for the git subprocesses."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def run(*args):
     """Run vault_check.py as a subprocess and return (exit_code, stdout)."""
     result = subprocess.run(
         [sys.executable, os.path.abspath(__file__)] + list(args),
         capture_output=True,
-        text=True
+        text=True,
+        env=git_env()
     )
     return result.returncode, result.stdout
 
 
-def git_repo(directory):
-    """Create a minimal git repository and return the HEAD sha."""
-    subprocess.run(["git", "init", "-q", directory], check=True)
+def git_repo(directory, message="x"):
+    """Create a minimal git repository and return the HEAD sha. The message keeps the sha distinct from another fixture repository made in the same second."""
+    subprocess.run(["git", "init", "-q", directory], check=True, env=git_env())
     subprocess.run(
         ["git", "-C", directory, "-c", "user.name=t", "-c", "user.email=t@t",
-         "commit", "-q", "--allow-empty", "-m", "x"],
-        check=True
+         "commit", "-q", "--allow-empty", "-m", message],
+        check=True, env=git_env()
     )
     return subprocess.run(
         ["git", "-C", directory, "rev-parse", "HEAD"],
-        capture_output=True, text=True
+        capture_output=True, text=True, env=git_env()
     ).stdout.strip()
 
 
 def run_autotest():
-    """Execute all five proofs and print one line per proof."""
+    """Execute all six proofs and print one line per proof."""
     all_passed = True
     temp_dirs = []
 
@@ -312,6 +333,46 @@ def run_autotest():
     all_passed = all_passed and passed_five
     print(("PASS" if passed_five else "FAIL") + " proof 5: expected exits 0, 2, 2, 2, got " + str(exit_code_five_a) + ", " + str(exit_code_five_b) + ", " + str(missing_dir_code) + ", " + str(no_value_code))
 
+    # Proof 6: repos.txt at the vault root adds repositories; a blank line and a # line are ignored
+    repo_six_one = tempfile.mkdtemp()
+    temp_dirs.append(repo_six_one)
+    git_repo(repo_six_one, "first repository")
+    repo_six_two = tempfile.mkdtemp()
+    temp_dirs.append(repo_six_two)
+    sha_six_two = git_repo(repo_six_two, "second repository")
+    cited_page = "# O\nDone in `" + sha_six_two + "`.\n"
+
+    vault_dir_six_a = tempfile.mkdtemp()
+    temp_dirs.append(vault_dir_six_a)
+    make(vault_dir_six_a, dict(BASE, **{
+        "overview.md": cited_page,
+        "repos.txt": "# the second repository\n\n" + repo_six_two + "\n",
+    }))
+    exit_code_six_a, output_six_a = run("--vault", vault_dir_six_a, "--repo", repo_six_one)
+
+    # the same vault, with the repository line commented out: the hash is unknown again
+    vault_dir_six_b = tempfile.mkdtemp()
+    temp_dirs.append(vault_dir_six_b)
+    make(vault_dir_six_b, dict(BASE, **{
+        "overview.md": cited_page,
+        "repos.txt": "# " + repo_six_two + "\n\n",
+    }))
+    exit_code_six_b, output_six_b = run("--vault", vault_dir_six_b, "--repo", repo_six_one)
+
+    # no --repo at all: repos.txt is not read, the claims stay unchecked
+    exit_code_six_c, output_six_c = run("--vault", vault_dir_six_a)
+
+    passed_six = (
+        exit_code_six_a == 0
+        and "PASS COMMITS 1 claims found, 0 set apart" in output_six_a
+        and exit_code_six_b == 6
+        and "FAIL COMMITS unknown: " + sha_six_two + " (overview.md)" in output_six_b
+        and exit_code_six_c == 0
+        and "SKIP COMMITS no repository given, 1 claims not checked, 0 set apart" in output_six_c
+    )
+    all_passed = all_passed and passed_six
+    print(("PASS" if passed_six else "FAIL") + " proof 6: expected exit 0 with PASS COMMITS through repos.txt, exit 6 with that line commented out, exit 0 with SKIP COMMITS without --repo, got " + str(exit_code_six_a) + ", " + str(exit_code_six_b) + ", " + str(exit_code_six_c))
+
     # Cleanup
     for directory in temp_dirs:
         shutil.rmtree(directory, ignore_errors=True)
@@ -375,6 +436,9 @@ def main():
     if not os.path.isdir(vault):
         print(USAGE)
         sys.exit(2)
+
+    if repos:
+        repos = repos + repos_from_file(vault)
 
     results = run_checks(vault, repos, declared)
     for ok, message in results:
