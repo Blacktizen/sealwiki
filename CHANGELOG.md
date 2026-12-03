@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 — 2026-12-03
+
+- New vaults: `SCHEMA.md` names the real reading rule (`verrou.py`: read overview.md before writing the vault).
+
 ## 0.2.2 — 2026-12-03
 
 - Concurrency: one writer at a time per vault (`journal_add.append_locked`, also used by `verrou close`); 24 simultaneous appends used to fork the journal chain and block every later write.

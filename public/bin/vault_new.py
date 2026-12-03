@@ -10,7 +10,7 @@ import chain_rules
 
 DIRS = ["raw", "01-context", "02-decisions", "03-measures", "04-pitfalls", "05-reference"]
 
-SCHEMA = "format_version: 1\n\n# SCHEMA - the rules of {name}'s memory\n\n<!-- REQUIRED-READING\noverview.md\ntodo.md\n-->\n\n## Rules\n- \u26d4\u26d4 One fact lives in one place: link to it, never copy it.\n- \u26d4\u26d4 raw/ is immutable: a source is never edited.\n- \u26d4 log.md is append-only and sealed: add entries with journal_add.py, never edit one.\n- \u26d4 Every live page is listed in index.md, every raw/ file is cited in sources.md.\n- \u2b50\u2b50 Before writing, restate the bearing lines of the required pages (reading_gate.py).\n"
+SCHEMA = "format_version: 1\n\n# SCHEMA - the rules of {name}'s memory\n\n<!-- REQUIRED-READING\noverview.md\ntodo.md\n-->\n\n## Rules\n- \u26d4\u26d4 One fact lives in one place: link to it, never copy it.\n- \u26d4\u26d4 raw/ is immutable: a source is never edited.\n- \u26d4 log.md is append-only and sealed: add entries with journal_add.py, never edit one.\n- \u26d4 Every live page is listed in index.md, every raw/ file is cited in sources.md.\n- \u2b50\u2b50 Before writing in the vault, read overview.md again with the Read tool (verrou.py refuses otherwise).\n"
 OVERVIEW = "# {name} - where we stand\nupdated: {today}\n\n- \u2b50\u2b50 Vault created on {today}. Nothing decided yet.\n"
 TODO = "# {name} - todo\n\nEach line says who decides: (me) or (operator).\n\n- [ ] (operator) Describe the project in overview.md.\n"
 INDEX = "# Index\n\n- [[SCHEMA]] the rules\n- [[overview]] where we stand\n- [[todo]] the only list\n- [[log]] the sealed log\n- [[sources]] every raw file\n"
