@@ -1,0 +1,54 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/verrou.py\" start" },
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/sealwiki.py\" doctor --hook" },
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_log.py\"" },
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_resume.py\"" }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_log.py\"" }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_log.py\"" },
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/verrou.py\" pre" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_log.py\"" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_log.py\"" },
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/r1_guard.py\"" },
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/verrou.py\" stop" }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/public/bin/session_log.py\"" }
+        ]
+      }
+    ]
+  }
+}
