@@ -20,7 +20,7 @@ NO_PROJECT = ("sealwiki : le dossier %s n'appartient à aucun projet connu (aucu
               "Avant tout autre geste, demande à l'utilisateur : « nouveau projet ou existant ? ». "
               "Nouveau : python3 %s --root %s --name <nom>. "
               "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | seal-history LOG | close --check [--project DIR] [--session ID] | --notice | --autotest"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | --notice | --autotest"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints five VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture.\n"
@@ -197,12 +197,56 @@ def _doctor_hook():
     return 0
 
 
-def main(argv):
+def _parse_project_name(argv):
+    """Parse [--project DIR] [--name NAME]. Return (project, name) or (None, None) on bad usage."""
+    rest = argv[1:]
+    project = os.path.abspath(os.getcwd())
+    name = None
+    i = 0
+    while i < len(rest):
+        if rest[i] == "--project" and i + 1 < len(rest):
+            project = os.path.abspath(rest[i + 1])
+            i += 2
+        elif rest[i] == "--name" and i + 1 < len(rest):
+            name = rest[i + 1]
+            i += 2
+        else:
+            return None, None
+    return project, name
+
+
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
     if argv == ["--notice"]:
         print(NOTICE)
         return 0
     if argv == ["--autotest"]:
         return _run_autotest()
+    if argv and argv[0] == "init":
+        import init_cmd
+        project, name = _parse_project_name(argv)
+        if project is None:
+            sys.stderr.write(USAGE_MSG + "\n")
+            return 2
+        if name is None:
+            name = os.path.basename(project)
+        code, lines = init_cmd.init(project, name)
+        print("\n".join(lines))
+        return code
+    if argv and argv[0] == "check":
+        import init_cmd
+        rest = argv[1:]
+        if rest == []:
+            project = os.path.abspath(os.getcwd())
+        elif len(rest) == 2 and rest[0] == "--project":
+            project = os.path.abspath(rest[1])
+        else:
+            sys.stderr.write(USAGE_MSG + "\n")
+            return 2
+        code, lines = init_cmd.check(project)
+        print("\n".join(lines))
+        return code
     if len(argv) == 2 and argv[0] == "seal-history":
         import history_seal
         code, msg = history_seal.seal_file(argv[1])
