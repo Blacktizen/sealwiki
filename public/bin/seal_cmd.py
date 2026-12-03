@@ -105,7 +105,8 @@ def _last_entry_manifest(project):
 def seal(project):
     """Seal the closing of project with a manifest. Return (code, lines)."""
     project = os.path.abspath(project)
-    code, lignes = close_check.check(project, None)
+    import close_scope
+    code, lignes = close_scope.strict_check(project)  # same full check as close --check (2026-12-03)
     if code != 0:
         return (6, lignes + ["SCEAU REFUSÉ : clôture non faite"])
     path = _manifest_path(project)
@@ -204,6 +205,8 @@ def _run_autotest():
         vault = os.path.join(proj, "vault")
         with open(os.path.join(vault, "raw", "a.txt"), "w", encoding="utf-8") as handle:
             handle.write("source\n")
+        with open(os.path.join(vault, "sources.md"), "a", encoding="utf-8") as handle:
+            handle.write("- raw/a.txt\n")  # a raw file must be cited: the seal runs vault_check since 2026-12-03
         log_path = os.path.join(vault, "log.md")
         manifest_path = os.path.join(proj, ".sealwiki", "manifest.json")
 
@@ -263,6 +266,8 @@ def _run_autotest():
         vault_new.create(proj5, "cinq", "2026-12-03")
         with open(os.path.join(proj5, "vault", "raw", "a.txt"), "w", encoding="utf-8") as handle:
             handle.write("source\n")
+        with open(os.path.join(proj5, "vault", "sources.md"), "a", encoding="utf-8") as handle:
+            handle.write("- raw/a.txt\n")
         r = run(sealwiki, ["close", "--seal", "--project", proj5])
         ok5 = r.returncode == 0 and "SCEAU POSÉ" in r.stdout
         report(5, ok5, "sealwiki.py close --seal --project : code 0",

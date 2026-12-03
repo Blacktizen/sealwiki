@@ -129,11 +129,10 @@ def _run_autotest():
 
     proj = os.path.join(tmp, "proj")
     vault = os.path.join(proj, "vault")
-    os.makedirs(vault, exist_ok=True)
+    # a real vault: since 2026-12-03 close --check also runs vault_check (pages, seals, index)
+    import vault_new
+    vault_new.create(proj, "demo", "2026-12-03")
     log_path = os.path.join(vault, "log.md")
-    LOG = "# Log\n\n## [2026-12-03 10:00] setup\nDecision: a\n"
-    with open(log_path, "w", encoding="utf-8") as f:
-        f.write(LOG)
 
     sessions_dir = os.path.join(tmp, "sessions", "2026-12-03")
     os.makedirs(sessions_dir, exist_ok=True)
@@ -169,8 +168,8 @@ def _run_autotest():
     code, stdout, stderr = run(["--project", proj])
     lines = stdout.strip().split("\n") if stdout.strip() else []
     last_line = lines[-1] if lines else ""
-    expected_cl = "CLÔTURE FAITE : aucun geste sans entrée, aucun manque"
-    ok = code == 0 and stdout.strip() != "" and last_line == expected_cl
+    expected_cl = "CLÔTURE FAITE"
+    ok = code == 0 and stdout.strip() != "" and last_line.startswith(expected_cl)
     results.append(
         f"PASS 1: attendu code=0 derniere=[{expected_cl}] obtenu code={code} lignes={lines}"
         if ok
@@ -216,12 +215,13 @@ def _run_autotest():
     )
 
     # Épreuve 4b : modifier log.md pour rattraper
-    with open(log_path, "w", encoding="utf-8") as f:
-        f.write(LOG + "\n## [2026-12-03 12:30] rattrapage\nDecision: b\n")
+    subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py"),
+                    "--vault", vault, "--title", "rattrapage", "--field", "Decision=b"],
+                   capture_output=True, text=True, env=env)
     code, stdout, stderr = run(["--project", proj])
     lines = stdout.strip().split("\n") if stdout.strip() else []
     last_line = lines[-1] if lines else ""
-    ok = code == 0 and stdout.strip() != "" and last_line == expected_cl
+    ok = code == 0 and stdout.strip() != "" and last_line.startswith(expected_cl)
     results.append(
         f"PASS 4b: attendu code=0 CLÔTURE FAITE obtenu code={code} lignes={lines}"
         if ok
@@ -287,10 +287,9 @@ def main():
             print(USAGE, file=sys.stderr)
             return 2
 
-    if session is None:
-        session = latest_session()
-
-    code, lignes = check(project, session)
+    # 2026-12-03: the session OF this project, and the whole vault check (close_scope.py)
+    import close_scope
+    code, lignes = close_scope.strict_check(project, session)
 
     if code == 3:
         for l in lignes:
