@@ -182,6 +182,9 @@ def executed_calls(entries):
     for entry in entries:
         if id(entry) in bash:
             yield entry, "bash", bash[id(entry)]
+            import shell_writes  # a write made through the terminal is a write too (2026-12-03)
+            for path in shell_writes.terminal_writes(bash[id(entry)], entry.get("cwd", "")):
+                yield entry, "write", path
         elif entry.get("event") == "tool_before" and entry.get("tool") in WRITE_TOOLS and entry.get("id") in done:
             cwd = entry.get("cwd", "")
             path = write_path(entry.get("input", ""))
