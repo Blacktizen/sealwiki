@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """sealwiki.py - command line of sealwiki; for now one subcommand: doctor."""
 
+import importlib.util
 import json
 import os
 import shutil
@@ -16,11 +17,15 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
+VERSION = "0.1.0"
+FORMAT_VERSION = 1
+CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
+
 NO_PROJECT = ("sealwiki : le dossier %s n'appartient à aucun projet connu (aucun vault trouvé). "
               "Avant tout autre geste, demande à l'utilisateur : « nouveau projet ou existant ? ». "
               "Nouveau : python3 %s --root %s --name <nom>. "
               "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | --notice | --autotest"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | version | modules | --notice | --autotest"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints five VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture.\n"
@@ -35,6 +40,55 @@ NAMES = ("R1", "R2 chaîne", "vault", "manques", "dernière clôture")
 
 def _home():
     return os.environ.get("SEALWIKI_HOME") or os.path.join(os.path.expanduser("~"), ".sealwiki")
+
+
+def _module_dirs():
+    """Module folders to scan, in order: $SEALWIKI_HOME/modules, then <depot>/public/modules."""
+    dirs = [os.path.join(_home(), "modules")]
+    repo_modules = os.path.join(REPO, "public", "modules")
+    if os.path.isdir(repo_modules):
+        dirs.append(repo_modules)
+    return dirs
+
+
+def _load_modules():
+    """Discover modules per docs/MODULES.md. Return (valid, ignored):
+    valid = list of (name, summary, module); ignored = list of (file name, reason)."""
+    valid = []
+    ignored = []
+    taken = set(CORE_NAMES)
+    for directory in _module_dirs():
+        if not os.path.isdir(directory):
+            continue
+        for fname in sorted(os.listdir(directory)):
+            if not fname.endswith(".py"):
+                continue
+            path = os.path.join(directory, fname)
+            try:
+                spec = importlib.util.spec_from_file_location("sealwiki_module_" + fname[:-3], path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+            except Exception as exc:  # a broken module is ignored, never fatal
+                ignored.append((fname, "exception au chargement : " + str(exc)))
+                continue
+            meta = getattr(module, "SEALWIKI_MODULE", None)
+            if not isinstance(meta, dict) or not isinstance(meta.get("name"), str) or not meta.get("name"):
+                ignored.append((fname, "pas de SEALWIKI_MODULE"))
+                continue
+            if not callable(getattr(module, "run", None)):
+                ignored.append((fname, "pas de run"))
+                continue
+            name = meta["name"]
+            if meta.get("requires_format") != FORMAT_VERSION:
+                ignored.append((fname, "requires_format " + str(meta.get("requires_format"))
+                                + " different de " + str(FORMAT_VERSION)))
+                continue
+            if name in taken:
+                ignored.append((fname, "nom deja pris"))
+                continue
+            taken.add(name)
+            valid.append((name, str(meta.get("summary", "")), module))
+    return valid, ignored
 
 
 def _load_hooks():
@@ -278,6 +332,16 @@ def main(argv=None):
         return 0
     if argv == ["--autotest"]:
         return _run_autotest()
+    if argv and argv[0] == "version":
+        print("sealwiki " + VERSION + " (format " + str(FORMAT_VERSION) + ")")
+        return 0
+    if argv and argv[0] == "modules":
+        valid, ignored = _load_modules()
+        for name, summary, _module in valid:
+            print("MODULE " + name + " : " + summary)
+        for fname, reason in ignored:
+            print("MODULE " + fname + " ignoré : " + reason)
+        return 0
     if argv and argv[0] == "init":
         import init_cmd
         project, name = _parse_project_name(argv)
@@ -313,26 +377,37 @@ def main(argv=None):
     if len(argv) >= 2 and argv[0] == "close" and argv[1] == "--check":
         result = subprocess.run([sys.executable, "-I", os.path.join(BIN, "close_check.py")] + argv[2:])
         return result.returncode
-    if not argv or argv[0] != "doctor":
-        sys.stderr.write(USAGE_MSG + "\n")
-        return 2
-    rest = argv[1:]
-    if rest == ["--hook"]:
-        return _doctor_hook()
-    if rest == []:
-        directory = os.getcwd()
-    elif len(rest) == 2 and rest[0] == "--project":
-        directory = rest[1]
-    else:
-        sys.stderr.write(USAGE_MSG + "\n")
-        return 2
-    lines, green = doctor_lines(directory)
-    print("\n".join(lines))
-    return 0 if green else 1
+    if argv and argv[0] == "doctor":
+        rest = argv[1:]
+        if rest == ["--hook"]:
+            return _doctor_hook()
+        if rest == []:
+            directory = os.getcwd()
+        elif len(rest) == 2 and rest[0] == "--project":
+            directory = rest[1]
+        else:
+            sys.stderr.write(USAGE_MSG + "\n")
+            return 2
+        lines, green = doctor_lines(directory)
+        print("\n".join(lines))
+        return 0 if green else 1
+    # unknown core subcommand: try a valid module (docs/MODULES.md)
+    if argv and argv[0] not in CORE_NAMES:
+        name = argv[0]
+        valid, _ignored = _load_modules()
+        for mod_name, _summary, module in valid:
+            if mod_name == name:
+                try:
+                    return int(module.run(argv[1:]))
+                except Exception as exc:
+                    print("MODULE " + mod_name + " en erreur : " + str(exc))
+                    return 1
+    sys.stderr.write(USAGE_MSG + "\n")
+    return 2
 
 
 def _run_autotest():
-    """Ten proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
+    """Fifteen proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
     SETTINGS_PLUGIN = '{"enabledPlugins": {"sealwiki@sealwiki": true}}'
     INSTALLED_PLUGINS = ('{"version": 2, "plugins": {"sealwiki@sealwiki": '
                          '[{"scope": "user", "installPath": "/x", "version": "0.1.0"}]}}')
@@ -473,6 +548,65 @@ def _run_autotest():
         ok10 = (" (trouvé dans un parent, hors du dossier courant : " + proj + ")" in line10)
         report(10, ok10, "VERT vault avec (trouvé dans un parent, hors du dossier courant : ...)",
                "ligne=" + repr(line10))
+
+        # 11: version prints exactly "sealwiki 0.1.0 (format 1)" and exits 0.
+        r = run(["version"])
+        ok11 = r.returncode == 0 and r.stdout == "sealwiki 0.1.0 (format 1)\n"
+        report(11, ok11, "code 0 et stdout 'sealwiki 0.1.0 (format 1)'",
+               "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
+
+        # 12: compte.py copied into SEALWIKI_HOME/modules is listed by modules,
+        #     and compte --project on a fresh vault prints "1 entrées" with exit 0.
+        modules_dir = os.path.join(tmp, "home", "modules")
+        os.makedirs(modules_dir, exist_ok=True)
+        shutil.copy(os.path.join(REPO, "examples", "modules", "compte.py"), modules_dir)
+        proj12 = os.path.join(tmp, "PROJ12")
+        subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj12, "--name", "demo12"],
+                       capture_output=True, text=True, env=env, cwd=tmp)
+        r = run(["modules"])
+        listed = r.returncode == 0 and "MODULE compte : compte les entrées scellées du journal" in r.stdout
+        r2 = run(["compte", "--project", proj12])
+        ok12 = listed and r2.returncode == 0 and "1 entrées" in r2.stdout
+        report(12, ok12, "modules liste compte ; compte sort 0 avec '1 entrées'",
+               "liste=" + str(listed) + " code=" + str(r2.returncode) + " stdout=" + repr(r2.stdout))
+
+        # 13: futur.py (requires_format 99) and casse.py (raises) are ignored:
+        #     modules exits 0 with two "ignoré" lines; futur exits 2 without running.
+        with open(os.path.join(modules_dir, "futur.py"), "w", encoding="utf-8") as handle:
+            handle.write("SEALWIKI_MODULE = {'name': 'futur', 'requires_format': 99, 'summary': 'x'}\n"
+                         "def run(argv):\n    print('NE DOIT PAS TOURNER')\n    return 0\n")
+        with open(os.path.join(modules_dir, "casse.py"), "w", encoding="utf-8") as handle:
+            handle.write("raise RuntimeError('boum')\n")
+        r = run(["modules"])
+        n_ignore = r.stdout.count("ignoré")
+        r2 = run(["futur"])
+        ok13 = (r.returncode == 0 and n_ignore == 2
+                and r2.returncode == 2 and "NE DOIT PAS TOURNER" not in r2.stdout)
+        report(13, ok13, "modules code 0 avec 2 fois 'ignoré' ; futur code 2 sans s'exécuter",
+               "code=" + str(r.returncode) + " ignoré=" + str(n_ignore)
+               + " ; futur code=" + str(r2.returncode) + " exécuté=" + str("NE DOIT PAS TOURNER" in r2.stdout))
+
+        # 14: vault_new writes a SCHEMA.md that starts with format_version: 1.
+        proj14 = os.path.join(tmp, "PROJ14")
+        r = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj14, "--name", "demo14"],
+                           capture_output=True, text=True, env=env, cwd=tmp)
+        first14 = ""
+        try:
+            with open(os.path.join(proj14, "vault", "SCHEMA.md"), "r", encoding="utf-8") as handle:
+                first14 = handle.read().split("\n")[0]
+        except OSError:
+            pass
+        ok14 = r.returncode == 0 and first14 == "format_version: 1"
+        report(14, ok14, "SCHEMA.md commence par 'format_version: 1'",
+               "code " + str(r.returncode) + " première ligne=" + repr(first14))
+
+        # 15: compte without a vault prints "aucun vault" and exits 3.
+        vide15 = os.path.join(tmp, "VIDE15")
+        os.makedirs(vide15)
+        r = run(["compte", "--project", vide15])
+        ok15 = r.returncode == 3 and "aucun vault" in r.stdout
+        report(15, ok15, "code 3 avec 'aucun vault'",
+               "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return 0 if failures == 0 else 1
