@@ -24,9 +24,10 @@ def entry_landed(command, entry, since):
 
     Conditions for at least one --vault directory:
     - title (--title) exists and since is parsable (ISO, datetime.fromisoformat)
-    - the log.md (find all files named log.md under this directory) has a LAST sealed entry
-      whose header is '## [YYYY-MM-DD HH:MM] <title>' with exactly this title
-    - this last entry is dated after the gesture: its date YYYY-MM-DD HH:MM, converted to
+    - the log.md (find all files named log.md under this directory) has ANY sealed entry
+      (not only the last one) whose header is '## [YYYY-MM-DD HH:MM] <title>' with exactly
+      this title
+    - this entry is dated after the gesture: its date YYYY-MM-DD HH:MM, converted to
       local minute, is >= the minute of the since field (same minute accepted)
     - chain_rules.verify(text) returns ok
     - any exception returns False
@@ -80,40 +81,38 @@ def entry_landed(command, entry, since):
                 if not ok:
                     continue
 
-                # Get the last sealed entry
+                # Scan every sealed entry, not only the last one: another session
+                # may have appended an entry after this gesture landed.
                 entries_list = chain_rules.entries(content)
-                if not entries_list:
-                    continue
+                for sealed_entry in entries_list:
+                    if sealed_entry["hash"] is None:
+                        continue
 
-                last_entry = entries_list[-1]
-                if last_entry["hash"] is None:
-                    continue
+                    # Parse the header of the entry: ## [YYYY-MM-DD HH:MM] <title>
+                    body = sealed_entry["body"]
+                    header_match = re.match(r"^## \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] (.+)$", body.split("\n")[0])
+                    if not header_match:
+                        continue
 
-                # Parse the header of the last entry: ## [YYYY-MM-DD HH:MM] <title>
-                body = last_entry["body"]
-                header_match = re.match(r"^## \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] (.+)$", body.split("\n")[0])
-                if not header_match:
-                    continue
+                    entry_time_str = header_match.group(1)
+                    entry_title = header_match.group(2)
 
-                entry_time_str = header_match.group(1)
-                entry_title = header_match.group(2)
+                    # Check exact title match
+                    if entry_title != title:
+                        continue
 
-                # Check exact title match
-                if entry_title != title:
-                    continue
+                    # Parse entry time and compare minutes (both naive local time)
+                    try:
+                        entry_dt = datetime.datetime.strptime(entry_time_str, "%Y-%m-%d %H:%M")
+                    except Exception:
+                        continue
 
-                # Parse entry time and compare minutes (both naive local time)
-                try:
-                    entry_dt = datetime.datetime.strptime(entry_time_str, "%Y-%m-%d %H:%M")
-                except Exception:
-                    continue
+                    entry_minute = entry_dt.replace(second=0, microsecond=0)
+                    if entry_minute < since_minute:
+                        continue
 
-                entry_minute = entry_dt.replace(second=0, microsecond=0)
-                if entry_minute < since_minute:
-                    continue
-
-                # All conditions met
-                return True
+                    # All conditions met
+                    return True
 
         return False
     except Exception:
@@ -309,7 +308,9 @@ def autotest():
     base = tempfile.mkdtemp()
     os.environ["SEALWIKI_SESSIONS"] = os.path.join(base, "sessions")
     os.environ["SEALWIKI_ANCHORS"] = os.path.join(base, "anchors")
-    env = dict(os.environ)
+    # No git environment variable may leak into the autotest's git subprocesses
+    # or into the tool re-runs: they must measure the product, not the caller's git state.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     # Hook mode reads the switch from SEALWIKI_HOME/preferences.json: pin it to a
     # temporary active home so the tests measure the product, not the machine's settings.
     home_dir = os.path.join(base, "home")
@@ -566,6 +567,89 @@ def autotest():
                 results.append(("FAIL", "test10 manques.jsonl one line no duplicate", "expected 1 row git push got " + repr(codes10) + " " + repr(rows10)))
         finally:
             shutil.rmtree(t10, ignore_errors=True)
+
+        # Tests 11-13: entry_landed scans EVERY sealed entry, not only the last one.
+        # Fixture: vault made by vault_new.py, journal_add "geste un", then another
+        # session appends "autre session 1"; the session holds a commit gesture in a
+        # repo without a vault, then the journal_add call itself.
+        t11 = tempfile.mkdtemp()
+        try:
+            clean11 = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+            repoA = os.path.join(t11, "repoA")
+            os.makedirs(repoA)
+            subprocess.run(["git", "init", "-q"], cwd=repoA, check=True, env=clean11)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=repoA, check=True, env=clean11)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repoA, check=True, env=clean11)
+            with open(os.path.join(repoA, "un.py"), "w") as handle:
+                handle.write("1\n")
+            subprocess.run(["git", "add", "un.py"], cwd=repoA, check=True, env=clean11)
+
+            vault_root = os.path.join(t11, "proj")
+            os.makedirs(vault_root)
+            bin_dir = os.path.dirname(os.path.abspath(__file__))
+            vault_new_path = os.path.join(bin_dir, "vault_new.py")
+            journal_add_path = os.path.join(bin_dir, "journal_add.py")
+            subprocess.run([sys.executable, vault_new_path, "--root", vault_root, "--name", "proj"],
+                           check=True, env=clean11)
+            vault11 = os.path.join(vault_root, "vault")
+            subprocess.run([sys.executable, journal_add_path, "--vault", vault11,
+                            "--title", "geste un", "--field", "Decision=d"], check=True, env=clean11)
+            subprocess.run([sys.executable, journal_add_path, "--vault", vault11,
+                            "--title", "autre session 1", "--field", "Decision=d"], check=True, env=clean11)
+
+            # Pin the session instants to the minute of the "geste un" entry read from
+            # the log itself (never from journal_add output or file mtime), so the
+            # fixture does not depend on where the minute boundary falls.
+            with open(os.path.join(vault11, "log.md"), encoding="utf-8") as handle:
+                log11 = handle.read()
+            minute11 = ""
+            for sealed11 in chain_rules.entries(log11):
+                head11 = re.match(r"^## \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] geste un$",
+                                  sealed11["body"].split("\n")[0])
+                if head11:
+                    minute11 = head11.group(1)
+            ts11 = datetime.datetime.strptime(minute11, "%Y-%m-%d %H:%M").isoformat(timespec="seconds")
+
+            cmd_commit11 = "git commit -qm un"
+            cmd_un11 = "python3 " + journal_add_path + " --vault " + vault11 + " --title \"geste un\" --field Decision=d"
+
+            ev11 = [{"ts": ts11, "cwd": repoA, "event": "tool_before", "tool": "Bash", "id": "g1",
+                     "input": json.dumps({"command": cmd_commit11})}]
+            subprocess.run(["git", "commit", "-qm", "un"], cwd=repoA, check=True, env=clean11)
+            ev11.append(after("g1"))
+            ev11.append({"ts": ts11, "cwd": repoA, "event": "tool_before", "tool": "Bash", "id": "g2",
+                         "input": json.dumps({"command": cmd_un11})})
+            ev11.append(after("g2"))
+            for ev in ev11:
+                session_log.append("s11", ev)
+
+            # Test 11: the entry still counts after another session appended one
+            r11 = entry_landed(cmd_un11, ev11[2], ts11)
+            if r11 is True:
+                results.append(("PASS", "test11 entry_landed True after other session entry", "True"))
+            else:
+                results.append(("FAIL", "test11 entry_landed True after other session entry", "got " + str(r11)))
+
+            # Test 12: hook mode on this session issues no block decision
+            proc12 = subprocess.run([sys.executable, __file__],
+                                    input=json.dumps({"session_id": "s11", "cwd": repoA}),
+                                    capture_output=True, text=True, env=clean11)
+            if proc12.returncode == 0 and proc12.stdout == "":
+                results.append(("PASS", "test12 hook no block on fixture session", "0/empty"))
+            else:
+                results.append(("FAIL", "test12 hook no block on fixture session",
+                                "code " + str(proc12.returncode) + " out " + repr(proc12.stdout)))
+
+            # Test 13: same title but entry dated before since (since one hour later)
+            since13 = (datetime.datetime.strptime(minute11, "%Y-%m-%d %H:%M")
+                       + datetime.timedelta(hours=1)).isoformat()
+            r13 = entry_landed(cmd_un11, ev11[2], since13)
+            if r13 is False:
+                results.append(("PASS", "test13 entry_landed False when entry older than since", "False"))
+            else:
+                results.append(("FAIL", "test13 entry_landed False when entry older than since", "got " + str(r13)))
+        finally:
+            shutil.rmtree(t11, ignore_errors=True)
 
     finally:
         for status, expected, got in results:
