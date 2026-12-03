@@ -103,7 +103,9 @@ def autotest():
         and content1.endswith(" -->\n")
     )
     results.append((t1_pass, "code 0, starts with OLD, ends ' -->\\n'",
-                    f"code {code}, starts={content1.startswith(OLD) if content1 else False}, ends={content1.endswith(' -->\\n') if content1 else False}"))
+                    # no backslash inside an f-string expression: Python 3.10 refuses it (CI, 2026-12-03)
+                    "code " + str(code) + ", starts=" + str(content1.startswith(OLD) if content1 else False)
+                    + ", ends=" + str(content1.endswith(" -->\n") if content1 else False)))
 
     # --- Test 2 ---
     tail2, genesis2, err2 = split(content1)
