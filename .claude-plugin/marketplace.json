@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "Local marketplace for the sealwiki plugin.",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "plugins": [
     {
       "name": "sealwiki",
       "source": "./",
       "description": "Sealed Markdown+Git memory: session journal, R1 check at the end of each turn, resume at session start.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "license": "MIT"
     }
   ]
