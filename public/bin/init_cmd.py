@@ -14,6 +14,7 @@ if BIN not in sys.path:
     sys.path.insert(0, BIN)
 
 import chain_rules
+import subject_rules
 import vault_new
 
 USAGE_MSG = "usage: init_cmd.py init [--project DIR] [--name NAME] | check [--project DIR] | --autotest"
@@ -21,7 +22,7 @@ USAGE_MSG = "usage: init_cmd.py init [--project DIR] [--name NAME] | check [--pr
 NOTICE = (
     "NAME      init_cmd.py - sealwiki init mounts a vault, a .memoire pointer and a pre-commit hook in a project; sealwiki check verifies the seal chain of its log.md.\n"
     "READS     --project (default: current folder), --name (default: folder name), <project>/vault, <project>/.memoire.\n"
-    "WRITES    git init if needed, <project>/vault, <project>/.memoire, <project>/.sealwiki/hooks/pre-commit (0755), git core.hooksPath. Exit 0 done, 2 usage, 3 refused or no journal, 4 broken chain.\n"
+    "WRITES    git init if needed, <project>/vault, <project>/.memoire, <project>/.sealwiki/hooks/pre-commit (0755), git core.hooksPath. Exit 0 done, 2 usage, 3 refused or no journal, 4 broken chain, 5 subject with several active entries.\n"
     "EXAMPLE   python3 sealwiki.py init --project ~/projects/demo --name demo\n"
     "PITFALLS  2026-12-03 a hand-edited log.md broke a chain unnoticed; the pre-commit hook installed by init runs sealwiki check before every commit.\n"
 )
@@ -69,9 +70,13 @@ def check(project):
     with open(log_path, "r", encoding="utf-8") as handle:
         text = handle.read()
     ok, n, bad, reason = chain_rules.verify(text)
-    if ok:
-        return (0, ["CHECK OK : " + str(n) + " entrées scellées"])
-    return (4, ["CHECK ROUGE : chaîne cassée à l'entrée " + str(bad) + " (" + reason + ")"])
+    if not ok:
+        return (4, ["CHECK ROUGE : chaîne cassée à l'entrée " + str(bad) + " (" + reason + ")"])
+    dups = subject_rules.duplicates(text)
+    if dups:
+        return (5, ["CHECK ROUGE : sujet " + s + " : " + str(count) + " entrées actives"
+                    for s, count in dups])
+    return (0, ["CHECK OK : " + str(n) + " entrées scellées"])
 
 
 def _run_autotest():
@@ -154,6 +159,23 @@ def _run_autotest():
         ok5 = a.returncode == 0 and b.returncode == 0
         report(5, ok5, "sealwiki.py init puis check : codes 0 puis 0",
                "codes " + str(a.returncode) + " puis " + str(b.returncode))
+
+        # 6: check on the fixture (two active entries of subject x): code 5.
+        proj6 = os.path.join(tmp, "PROJ6")
+        os.makedirs(proj6)
+        vault_new.create(proj6, "six", "2026-12-03")
+        log6 = os.path.join(proj6, "vault", "log.md")
+        with open(log6, "r", encoding="utf-8") as handle:
+            text6 = handle.read()
+        for when, title in (("2026-12-03 10:01", "x1"), ("2026-12-03 10:02", "x2")):
+            prev = chain_rules.entries(text6)[-1]["hash"]
+            text6 += chain_rules.render(prev, when, title, [("Décision", "d"), ("Sujet", "x")])
+        with open(log6, "w", encoding="utf-8") as handle:
+            handle.write(text6)
+        c6 = run(me, ["check", "--project", proj6])
+        ok6 = c6.returncode == 5 and "CHECK ROUGE : sujet x : 2 entrées actives" in c6.stdout
+        report(6, ok6, "check code 5 avec CHECK ROUGE : sujet x : 2 entrées actives",
+               "code " + str(c6.returncode) + " stdout=" + repr(c6.stdout))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return 0 if failures == 0 else 1
