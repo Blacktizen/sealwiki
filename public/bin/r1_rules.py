@@ -76,7 +76,8 @@ def title_of(command):
     if match:
         # Group 2: double-quoted content, Group 3: single-quoted content, Group 4: unquoted
         if match.group(2) is not None:
-            return match.group(2)
+            import entry_scope  # the shell drops the backslash of \$ inside "..." (2026-12-03)
+            return entry_scope.unescape_double_quoted(match.group(2))
         if match.group(3) is not None:
             return match.group(3)
         if match.group(4) is not None:
@@ -210,9 +211,12 @@ def missing_log(entries, exempt=None, landed=None):
     result = []
     pending_since = None  # ts of the first pending gesture
     write_names = []
+    write_paths = []
     write_slot = None  # index in result of the single "write: ..." gesture
     for entry, kind, command in executed_calls(entries):
         if kind == "write":
+            if command not in write_paths:
+                write_paths.append(command)
             name = os.path.basename(command)
             if name not in write_names:
                 write_names.append(name)
@@ -234,10 +238,12 @@ def missing_log(entries, exempt=None, landed=None):
             response = after_responses.get(entry_id, "")
             if pending_since is not None and landed is not None:
                 if landed(command, entry, pending_since):
-                    result = []
-                    pending_since = None
-                    write_names = []
-                    write_slot = None
+                    import entry_scope  # an entry settles only the writes it names (2026-12-03)
+                    write_paths = entry_scope.settle(write_paths, command)
+                    write_names = list(dict.fromkeys(os.path.basename(p) for p in write_paths))
+                    result = ["write: " + ", ".join(write_names)] if write_names else []
+                    write_slot = 0 if write_names else None
+                    pending_since = pending_since if write_names else None
     return result
 
 
