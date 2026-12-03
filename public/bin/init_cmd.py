@@ -14,6 +14,7 @@ if BIN not in sys.path:
     sys.path.insert(0, BIN)
 
 import chain_rules
+import seal_cmd
 import subject_rules
 import vault_new
 
@@ -76,6 +77,9 @@ def check(project):
     if dups:
         return (5, ["CHECK ROUGE : sujet " + s + " : " + str(count) + " entrées actives"
                     for s, count in dups])
+    code, lignes = seal_cmd.verify_manifest(project)
+    if code != 0:
+        return (code, lignes)
     return (0, ["CHECK OK : " + str(n) + " entrées scellées"])
 
 

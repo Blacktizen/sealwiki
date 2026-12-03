@@ -25,7 +25,7 @@ NO_PROJECT = ("sealwiki : le dossier %s n'appartient à aucun projet connu (aucu
               "Avant tout autre geste, demande à l'utilisateur : « nouveau projet ou existant ? ». "
               "Nouveau : python3 %s --root %s --name <nom>. "
               "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | version | modules | --notice | --autotest"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] | version | modules | --notice | --autotest"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints five VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture.\n"
@@ -377,6 +377,19 @@ def main(argv=None):
     if len(argv) >= 2 and argv[0] == "close" and argv[1] == "--check":
         result = subprocess.run([sys.executable, "-I", os.path.join(BIN, "close_check.py")] + argv[2:])
         return result.returncode
+    if len(argv) >= 2 and argv[0] == "close" and argv[1] == "--seal":
+        import seal_cmd
+        rest = argv[2:]
+        if rest == []:
+            project = os.path.abspath(os.getcwd())
+        elif len(rest) == 2 and rest[0] == "--project":
+            project = os.path.abspath(rest[1])
+        else:
+            sys.stderr.write(USAGE_MSG + "\n")
+            return 2
+        code, lines = seal_cmd.seal(project)
+        print("\n".join(lines))
+        return code
     if argv and argv[0] == "doctor":
         rest = argv[1:]
         if rest == ["--hook"]:

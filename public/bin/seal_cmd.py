@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""seal_cmd.py - close --seal: seal a closing with a manifest; check verifies that manifest."""
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import shutil
+
+BIN = os.path.dirname(os.path.abspath(__file__))
+if BIN not in sys.path:
+    sys.path.insert(0, BIN)
+
+import chain_rules
+import close_check
+import vault_locate
+
+USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] | verify [--project DIR] | --notice | --autotest"
+
+NOTICE = (
+    "NAME      seal_cmd.py - close --seal writes <project>/.sealwiki/manifest.json (log sha, entry count, sha of every raw file) and appends one sealed clôture entry naming that manifest; check compares each raw file with the manifest.\n"
+    "READS     --project (default: current folder), vault/log.md, every file under vault/raw except .keep, <project>/.sealwiki/manifest.json.\n"
+    "WRITES    <project>/.sealwiki/manifest.json and one clôture entry through journal_add.py, only when the closing check passes; a refusal writes nothing. Exit 0 sealed or already sealed, 2 usage, 6 closing not done, 7 raw modified since the seal.\n"
+    "EXAMPLE   python3 sealwiki.py close --seal --project ~/projects/demo\n"
+    "PITFALLS  2026-12-03 a sealed closing meant nothing if raw/ could still be edited afterwards; check now refuses on any raw file that no longer matches the manifest.\n"
+)
+
+TITLE = "clôture"
+HEAD = re.compile(r"^## \[\d{4}-\d\d-\d\d \d\d:\d\d\] (.*)$")
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _vault_and_log(project):
+    """Return (vault, log text) for project, or ("", None) when no log is found."""
+    vault = vault_locate.resolve(project)[1]
+    if not vault:
+        return "", None
+    path = os.path.join(vault, "log.md")
+    if not os.path.isfile(path):
+        return vault, None
+    with open(path, "r", encoding="utf-8") as handle:
+        return vault, handle.read()
+
+
+def _manifest_path(project):
+    return os.path.join(project, ".sealwiki", "manifest.json")
+
+
+def _raw_sha_map(raw_dir):
+    """Return dict relative path -> sha256 hex for every file under raw_dir except .keep."""
+    raw = {}
+    if os.path.isdir(raw_dir):
+        for dirpath, _dirnames, filenames in os.walk(raw_dir):
+            for name in filenames:
+                if name == ".keep":
+                    continue
+                full = os.path.join(dirpath, name)
+                rel = os.path.relpath(full, raw_dir).replace(os.sep, "/")
+                with open(full, "rb") as handle:
+                    raw[rel] = _sha(handle.read())
+    return raw
+
+
+def manifest(project):
+    """Return the manifest dict of project."""
+    project = os.path.abspath(project)
+    vault, text = _vault_and_log(project)
+    text = text or ""
+    _ok, n, _bad, _reason = chain_rules.verify(text)
+    return {
+        "format_version": 1,
+        "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+        "log_sha256": _sha(text.encode("utf-8")),
+        "entries": n,
+        "raw": _raw_sha_map(os.path.join(vault, "raw")),
+    }
+
+
+def _last_entry_manifest(project):
+    """Return the Manifeste field of the last journal entry when its title is clôture, else None."""
+    _vault, text = _vault_and_log(project)
+    if text is None:
+        return None
+    ents = chain_rules.entries(text)
+    if not ents:
+        return None
+    lines = ents[-1]["body"].split("\n")
+    m = HEAD.match(lines[0])
+    if not m or m.group(1) != TITLE:
+        return None
+    for line in lines[1:]:
+        if line.startswith("Manifeste: "):
+            return line[len("Manifeste: "):].strip()
+    return None
+
+
+def seal(project):
+    """Seal the closing of project with a manifest. Return (code, lines)."""
+    project = os.path.abspath(project)
+    code, lignes = close_check.check(project, None)
+    if code != 0:
+        return (6, lignes + ["SCEAU REFUSÉ : clôture non faite"])
+    path = _manifest_path(project)
+    man = manifest(project)
+    if os.path.isfile(path):
+        with open(path, "rb") as handle:
+            data = handle.read()
+        try:
+            stored = json.loads(data.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            stored = None
+        if (isinstance(stored, dict) and stored.get("raw") == man["raw"]
+                and _last_entry_manifest(project) == _sha(data)):
+            return (0, ["DÉJÀ SCELLÉ"])
+    text = json.dumps(man, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    vault = vault_locate.resolve(project)[1]
+    proc = subprocess.run(
+        [sys.executable, "-I", os.path.join(BIN, "journal_add.py"),
+         "--vault", vault, "--title", TITLE,
+         "--field", "Décision=clôture scellée",
+         "--field", "Manifeste=" + _sha(text.encode("utf-8"))],
+        capture_output=True, text=True)
+    if proc.returncode != 0:
+        msg = (proc.stderr or proc.stdout).strip()
+        return (6, ["SCEAU REFUSÉ : entrée refusée par journal_add : " + msg])
+    return (0, ["SCEAU POSÉ : " + str(man["entries"]) + " entrées, "
+                + str(len(man["raw"])) + " fichiers raw"])
+
+
+def verify_manifest(project):
+    """Compare each raw file listed in the manifest with its recorded sha. Return (code, lines)."""
+    project = os.path.abspath(project)
+    path = _manifest_path(project)
+    if not os.path.isfile(path):
+        return (0, [])
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            stored = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return (0, [])
+    raw = stored.get("raw") if isinstance(stored, dict) else None
+    if not isinstance(raw, dict):
+        return (0, [])
+    vault = vault_locate.resolve(project)[1]
+    lignes = []
+    for rel in sorted(raw):
+        full = os.path.join(vault, "raw", rel) if vault else ""
+        if not full or not os.path.isfile(full):
+            lignes.append("CHECK ROUGE : raw modifié : " + rel)
+            continue
+        with open(full, "rb") as handle:
+            if _sha(handle.read()) != raw[rel]:
+                lignes.append("CHECK ROUGE : raw modifié : " + rel)
+    if lignes:
+        return (7, lignes)
+    return (0, [])
+
+
+def _run_autotest():
+    """Five proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
+    tmp = tempfile.mkdtemp()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["SEALWIKI_HOME"] = os.path.join(tmp, "home")
+    env["SEALWIKI_SESSIONS"] = os.path.join(tmp, "sessions")
+    env["PYTHONPYCACHEPREFIX"] = os.path.join(tmp, "pycache")
+    me = os.path.abspath(__file__)
+    sealwiki = os.path.join(BIN, "sealwiki.py")
+    failures = 0
+
+    def run(script, args):
+        return subprocess.run([sys.executable, "-I", script] + args, capture_output=True, text=True,
+                              env=env, cwd=tmp)
+
+    def report(index, ok, expected, got):
+        nonlocal failures
+        if not ok:
+            failures += 1
+        print(("PASS" if ok else "FAIL") + " epreuve " + str(index) + " : attendu " + expected
+              + ", obtenu " + got)
+
+    def read_bytes(path):
+        try:
+            with open(path, "rb") as handle:
+                return handle.read()
+        except OSError:
+            return None
+
+    try:
+        import vault_new
+
+        proj = os.path.join(tmp, "PROJ")
+        vault_new.create(proj, "demo", "2026-12-03")
+        vault = os.path.join(proj, "vault")
+        with open(os.path.join(vault, "raw", "a.txt"), "w", encoding="utf-8") as handle:
+            handle.write("source\n")
+        log_path = os.path.join(vault, "log.md")
+        manifest_path = os.path.join(proj, ".sealwiki", "manifest.json")
+
+        # 1: seal on a fresh vault with the raw fixture: code 0, manifest.json holding raw a.txt,
+        #    last journal entry titled clôture with Manifeste = sha256 of the manifest file.
+        r = run(me, ["seal", "--project", proj])
+        data = read_bytes(manifest_path)
+        stored = None
+        try:
+            stored = json.loads(data.decode("utf-8"))
+        except (AttributeError, ValueError, UnicodeDecodeError):
+            pass
+        sha_file = _sha(data) if data is not None else ""
+        log_text = (read_bytes(log_path) or b"").decode("utf-8")
+        ents = chain_rules.entries(log_text)
+        last = ents[-1]["body"] if ents else ""
+        ok1 = (r.returncode == 0 and isinstance(stored, dict)
+               and stored.get("raw", {}).get("a.txt") == _sha(b"source\n")
+               and "clôture" in last and "Manifeste: " + sha_file in last)
+        report(1, ok1, "code 0, manifest.json avec raw a.txt, derniere entree cloture avec Manifeste=sha du fichier",
+               "code " + str(r.returncode)
+               + " raw=" + repr(stored.get("raw") if isinstance(stored, dict) else None)
+               + " Manifeste=" + str("Manifeste: " + sha_file in last))
+
+        # 2: a second seal: code 0, DÉJÀ SCELLÉ, log.md unchanged byte for byte.
+        before2 = read_bytes(log_path)
+        r = run(me, ["seal", "--project", proj])
+        after2 = read_bytes(log_path)
+        ok2 = r.returncode == 0 and "DÉJÀ SCELLÉ" in r.stdout and before2 == after2
+        report(2, ok2, "code 0, DÉJÀ SCELLÉ, log.md inchangé octet pour octet",
+               "code " + str(r.returncode) + " stdout=" + repr(r.stdout)
+               + " inchangé=" + str(before2 == after2))
+
+        # 3: a.txt modified: verify_manifest returns code 7 with the rouge line.
+        with open(os.path.join(vault, "raw", "a.txt"), "w", encoding="utf-8") as handle:
+            handle.write("modifié\n")
+        r = run(me, ["verify", "--project", proj])
+        ok3 = r.returncode == 7 and "CHECK ROUGE : raw modifié : a.txt" in r.stdout
+        report(3, ok3, "code 7 avec CHECK ROUGE : raw modifié : a.txt",
+               "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
+
+        # 4: with the manque fixture: seal returns 6, log.md unchanged.
+        ts4 = (datetime.datetime.now() + datetime.timedelta(minutes=5)).isoformat()
+        with open(os.path.join(proj, ".sealwiki", "manques.jsonl"), "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"ts": ts4, "session": "s9", "geste": "git commit -m x"}) + "\n")
+        before4 = read_bytes(log_path)
+        r = run(me, ["seal", "--project", proj])
+        after4 = read_bytes(log_path)
+        ok4 = (r.returncode == 6 and before4 == after4
+               and "SCEAU REFUSÉ : clôture non faite" in r.stdout)
+        report(4, ok4, "code 6 avec SCEAU REFUSÉ, log.md inchangé octet pour octet",
+               "code " + str(r.returncode) + " stdout=" + repr(r.stdout)
+               + " inchangé=" + str(before4 == after4))
+
+        # 5: sealwiki.py close --seal --project run as a subprocess: code 0.
+        proj5 = os.path.join(tmp, "PROJ5")
+        vault_new.create(proj5, "cinq", "2026-12-03")
+        with open(os.path.join(proj5, "vault", "raw", "a.txt"), "w", encoding="utf-8") as handle:
+            handle.write("source\n")
+        r = run(sealwiki, ["close", "--seal", "--project", proj5])
+        ok5 = r.returncode == 0 and "SCEAU POSÉ" in r.stdout
+        report(5, ok5, "sealwiki.py close --seal --project : code 0",
+               "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 0 if failures == 0 else 1
+
+
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv == ["--notice"]:
+        print(NOTICE)
+        return 0
+    if argv == ["--autotest"]:
+        return _run_autotest()
+    if not argv or argv[0] not in ("seal", "verify"):
+        sys.stderr.write(USAGE_MSG + "\n")
+        return 2
+    cmd = argv[0]
+    rest = argv[1:]
+    project = os.path.abspath(os.getcwd())
+    i = 0
+    while i < len(rest):
+        if rest[i] == "--project" and i + 1 < len(rest):
+            project = os.path.abspath(rest[i + 1])
+            i += 2
+        else:
+            sys.stderr.write(USAGE_MSG + "\n")
+            return 2
+    if cmd == "seal":
+        code, lines = seal(project)
+    else:
+        code, lines = verify_manifest(project)
+    print("\n".join(lines))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

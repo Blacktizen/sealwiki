@@ -27,4 +27,5 @@ py-modules = [
   "session_event", "session_log", "session_resume", "shell_quotes", "shell_rules",
   "shell_split", "shell_targets", "shell_tokens", "shell_vars", "subject_rules",
   "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd",
+  "seal_cmd",
 ]
