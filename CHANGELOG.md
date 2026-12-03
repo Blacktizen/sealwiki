@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — 2026-12-03
+
+- `doctor` line « inscription »: sealwiki enabled in settings.json, and no leftover of a predecessor memory tool listed by the user in the local `~/.sealwiki/anciens.json` (environment variables, folders, stale patterns in CLAUDE.md and settings hooks).
+- `docs/INSTALL.md`: what installation writes and where, inscription checks, uninstall.
+- Python 3.10: one f-string fixed (CI found it).
+
 ## 0.2.0 — 2026-12-03
 
 After two external audits and a counter-review.

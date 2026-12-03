@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
@@ -36,7 +36,7 @@ NOTICE = (
     "PITFALLS  2026-12-03 a guard unplugged from hooks.json looked healthy because nothing ran it; doctor reads the wiring itself, and each ROUGE line says how to fix it.\n"
 )
 
-NAMES = ("R1", "R2 chaîne", "vault", "manques", "dernière clôture", "garde-fous", "plugin installé")
+NAMES = ("R1", "R2 chaîne", "vault", "manques", "dernière clôture", "garde-fous", "plugin installé", "inscription")
 
 
 def _home():
@@ -294,7 +294,15 @@ def _check_installed(directory):
     return install_check.state(REPO, dirs)
 
 
-CHECKS = (_check_r1, _check_r2, _check_vault, _check_manques, _check_close, _check_guards, _check_installed)
+def _check_inscription(directory):
+    import inscription_check  # sealwiki the only memory: enabled, no predecessor left (2026-12-03)
+    home = os.path.expanduser("~")
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
+    return inscription_check.state(home, cfg, _home(), dict(os.environ))
+
+
+CHECKS = (_check_r1, _check_r2, _check_vault, _check_manques, _check_close, _check_guards, _check_installed,
+          _check_inscription)
 
 
 def doctor_lines(directory):
@@ -456,7 +464,8 @@ def _run_autotest():
     SETTINGS_PROJECT = ('{"hooks": {"Stop": [{"hooks": [{"type": "command", '
                         '"command": "python3 -I /x/r1_guard.py"}]}]}}')
     tmp = tempfile.mkdtemp()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("GIT_") and k != "CLAUDE_CONFIG_DIR"}  # the tester's own setup stays out
     env["SEALWIKI_HOME"] = os.path.join(tmp, "home")
     env["HOME"] = os.path.join(tmp, "home")
     env["PYTHONPYCACHEPREFIX"] = os.path.join(tmp, "pycache")
@@ -493,8 +502,8 @@ def _run_autotest():
         # 1: a healthy project gives six VERT lines (garde-fous since 2026-12-03) and exit 0.
         r = run(["doctor", "--project", proj])
         n_green = sum(1 for ln in r.stdout.splitlines() if ln.startswith("VERT"))
-        report(1, new.returncode == 0 and r.returncode == 0 and n_green == 7,
-               "code 0 et 7 VERT", "code " + str(r.returncode) + " et " + str(n_green) + " VERT")
+        report(1, new.returncode == 0 and r.returncode == 0 and n_green == 8,
+               "code 0 et 8 VERT", "code " + str(r.returncode) + " et " + str(n_green) + " VERT")
 
         # 2: a folder without a project gives exit 1 and a ROUGE vault line.
         empty = os.path.join(tmp, "VIDE")
@@ -591,10 +600,10 @@ def _run_autotest():
         report(10, ok10, "VERT vault avec (trouvé dans un parent, hors du dossier courant : ...)",
                "ligne=" + repr(line10))
 
-        # 11: version prints exactly "sealwiki 0.2.0 (format 1, api 1.0)" and exits 0.
+        # 11: version prints exactly "sealwiki " + VERSION + " (format 1, api 1.0)" and exits 0.
         r = run(["version"])
-        ok11 = r.returncode == 0 and r.stdout == "sealwiki 0.2.0 (format 1, api 1.0)\n"
-        report(11, ok11, "code 0 et stdout 'sealwiki 0.2.0 (format 1, api 1.0)'",
+        ok11 = r.returncode == 0 and r.stdout == "sealwiki " + VERSION + " (format 1, api 1.0)\n"
+        report(11, ok11, "code 0 et stdout 'sealwiki " + VERSION + " (format 1, api 1.0)'",
                "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
 
         # 12: compte.py copied into SEALWIKI_HOME/modules is listed by modules,
