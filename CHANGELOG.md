@@ -1,0 +1,26 @@
+# Changelog
+
+## 0.2.0 — 2026-12-03
+
+After two external audits and a counter-review.
+
+- The write guard is wired into the plugin: settings, session logs, anchors, plugin code and the vault
+  journal can no longer be written by the assistant (`write_guard.py`). A command made only of git
+  is never refused.
+- A call whose outcome is unknown stays a gesture: `PostToolUseFailure` is recorded, and the last call
+  of a killed session counts.
+- One strict closing check for `close --check` and `close --seal`: the session of this project, open
+  gaps, unreadable gap files, and the whole vault check (pages, index, sources, cited commits).
+- Guards fail closed for writes (reads stay free); an open gap blocks writes and gestures until logged.
+- Writes made through the terminal (`sed -i`, redirections, `tee`, `rm`, inline Python) are gestures.
+- An entry settles only the writes it names (file or folder); titles with `\$` are read as the shell does.
+- Long Bash commands are kept whole in the session log.
+- `init` chains existing git hooks (`.git/hooks`, Husky, Lefthook) and checks git exit codes.
+- `doctor`: seven lines, including every guard of `hooks.json` and a warning when the installed plugin
+  copy differs from the source; a one-line guard summary is shown at startup, even outside a project.
+- Modules: `format_min`/`format_max` and `api_version`; trust stated in `docs/MODULES.md`.
+- README: one install path, platforms, what is and is not guaranteed.
+
+## 0.1.0 — 2026-12-03
+
+First public version.
