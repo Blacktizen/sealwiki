@@ -10,7 +10,7 @@ import chain_rules
 
 DIRS = ["raw", "01-context", "02-decisions", "03-measures", "04-pitfalls", "05-reference"]
 
-SCHEMA = "# SCHEMA - the rules of {name}'s memory\n\n<!-- REQUIRED-READING\noverview.md\ntodo.md\n-->\n\n## Rules\n- \u26d4\u26d4 One fact lives in one place: link to it, never copy it.\n- \u26d4\u26d4 raw/ is immutable: a source is never edited.\n- \u26d4 log.md is append-only and sealed: add entries with journal_add.py, never edit one.\n- \u26d4 Every live page is listed in index.md, every raw/ file is cited in sources.md.\n- \u2b50\u2b50 Before writing, restate the bearing lines of the required pages (reading_gate.py).\n"
+SCHEMA = "format_version: 1\n\n# SCHEMA - the rules of {name}'s memory\n\n<!-- REQUIRED-READING\noverview.md\ntodo.md\n-->\n\n## Rules\n- \u26d4\u26d4 One fact lives in one place: link to it, never copy it.\n- \u26d4\u26d4 raw/ is immutable: a source is never edited.\n- \u26d4 log.md is append-only and sealed: add entries with journal_add.py, never edit one.\n- \u26d4 Every live page is listed in index.md, every raw/ file is cited in sources.md.\n- \u2b50\u2b50 Before writing, restate the bearing lines of the required pages (reading_gate.py).\n"
 OVERVIEW = "# {name} - where we stand\nupdated: {today}\n\n- \u2b50\u2b50 Vault created on {today}. Nothing decided yet.\n"
 TODO = "# {name} - todo\n\nEach line says who decides: (me) or (operator).\n\n- [ ] (operator) Describe the project in overview.md.\n"
 INDEX = "# Index\n\n- [[SCHEMA]] the rules\n- [[overview]] where we stand\n- [[todo]] the only list\n- [[log]] the sealed log\n- [[sources]] every raw file\n"
@@ -22,7 +22,9 @@ USAGE = "usage: vault_new.py --root DIR --name NAME [--today YYYY-MM-DD] | --not
 NOTICE = (
     "NAME      vault_new.py - mounts a new project's memory vault in one command: folders, rules, todo, sealed log, index and sources.\n"
     "READS     --root, --name, --today (default: today's date).\n"
-    "WRITES    <root>/vault and nothing else; a vault that exists and is not empty is refused, nothing written. Exit 0 created, 2 usage, 3 refused.\n"
+    "WRITES    <root>/vault and nothing else; a vault that exists and is not empty is refused, nothing written; "
+    "an empty --name or one holding /, a newline or a carriage return is refused on stderr, nothing written. "
+    "Exit 0 created, 2 usage or invalid name, 3 refused.\n"
     "EXAMPLE   python3 vault_new.py --root ~/projects/demo --name demo\n"
     "PITFALLS  2026-09-22 vaults made by hand forgot the todo or the index, and the closing check failed on day one.\n"
     "          Every vault now starts complete, with a sealed log, and passes vault_check.py as created."
@@ -62,10 +64,11 @@ def create(root, name, today):
 
 
 def run_autotest():
-    """Run the 5 acceptance tests and exit 0 or 1."""
+    """Run the 6 acceptance tests and exit 0 or 1."""
     R = tempfile.mkdtemp()
+    env_clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     passed = 0
-    total = 5
+    total = 6
     try:
         # --- Test 1: templates structure and content ---
         t = templates("demo", "2026-09-26")
@@ -132,12 +135,12 @@ def run_autotest():
         os.makedirs(R4)
         script = os.path.abspath(__file__)
         cmd4 = [sys.executable, script, "--root", R4, "--name", "demo", "--today", "2026-09-26"]
-        p4a = subprocess.run(cmd4, capture_output=True, text=True)
+        p4a = subprocess.run(cmd4, capture_output=True, text=True, env=env_clean)
         vault4 = os.path.join(R4, "vault")
         exp4a_out = "CREATED 12 files in " + vault4 + "\n"
         cond4a = (p4a.returncode == 0 and p4a.stdout == exp4a_out)
         if cond4a:
-            p4b = subprocess.run(cmd4, capture_output=True, text=True)
+            p4b = subprocess.run(cmd4, capture_output=True, text=True, env=env_clean)
             exp4b_out = "REFUSED " + vault4 + " is not empty: nothing written\n"
             cond4b = (p4b.returncode == 3 and p4b.stdout == exp4b_out)
             if cond4b:
@@ -153,11 +156,11 @@ def run_autotest():
         # --- Test 5: notice, usage with no args, missing --name ---
         R5 = os.path.join(R, "t5")
         os.makedirs(R5)
-        p5a = subprocess.run([sys.executable, script, "--notice"], capture_output=True, text=True)
+        p5a = subprocess.run([sys.executable, script, "--notice"], capture_output=True, text=True, env=env_clean)
         cond5a = (p5a.returncode == 0 and p5a.stdout.startswith("NAME      vault_new.py"))
-        p5b = subprocess.run([sys.executable, script], capture_output=True, text=True)
+        p5b = subprocess.run([sys.executable, script], capture_output=True, text=True, env=env_clean)
         cond5b = (p5b.returncode == 2 and p5b.stdout == USAGE + "\n")
-        p5c = subprocess.run([sys.executable, script, "--root", R5], capture_output=True, text=True)
+        p5c = subprocess.run([sys.executable, script, "--root", R5], capture_output=True, text=True, env=env_clean)
         cond5c = (p5c.returncode == 2)
         cond5 = cond5a and cond5b and cond5c
         if cond5:
@@ -167,6 +170,25 @@ def run_autotest():
             print("FAIL 5: expected=notice 0, no-arg 2, missing-name 2; obtained=notice_code="
                   + str(p5a.returncode) + " noarg_code=" + str(p5b.returncode)
                   + " noarg_out=" + repr(p5b.stdout) + " missing_code=" + str(p5c.returncode))
+
+        # --- Test 6: empty name and name with a slash are refused, nothing written ---
+        R6 = os.path.join(R, "t6")
+        os.makedirs(R6)
+        p6a = subprocess.run([sys.executable, script, "--root", R6, "--name", ""],
+                             capture_output=True, text=True, env=env_clean)
+        p6b = subprocess.run([sys.executable, script, "--root", R6, "--name", "a/b"],
+                             capture_output=True, text=True, env=env_clean)
+        cond6 = (p6a.returncode == 2 and "REFUS : nom invalide" in p6a.stderr
+                 and p6b.returncode == 2 and "REFUS : nom invalide" in p6b.stderr
+                 and os.listdir(R6) == [])
+        if cond6:
+            print("PASS 6: expected=code 2, REFUS : nom invalide en stderr, aucun dossier; obtained=ok")
+            passed += 1
+        else:
+            print("FAIL 6: expected=code 2, REFUS : nom invalide en stderr, aucun dossier; obtained=empty_code="
+                  + str(p6a.returncode) + " empty_stderr=" + repr(p6a.stderr)
+                  + " slash_code=" + str(p6b.returncode) + " slash_stderr=" + repr(p6b.stderr)
+                  + " listing=" + repr(os.listdir(R6)))
     finally:
         shutil.rmtree(R)
 
@@ -215,6 +237,10 @@ def main():
 
     if root is None or name is None:
         print(USAGE)
+        sys.exit(2)
+
+    if name == "" or "/" in name or "\n" in name or "\r" in name:
+        sys.stderr.write("REFUS : nom invalide\n")
         sys.exit(2)
 
     if today is None:

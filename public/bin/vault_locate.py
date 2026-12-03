@@ -41,12 +41,18 @@ def resolve(folder):
     if folder is None or folder == "":
         return ("", "")
     current = os.path.abspath(folder)
+    home = os.path.abspath(os.path.expanduser("~"))
+    under_home = current == home or current.startswith(home + os.sep)
     while True:
         vault = vault_of(current)
         if vault != "":
             if vault == current and vault_of(os.path.dirname(current)) == current:
                 return (os.path.dirname(current), vault)
             return (current, vault)
+        if os.path.isdir(os.path.join(current, ".git")):
+            return ("", "")
+        if under_home and current == home:
+            return ("", "")
         parent = os.path.dirname(current)
         if parent == current:
             return ("", "")
@@ -155,6 +161,38 @@ def _autotest():
         print(f"PASS test5: {exp5} exit0; no-args exit2")
     else:
         print(f"FAIL test5: expected {exp5} exit0; no-args exit2 got {got5a} exit{rc5a}; no-args exit{rc5b}")
+        all_pass = False
+
+    # Epreuve 6 : la remontée s'arrête au premier dossier contenant .git (racine du dépôt)
+    os.makedirs(os.path.join(T, "outer", "vault"), exist_ok=True)
+    with open(os.path.join(T, "outer", "vault", "log.md"), "w", encoding="utf-8") as f:
+        f.write("x\n")
+    with open(os.path.join(T, "outer", ".memoire"), "w", encoding="utf-8") as f:
+        f.write("vault\n")
+    os.makedirs(os.path.join(T, "outer", "repo", ".git"), exist_ok=True)
+    os.makedirs(os.path.join(T, "outer", "repo", "sub"), exist_ok=True)
+    exp6 = repr(("", ""))
+    got6, rc6 = run(os.path.join(T, "outer", "repo", "sub"))
+    ok = (got6 == exp6 and rc6 == 0)
+    if ok:
+        print(f"PASS test6: {exp6}")
+    else:
+        print(f"FAIL test6: expected {exp6} got {got6} exit{rc6}")
+        all_pass = False
+
+    # Epreuve 7 : hors dépôt git, la remontée continue jusqu'au vault
+    os.makedirs(os.path.join(T, "o4", "vault"), exist_ok=True)
+    with open(os.path.join(T, "o4", "vault", "log.md"), "w", encoding="utf-8") as f:
+        f.write("x\n")
+    os.makedirs(os.path.join(T, "o4", "x", "y"), exist_ok=True)
+    exp7 = repr((os.path.realpath(os.path.join(T, "o4")),
+                 os.path.realpath(os.path.join(T, "o4", "vault"))))
+    got7, rc7 = run(os.path.join(T, "o4", "x", "y"))
+    ok = (got7 == exp7 and rc7 == 0)
+    if ok:
+        print(f"PASS test7: {exp7}")
+    else:
+        print(f"FAIL test7: expected {exp7} got {got7} exit{rc7}")
         all_pass = False
 
     return 0 if all_pass else 1

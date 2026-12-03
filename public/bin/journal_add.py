@@ -11,13 +11,14 @@ import subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import chain_rules
 import page_rules
+import subject_rules
 
-USAGE = 'usage: journal_add.py --vault DIR --title TITLE --field KEY=VALUE [--field KEY=VALUE ...] [--when "YYYY-MM-DD HH:MM"] | --notice | --autotest'
+USAGE = 'usage: journal_add.py --vault DIR --title TITLE --field KEY=VALUE [--field KEY=VALUE ...] [--geste ID] [--sujet S] [--remplace TITRE] [--when "YYYY-MM-DD HH:MM"] | --notice | --autotest'
 
 NOTICE = (
     "NAME      journal_add.py - appends one sealed entry to a vault's append-only log, after checking the existing chain.\n"
     "READS     --vault; the vault's log.md, found by name anywhere in the vault.\n"
-    "WRITES    one entry at the end of log.md; a broken chain is refused, nothing written. Exit 0 appended, 2 usage, 3 no log.md, 4 chain broken.\n"
+    "WRITES    one entry at the end of log.md; a broken chain is refused, nothing written; a subject that is already active, or a --remplace that names no entry, is refused on stderr, nothing written. Exit 0 appended, 2 usage, 3 no log.md, 4 chain broken, 5 subject refused.\n"
     "EXAMPLE   python3 journal_add.py --vault ~/projects/demo/vault --title \"Parser fixed\" --field \"Decision=resolve pages by name\" --field \"Why=a moved page bricked the gate\"\n"
     "PITFALLS  2026-09-06 55 minutes and 5 commits went by without one log entry, then 8 entries were dumped in 3 minutes.\n"
     "          An entry is one command, written right after the gesture; the chain shows when an older one was touched."
@@ -36,7 +37,7 @@ def vault_files(vault):
     return sorted(files)
 
 
-def append(vault, when, title, fields):
+def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
     """Append a sealed entry to the vault log after verifying the chain. Returns (code, message)."""
     rel, err = page_rules.resolve("log.md", vault_files(vault))
     if rel is None:
@@ -47,6 +48,16 @@ def append(vault, when, title, fields):
     ok, n, bad, reason = chain_rules.verify(text)
     if not ok:
         return (4, "REFUSED log chain broken: " + reason + ": nothing written")
+    if remplace is not None and remplace not in subject_rules.titles(text):
+        return (5, "REFUS : --remplace introuvable : " + remplace)
+    if sujet is not None:
+        active = subject_rules.active_by_subject(text).get(sujet, [])
+        if active and (remplace is None or remplace not in active):
+            return (5, "REFUS : sujet déjà actif : " + sujet + " (" + active[0] + ") ; ajoute --remplace")
+    fields = list(fields)  # the given --field pairs first, then Geste, Sujet, Remplace, only those given
+    for key, value in (("Geste", geste), ("Sujet", sujet), ("Remplace", remplace)):
+        if value is not None:
+            fields.append((key, value))
     entry = chain_rules.render(chain_rules.last_hash(text), when, title, fields)
     sep = "\n" if text.endswith("\n") else "\n\n"
     with open(path, "a", encoding="utf-8") as f:
@@ -69,6 +80,8 @@ def _parse_args(args):
     title = None
     fields = []
     when = None
+    # a --field Geste/Sujet/Remplace counts exactly as its own option
+    special = {"Geste": None, "Sujet": None, "Remplace": None}
     i = 0
     while i < len(args):
         a = args[i]
@@ -89,20 +102,29 @@ def _parse_args(args):
             if "=" not in val:
                 return (None, None)
             k, v = val.split("=", 1)
-            fields.append((k, v))
+            if k in special:
+                special[k] = v
+            else:
+                fields.append((k, v))
             i += 2
         elif a == "--when":
             if i + 1 >= len(args):
                 return (None, None)
             when = args[i + 1]
             i += 2
+        elif a in ("--geste", "--sujet", "--remplace"):
+            if i + 1 >= len(args):
+                return (None, None)
+            special[a[2:].capitalize()] = args[i + 1]
+            i += 2
         else:
             return (None, None)
-    if vault is None or title is None or len(fields) == 0:
+    if vault is None or title is None or (len(fields) == 0 and all(v is None for v in special.values())):
         return (None, None)
     if when is None:
         when = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    return ("append", {"vault": vault, "title": title, "fields": fields, "when": when})
+    return ("append", {"vault": vault, "title": title, "fields": fields, "when": when,
+                       "geste": special["Geste"], "sujet": special["Sujet"], "remplace": special["Remplace"]})
 
 
 def _autotest():
@@ -207,6 +229,45 @@ def _autotest():
             and p5e.returncode == 3
         )
         results.append((5, exp5, (p5a.returncode, p5b.returncode, p5c.returncode, p5d.returncode, p5e.returncode)))
+
+        # --- Proof 6 ---
+        V6 = os.path.join(tmp, "v6")
+        os.makedirs(V6, exist_ok=True)
+        make(V6)
+        p6 = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), "--vault", V6, "--title", "geste",
+             "--field", "Decision=d", "--field", "Sujet=s1", "--geste", "g1", "--remplace", "setup",
+             "--when", "2026-09-26 12:00"],
+            capture_output=True, text=True
+        )
+        with open(os.path.join(V6, "log.md"), "r", encoding="utf-8") as f:
+            c6 = f.read()
+        pos = [c6.find(x) for x in ("Decision: d", "Geste: g1", "Sujet: s1", "Remplace: setup")]
+        exp6 = (p6.returncode == 0 and -1 not in pos and pos == sorted(pos)
+                and c6.count("Sujet: s1") == 1 and chain_rules.verify(c6)[0])
+        results.append((6, exp6, (p6.returncode, pos, c6.count("Sujet: s1"))))
+
+        # --- Proof 7 ---
+        V7 = os.path.join(tmp, "v7")
+        os.makedirs(V7, exist_ok=True)
+        make(V7)
+        p7a = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), "--vault", V7, "--title", "port",
+             "--field", "Decision=a", "--sujet", "port", "--when", "2026-09-26 13:00"],
+            capture_output=True, text=True
+        )
+        with open(os.path.join(V7, "log.md"), "rb") as f:
+            before7 = f.read()
+        p7b = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), "--vault", V7, "--title", "port2",
+             "--field", "Decision=b", "--sujet", "port", "--when", "2026-09-26 13:01"],
+            capture_output=True, text=True
+        )
+        with open(os.path.join(V7, "log.md"), "rb") as f:
+            after7 = f.read()
+        exp7 = (p7a.returncode == 0 and p7b.returncode == 5 and before7 == after7
+                and "REFUS : sujet déjà actif : port (port) ; ajoute --remplace" in p7b.stderr)
+        results.append((7, exp7, (p7a.returncode, p7b.returncode, before7 == after7, p7b.stderr.strip())))
     finally:
         shutil.rmtree(tmp)
 
@@ -230,8 +291,12 @@ def main():
         sys.exit(0)
     if mode == "autotest":
         sys.exit(_autotest())
-    code, msg = append(kw["vault"], kw["when"], kw["title"], kw["fields"])
-    print(msg)
+    code, msg = append(kw["vault"], kw["when"], kw["title"], kw["fields"],
+                       geste=kw["geste"], sujet=kw["sujet"], remplace=kw["remplace"])
+    if code == 5:
+        sys.stderr.write(msg + "\n")
+    else:
+        print(msg)
     sys.exit(code)
 
 

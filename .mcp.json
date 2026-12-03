@@ -1,0 +1,1 @@
+{"mcpServers": {"sealwiki": {"command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/public/bin/mcp_server.py"]}}}
