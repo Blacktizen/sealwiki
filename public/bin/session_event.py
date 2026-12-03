@@ -79,7 +79,9 @@ def build(payload, now, vault, transcript_lines):
         entry["tool"] = payload.get("tool_name", "")
         entry["id"] = payload.get("tool_use_id", "")
         full = json.dumps(payload.get("tool_input", {}), ensure_ascii=False)
-        entry["input"] = full[:INPUT_LIMIT]
+        # a cut Bash command is no longer JSON and its gesture vanished from R1 (2026-12-03): kept whole up to 1 MB
+        limit = 1000000 if entry["tool"] == "Bash" else INPUT_LIMIT
+        entry["input"] = full[:limit]
         entry["input_sha256"] = hashlib.sha256(full.encode("utf-8")).hexdigest()
     elif name in ("PostToolUse", "PostToolUseFailure"):
         # 2026-12-03: a failed call may have changed a state first (git commit && false): it ends the call too
@@ -157,7 +159,7 @@ def _autotest():
         and entry_3.get("event") == "tool_before"
         and entry_3.get("tool") == "Bash"
         and entry_3.get("id") == "t9"
-        and len(entry_3.get("input", "")) == 20000
+        and entry_3.get("input", "") == json.dumps(LONG, ensure_ascii=False)  # Bash kept whole (2026-12-03)
         and entry_3.get("input_sha256") == expected_sha
     ):
         print("PASS 3: build PreToolUse")
