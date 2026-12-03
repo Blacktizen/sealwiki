@@ -87,6 +87,9 @@ def title_of(command):
 def log_vaults(command):
     if not is_log_call(command):
         return []
+    import safe_vars
+    # --vault $V with V=... earlier in the same command (03/12)
+    command = safe_vars.resolve(command)
     result = []
     for match in VAULT_ARG.finditer(command):
         value = match.group(1)

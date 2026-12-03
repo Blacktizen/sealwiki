@@ -218,7 +218,8 @@ def _resolve(text):
         if len(entries) != 1:
             continue
         value, a_start, a_end = entries[0]
-        token = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])")
+        # \w is Unicode: the V of "Vérifiable" is part of a word, not the name V
+        token = re.compile(r"(?<![\w])" + re.escape(name) + r"(?![\w])")
         usages = []
         blocked = False
         for m in token.finditer(text):
