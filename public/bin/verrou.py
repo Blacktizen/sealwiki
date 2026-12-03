@@ -182,6 +182,7 @@ def _cmd_start():
 
 
 def _cmd_pre():
+    payload = None
     try:
         payload = json.load(sys.stdin)
         cwd = payload.get("cwd", "")
@@ -204,6 +205,12 @@ def _cmd_pre():
                     _write_json(lu_path, lu)
                     return
 
+        import verrou_ferme  # a gap left at a second Stop blocks writes and gestures (2026-12-03)
+        refus = verrou_ferme.open_gap_refusal(root, vault, tool_name, tool_input)
+        if refus:
+            print(refus)
+            return
+
         if targets_vault(payload, vault) and not read_marked(root, session_id):
             out = {
                 "hookSpecificOutput": {
@@ -215,11 +222,16 @@ def _cmd_pre():
             }
             print(json.dumps(out, ensure_ascii=False))
     except Exception as exc:
-        print(str(exc), file=sys.stderr)
+        import verrou_ferme  # fails CLOSED for writes, never for reads (2026-12-03)
+        name = payload.get("tool_name") if isinstance(payload, dict) else None
+        out = verrou_ferme.pre_error(name, exc)
+        if out:
+            print(out)
         sys.exit(0)
 
 
 def _cmd_stop():
+    payload = None
     try:
         payload = json.load(sys.stdin)
         cwd = payload.get("cwd", "")
@@ -237,7 +249,11 @@ def _cmd_stop():
             }
             print(json.dumps(out, ensure_ascii=False))
     except Exception as exc:
-        print(str(exc), file=sys.stderr)
+        import verrou_ferme
+        active = bool(payload.get("stop_hook_active")) if isinstance(payload, dict) else False
+        out = verrou_ferme.stop_error(exc, active)
+        if out:
+            print(out)
         sys.exit(0)
 
 
