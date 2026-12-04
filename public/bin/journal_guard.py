@@ -344,6 +344,17 @@ def is_protected(path, protected, cwd):
     return (is_vault_journal(p) or is_vault_marker(p) or is_claude_settings(p)
             or is_python_startup_file(p) or is_python_startup_file(path))
 
+def _protected_without_marker(path, protected, cwd):
+    """is_protected without the vault-marker rule (C3)."""
+    p = normal(path, cwd)
+    if os.path.basename(p).casefold() == ATTESTATION_NAME or os.path.basename(path).casefold() == ATTESTATION_NAME:
+        return True
+    for x in protected:
+        if under(p, normal(x, cwd)):
+            return True
+    return (is_vault_journal(p) or is_claude_settings(p)
+            or is_python_startup_file(p) or is_python_startup_file(path))
+
 WRITE_DEST_HEADS = {"cp", "tee", "ln", "install", "rsync", "mv"}
 
 def _redirection_dests(seg):
@@ -1386,6 +1397,13 @@ def touched(tool, tool_input, protected, cwd, depth=0, collect=None):
                 if rp not in collect:
                     collect.append(rp)
             if isinstance(p, str) and is_protected(p, protected, cwd):
+                # 2026-12-04: an overview.md is protected as a vault marker (C3) so that it
+                # cannot be deleted or moved; a Write/Edit leaves it in place, so it passes
+                # unless another rule protects it.
+                np = normal(p, cwd)
+                if (os.path.basename(np).casefold() == "overview.md" and is_vault_marker(np)
+                        and not _protected_without_marker(p, protected, cwd)):
+                    return []
                 return [p]
             return []
 
