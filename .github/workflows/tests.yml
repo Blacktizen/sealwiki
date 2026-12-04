@@ -35,3 +35,8 @@ jobs:
             fi
           done
           exit $rouge
+      - name: pip install, then init and close --check
+        shell: bash
+        run: |
+          python3 -m pip install .
+          d=$(mktemp -d) && cd "$d" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -c init.defaultBranch=main init -q && sealwiki init --name ci && { out=$(sealwiki close --check --project "$d" 2>&1 || true); echo "$out"; echo "$out" | grep -q "CLÔTURE"; }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.13 — 2026-12-04
+
+- pip install: every module of public/bin is installed (close --check no longer fails with ModuleNotFoundError); --autotest skips the examples test when examples/ is absent; CI installs with pip and runs init and close --check.
+
 ## 0.2.12 — 2026-12-04
 
 - R1: an entry written with --vault $PWD/vault (or after a cd) now settles gestures like an absolute path.
