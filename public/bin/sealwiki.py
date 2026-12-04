@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
@@ -336,15 +336,19 @@ def _doctor_hook():
         debrancher = ("Branché : R1 (une entrée de journal par geste), journal scellé, reprise au démarrage, "
                       "protection des réglages. Débrancher : claude plugin disable sealwiki@sealwiki "
                       "(réactiver : claude plugin enable sealwiki@sealwiki).")
-        ordre = ("Dis a l utilisateur, dans ta premiere reponse, la premiere ligne du message sealwiki : "
-                 "« sealwiki est branché ... » (recopie-la).")
+        # 2026-12-04 : ordre est construit APRÈS la première ligne et la contient EN ENTIER,
+        # mots pour mots — l assistant ne doit pas la tronquer aux points de suspension.
         if not root:
             module, states = _guard_states()  # visible to the user even outside a project (2026-12-03)
+            premiere = ("sealwiki est branché et tient la mémoire de tes projets : aucun projet ouvert ici ; "
+                        "le vault ne se met à jour qu'à la clôture (close --seal).")
             system_message = "\n".join([
-                "sealwiki est branché et tient la mémoire de tes projets : aucun projet ouvert ici ; "
-                "le vault ne se met à jour qu'à la clôture (close --seal).",
+                premiere,
                 debrancher,
                 module.startup_line(states)])
+            ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
+                     "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :\n"
+                     + premiere)
             context = ordre + "\n" + NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)
             print(json.dumps({"systemMessage": system_message,
                               "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}, ensure_ascii=False))
@@ -352,12 +356,16 @@ def _doctor_hook():
         lines, _ = doctor_lines(cwd)
         import vault_locate
         vault = vault_locate.resolve(root)[1]
+        premiere = ("sealwiki est branché et tient la mémoire de ce projet (vault " + vault + ") : "
+                    "le vault ne se met à jour qu'à la clôture, lance-la avant de partir.")
         system_message = "\n".join([
-            "sealwiki est branché et tient la mémoire de ce projet (vault " + vault + ") : "
-            "le vault ne se met à jour qu'à la clôture, lance-la avant de partir.",
+            premiere,
             "Clôture : python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
             + ", puis la même commande avec close --seal.",
             debrancher] + lines)
+        ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
+                 "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :\n"
+                 + premiere)
         print(json.dumps({"systemMessage": system_message,
                           "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ordre}}, ensure_ascii=False))
     except Exception:

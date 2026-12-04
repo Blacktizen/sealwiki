@@ -1,6 +1,6 @@
 {
   "name": "sealwiki",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Sealed session journal, R1 check at the end of each turn, resume at session start.",
   "author": {
     "name": "sealwiki contributors"

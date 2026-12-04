@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7 — 2026-12-04
+
+- The assistant is told to open its first answer with the whole first line, word for word (a real session relayed only "sealwiki est branché" and dropped the closing part).
+
 ## 0.2.6 — 2026-12-04
 
 - Session start: the first line the user sees says that sealwiki is on, keeps the memory, and that the vault is only updated at closing (with the closing command), then what is on and how to turn it off (`claude plugin disable sealwiki@sealwiki`).
