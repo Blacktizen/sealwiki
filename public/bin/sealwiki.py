@@ -646,18 +646,23 @@ def _run_autotest():
 
         # 12: compte.py copied into SEALWIKI_HOME/modules is listed by modules,
         #     and compte --project on a fresh vault prints "1 entrées" with exit 0.
+        #     A pip install ships no examples/ folder: the proof is skipped, not failed.
         modules_dir = os.path.join(tmp, "home", "modules")
         os.makedirs(modules_dir, exist_ok=True)
-        shutil.copy(os.path.join(REPO, "examples", "modules", "compte.py"), modules_dir)
-        proj12 = os.path.join(tmp, "PROJ12")
-        subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj12, "--name", "demo12"],
-                       capture_output=True, text=True, env=env, cwd=tmp)
-        r = run(["modules"])
-        listed = r.returncode == 0 and "MODULE compte : compte les entrées scellées du journal" in r.stdout
-        r2 = run(["compte", "--project", proj12])
-        ok12 = listed and r2.returncode == 0 and "1 entrées" in r2.stdout
-        report(12, ok12, "modules liste compte ; compte sort 0 avec '1 entrées'",
-               "liste=" + str(listed) + " code=" + str(r2.returncode) + " stdout=" + repr(r2.stdout))
+        example_compte = os.path.join(REPO, "examples", "modules", "compte.py")
+        if not os.path.exists(example_compte):
+            print("SKIP épreuve des modules : examples/ absent (installation pip)")
+        else:
+            shutil.copy(example_compte, modules_dir)
+            proj12 = os.path.join(tmp, "PROJ12")
+            subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj12, "--name", "demo12"],
+                           capture_output=True, text=True, env=env, cwd=tmp)
+            r = run(["modules"])
+            listed = r.returncode == 0 and "MODULE compte : compte les entrées scellées du journal" in r.stdout
+            r2 = run(["compte", "--project", proj12])
+            ok12 = listed and r2.returncode == 0 and "1 entrées" in r2.stdout
+            report(12, ok12, "modules liste compte ; compte sort 0 avec '1 entrées'",
+                   "liste=" + str(listed) + " code=" + str(r2.returncode) + " stdout=" + repr(r2.stdout))
 
         # 13: futur.py (requires_format 99) and casse.py (raises) are ignored:
         #     modules exits 0 with two "ignoré" lines; futur exits 2 without running.
