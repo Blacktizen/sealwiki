@@ -5,6 +5,20 @@ SHA-256, un contrôle à la fin de chaque tour (R1 : tout geste qui change un é
 une reprise injectée au démarrage (R2) et une clôture vérifiable. Python 3.10+, bibliothèque standard
 seulement, aucune dépendance, aucun réseau. macOS et Linux (Windows natif non pris en charge : `fcntl`).
 
+## À savoir d'abord
+
+sealwiki est branché dès que le plugin est installé : au démarrage de chaque session, la première ligne
+affichée le dit, et dit où est le vault.
+
+Le vault ne se met à jour qu'à la clôture : avant de partir, lancez ces deux commandes.
+
+```
+python3 ~/sealwiki/public/bin/sealwiki.py close --check
+python3 ~/sealwiki/public/bin/sealwiki.py close --seal
+```
+
+Débrancher : `claude plugin disable sealwiki@sealwiki` ; rebrancher : `claude plugin enable sealwiki@sealwiki`.
+
 ## Installation (5 minutes)
 
 ```
@@ -53,6 +67,13 @@ dans le vault (un chemin par ligne, `~` accepté, `#` ignoré).
 Les données de session vont sous `~/.sealwiki` (ou `$SEALWIKI_HOME`). Chaque module de `public/bin`
 se vérifie avec `--autotest`. Extensions : voir `docs/MODULES.md`.
 
+**OVERVIEW À REVOIR** : si des décisions sont journalisées depuis le dernier sceau et que `overview.md`
+n'a pas bougé, la clôture refuse ; il faut relire l'overview et la mettre d'accord avec les décisions.
+
+**projets connus** : chaque projet ouvert une fois est inscrit dans `~/.sealwiki/projets.json`. Hors
+projet, le démarrage liste les projets connus, et un message qui nomme l'un d'eux fait proposer d'y
+travailler ; un projet dont le dossier n'existe plus est oublié.
+
 ## Ce que sealwiki garantit, et ce qu'il ne garantit pas
 
 - **Il garantit** qu'un oubli se voit : un geste (commit, push, écriture par un outil ou par le terminal,
@@ -89,4 +110,7 @@ chain is broken; existing git hooks (`.git/hooks`, Husky, Lefthook…) are chain
 What it guarantees: a forgotten entry is seen and blocks the turn, further writes and the close; its
 settings, session logs and code are protected from the assistant. What it does not: the truth of an
 entry, nor resistance to someone with full account rights outside Claude Code (hashes are not signed:
-push the vault repository to a remote to anchor its history). MIT licensed.
+push the vault repository to a remote to anchor its history). The vault is only updated at the close:
+run `python3 ~/sealwiki/public/bin/sealwiki.py close --check` then `python3 ~/sealwiki/public/bin/sealwiki.py close --seal`
+before leaving. To unplug sealwiki: `claude plugin disable sealwiki@sealwiki` ; to plug it back:
+`claude plugin enable sealwiki@sealwiki`. MIT licensed.

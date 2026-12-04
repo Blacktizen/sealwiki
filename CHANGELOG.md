@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.10 — 2026-12-04
+
+- README: a first section says what the user must know (the start line, closing is what updates the vault, how to turn it off).
+- Known projects: a project whose folder is gone is forgotten; a name inside a path or URL is not a match; the home folder is never recorded as a project.
+
 ## 0.2.9 — 2026-12-04
 
 - Closing refuses a vault that contradicts itself: decisions logged since the last seal while `overview.md` has not changed => `OVERVIEW À REVOIR` (the seal now records the overview's sha256).

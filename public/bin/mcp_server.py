@@ -123,7 +123,7 @@ def handle_message(msg):
         return {"jsonrpc": "2.0", "id": msgid, "result": {
             "protocolVersion": version,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "sealwiki", "version": "0.2.9"},
+            "serverInfo": {"name": "sealwiki", "version": "0.2.10"},
         }}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": msgid, "result": {"tools": TOOLS}}

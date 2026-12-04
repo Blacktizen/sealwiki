@@ -26,8 +26,27 @@ def _fold(text):
     return "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
 
 
+def _write_registry(entries):
+    """Ecriture atomique du registre : fichier temporaire dans le meme dossier puis os.replace."""
+    path = _registry_path()
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix="projets-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(entries, handle, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def known():
-    """La liste lue dans le registre ; [] si le fichier est absent ou illisible."""
+    """La liste lue dans le registre, sans les projets dont le dossier n'existe plus ;
+    [] si le fichier est absent ou illisible. Un projet retiré est réécrit du registre."""
     try:
         with open(_registry_path(), "r", encoding="utf-8") as handle:
             doc = json.load(handle)
@@ -35,47 +54,49 @@ def known():
         return []
     if not isinstance(doc, list):
         return []
-    return [p for p in doc if isinstance(p, dict)
-            and isinstance(p.get("root"), str) and isinstance(p.get("name"), str)]
+    entries = [p for p in doc if isinstance(p, dict)
+               and isinstance(p.get("root"), str) and isinstance(p.get("name"), str)]
+    alive = [p for p in entries if os.path.isdir(p["root"])]
+    if len(alive) != len(entries):
+        try:
+            _write_registry(alive)
+        except Exception:
+            pass
+    return alive
 
 
 def record(root, vault):
-    """Ajoute ou met à jour l'objet du projet (cle = root). Ecriture atomique. Ne leve jamais."""
+    """Ajoute ou met à jour l'objet du projet (cle = root). Ecriture atomique. Ne leve jamais.
+    Le dossier personnel (HOME) n'est jamais inscrit comme projet."""
     try:
         root = os.path.abspath(root)
+        if os.path.realpath(root) == os.path.realpath(os.path.expanduser("~")):
+            return
         entry = {"name": os.path.basename(root), "root": root, "vault": vault}
         entries = known()
         updated = [entry if p.get("root") == root else p for p in entries]
         if not any(p.get("root") == root for p in updated):
             updated.append(entry)
-        path = _registry_path()
-        folder = os.path.dirname(path)
-        os.makedirs(folder, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=folder, prefix="projets-", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(updated, handle, ensure_ascii=False)
-            os.replace(tmp, path)
-        except Exception:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        _write_registry(updated)
     except Exception:
         return
 
 
 def match(text):
-    """Les projets connus dont le name apparait dans text comme MOT ENTIER, sans casse ni accents."""
+    """Les projets connus dont le name apparait dans text comme MOT ENTIER, sans casse ni accents.
+    Un nom collé à un / (dans un chemin) ne compte pas ; un nom en texte libre compte toujours."""
     folded = _fold(text)
     found = []
     for p in known():
         needle = _fold(p["name"])
         if not needle:
             continue
-        if re.search(r"(?<!\w)" + re.escape(needle) + r"(?!\w)", folded):
-            found.append(p)
+        for m in re.finditer(r"(?<!\w)" + re.escape(needle) + r"(?!\w)", folded):
+            before = folded[m.start() - 1] if m.start() > 0 else ""
+            after = folded[m.end()] if m.end() < len(folded) else ""
+            if before != "/" and after != "/":
+                found.append(p)
+                break
     return found
 
 
@@ -126,6 +147,22 @@ if len(pc.match("le fichier recettesX.txt")) != 0:
 if len(pc.match("un cafe et un café")) != 1:
     ok = False
 if len(pc.match("rien a dire ici")) != 0:
+    ok = False
+print("OK" if ok else "FAUX")
+"""
+
+DRIVER_GONE = """import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import projets_connus as pc
+home, present, gone = sys.argv[2], sys.argv[3], sys.argv[4]
+ok = True
+if sorted(p["name"] for p in pc.known()) != ["present"]:
+    ok = False
+try:
+    reg = json.load(open(os.path.join(home, "projets.json"), encoding="utf-8"))
+    if sorted(p.get("name") for p in reg) != ["present"]:
+        ok = False
+except (OSError, ValueError):
     ok = False
 print("OK" if ok else "FAUX")
 """
@@ -213,6 +250,34 @@ def _autotest_body(tmp):
     results.append(("PASS" if ok5 else "FAIL", 5, "code 0 et OK (record, known, match)",
                     "code=" + str(r5.returncode) + " stdout=" + repr(r5.stdout[:160]) + repr(r5.stderr[:160])))
 
+    # Epreuve 6 : un projet dont le dossier n'existe plus est oublié (known, registre, hook)
+    home6 = os.path.join(tmp, "home6")
+    os.makedirs(home6)
+    present = os.path.join(tmp, "present")
+    os.makedirs(present)
+    gone = os.path.join(tmp, "disparu")
+    with open(os.path.join(home6, "projets.json"), "w", encoding="utf-8") as handle:
+        json.dump([{"name": "disparu", "root": gone, "vault": gone + "/vault"},
+                   {"name": "present", "root": present, "vault": present + "/vault"}], handle)
+    env6 = dict(env)
+    env6["SEALWIKI_HOME"] = home6
+    import subprocess
+    driver6 = os.path.join(tmp, "driver6.py")
+    with open(driver6, "w", encoding="utf-8") as handle:
+        handle.write(DRIVER_GONE)
+    r6 = subprocess.run([sys.executable, "-I", driver6, os.path.dirname(os.path.abspath(__file__)),
+                         home6, present, gone], capture_output=True, text=True, env=env6, cwd=tmp)
+    ok6 = r6.returncode == 0 and r6.stdout.strip() == "OK"
+    hg1 = _run_sub_hook(json.dumps({"session_id": "t6", "cwd": hors, "hook_event_name": "UserPromptSubmit",
+                                    "prompt": "On reprend le projet disparu ?"}), env6, hors)
+    hg2 = _run_sub_hook(json.dumps({"session_id": "t6", "cwd": hors, "hook_event_name": "UserPromptSubmit",
+                                    "prompt": "On reprend le projet present ?"}), env6, hors)
+    ok6 = (ok6 and hg1.returncode == 0 and hg1.stdout.strip() == ""
+           and hg2.returncode == 0 and len(hg2.stdout.strip().splitlines()) == 1)
+    results.append(("PASS" if ok6 else "FAIL", 6, "code 0 et OK ; hook : disparu rien, present une ligne",
+                    "code=" + str(r6.returncode) + " stdout=" + repr(r6.stdout[:120]) + repr(r6.stderr[:120])
+                    + " hook_disparu=" + repr(hg1.stdout[:80]) + " hook_present=" + repr(hg2.stdout[:80])))
+
     all_pass = True
     for status, num, expected, obtained in results:
         print(status + " Epreuve " + str(num) + ": attendu " + expected + " | obtenu " + obtained)
@@ -235,7 +300,7 @@ def _notice():
     print("READS: $SEALWIKI_HOME/projets.json (defaut ~/.sealwiki) ; UserPromptSubmit JSON sur stdin (--hook)")
     print("WRITES: $SEALWIKI_HOME/projets.json (record : fichier temporaire puis os.replace)")
     print("EXAMPLE: python3 projets_connus.py --hook < message.json")
-    print("PITFALLS: 2026-12-04 hors projet, un message qui nommait un projet ouvert une seule fois ne disait rien a l'assistant ; le registre s'ecrit a chaque demarrage dans un projet, le crochet ne parle que hors projet, et un mot qui contient le nom (recettesX) ne compte pas.")
+    print("PITFALLS: 2026-12-04 hors projet, un message qui nommait un projet ouvert une seule fois ne disait rien a l'assistant ; le registre s'ecrit a chaque demarrage dans un projet, le crochet ne parle que hors projet, et un mot qui contient le nom (recettesX) ne compte pas ; un nom collé a un / (dans un chemin) ne compte pas, HOME n'est jamais inscrit comme projet, et un projet dont le dossier a disparu est élagué par known().")
 
 
 def _usage():
