@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4 — 2026-12-04
+
+- `write_guard`: a Write or Edit of a vault `overview.md` is no longer refused (the marker stays in place); deleting or moving it still is.
+
 ## 0.2.3 — 2026-12-03
 
 - New vaults: `SCHEMA.md` names the real reading rule (`verrou.py`: read overview.md before writing the vault).
