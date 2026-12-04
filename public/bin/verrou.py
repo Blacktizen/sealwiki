@@ -46,6 +46,9 @@ def read_marked(root, session):
     return d is not None and session in d
 
 
+ALIVE_MINUTES = 30
+
+
 def sessions_of(root, current):
     sroot = session_log.sessions_root()
     pattern = os.path.join(sroot, "*", "*.jsonl")
@@ -59,16 +62,21 @@ def sessions_of(root, current):
             e.get("cwd") and vault_locate.resolve(e["cwd"])[0] == root
             for e in entries
         ):
-            candidates.append((os.path.getmtime(p), name))
+            mtime = os.path.getmtime(p)
+            # vivante : pas d'evenement end dans son journal, et journal touche il y a moins de ALIVE_MINUTES minutes
+            alive = not any(e.get("event") == "end" for e in entries)
+            alive = alive and (datetime.datetime.now().timestamp() - mtime) < ALIVE_MINUTES * 60
+            candidates.append((mtime, name, alive))
     candidates.sort(key=lambda x: -x[0])
-    return [name for _, name in candidates]
+    return candidates
 
 
 def catchup(root, vault, current):
-    prev_list = sessions_of(root, current)
+    # une session vivante n'est jamais rattrapee : elle soldera ses propres gestes
+    prev_list = [t for t in sessions_of(root, current) if not t[2]]
     if not prev_list:
         return None
-    prev = prev_list[0]
+    prev = prev_list[0][1]
     entries = r1_guard.load_entries(prev)
 
     last_gesture_entry = None
@@ -144,6 +152,16 @@ def _cmd_start():
             _write_json(os.path.join(_sealwiki(root), "rattrapage.json"), c)
 
         lines = []
+        now_ts = datetime.datetime.now().timestamp()
+        for mtime, name, alive in sessions_of(root, session_id):
+            if not alive:
+                continue
+            n = int((now_ts - mtime) / 60)
+            lines.append(
+                "Une autre session est ouverte sur ce vault : " + name
+                + " (active il y a " + str(n) + " min). Ne fais pas son rattrapage"
+                " et n'écris pas d'entrée à sa place."
+            )
         if c:
             lines.append("MODE RATTRAPAGE : la clôture de la session " + c["prev"] + " n'est pas scellée.")
             lines.append("Gestes sans entrée :")

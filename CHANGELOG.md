@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8 — 2026-12-04
+
+- Catch-up never targets a session that is still alive (no `end` event, active in the last 30 minutes): two sessions open on one vault no longer write entries for each other; the new one is told another session is open.
+
 ## 0.2.7 — 2026-12-04
 
 - The assistant is told to open its first answer with the whole first line, word for word (a real session relayed only "sealwiki est branché" and dropped the closing part).
