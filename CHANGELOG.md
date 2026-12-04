@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.11 — 2026-12-04
+
+- R1: a gesture whose target is unknown (a write to a name built from a variable) now says which folder to name in the entry to settle it.
+
 ## 0.2.10 — 2026-12-04
 
 - README: a first section says what the user must know (the start line, closing is what updates the vault, how to turn it off).
