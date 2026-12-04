@@ -142,6 +142,12 @@ def _cmd_start():
         if not root:
             return
 
+        try:
+            import projets_connus  # un projet ouvert une fois devient un projet connu (2026-12-04)
+            projets_connus.record(root, vault)
+        except Exception:
+            pass
+
         lu_path = os.path.join(_sealwiki(root), "overview-lu.json")
         lu = _read_json(lu_path) or {}
         lu.pop(session_id, None)

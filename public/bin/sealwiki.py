@@ -269,7 +269,8 @@ def _check_close(directory):
         ts = None
     if not ts:
         return ("ROUGE", "dernière clôture", "aucune clôture enregistrée",
-                "python3 " + os.path.join(BIN, "close_cmd.py") + " --vault " + vault + " --repo " + root)
+                "python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
+                + ", puis la même commande avec close --seal.")
     return ("VERT", "dernière clôture", str(ts), "")
 
 
@@ -350,6 +351,12 @@ def _doctor_hook():
                      "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :\n"
                      + premiere)
             context = ordre + "\n" + NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)
+            import projets_connus  # la liste des projets connus parle à l'assistant hors projet (2026-12-04)
+            connus = projets_connus.known()
+            if connus:
+                context += "\n" + "\n".join(
+                    ["Projets connus :"]
+                    + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", "")) for p in connus])
             print(json.dumps({"systemMessage": system_message,
                               "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}, ensure_ascii=False))
             return 0
