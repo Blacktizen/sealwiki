@@ -175,6 +175,17 @@ def counts_as_write(path, cwd):
     return has_vault(os.path.dirname(full))
 
 
+UNKNOWN_TARGET = "<cible inconnue>"
+
+
+def write_display(path):
+    """Name shown for a written path: an unresolved target names the folder the entry must cite."""
+    name = os.path.basename(path)
+    if name == UNKNOWN_TARGET:
+        return "<cible inconnue> (nomme le dossier %s dans l'entrée)" % os.path.basename(os.path.dirname(path))
+    return name
+
+
 def executed_calls(entries):
     """In log order: (entry, "bash", command) and (entry, "write", absolute path) for finished calls."""
     import call_outcome
@@ -217,7 +228,7 @@ def missing_log(entries, exempt=None, landed=None):
         if kind == "write":
             if command not in write_paths:
                 write_paths.append(command)
-            name = os.path.basename(command)
+            name = write_display(command)
             if name not in write_names:
                 write_names.append(name)
             text = "write: " + ", ".join(write_names)
@@ -240,7 +251,7 @@ def missing_log(entries, exempt=None, landed=None):
                 if landed(command, entry, pending_since):
                     import entry_scope  # an entry settles only the writes it names (2026-12-03)
                     write_paths = entry_scope.settle(write_paths, command)
-                    write_names = list(dict.fromkeys(os.path.basename(p) for p in write_paths))
+                    write_names = list(dict.fromkeys(write_display(p) for p in write_paths))
                     result = ["write: " + ", ".join(write_names)] if write_names else []
                     write_slot = 0 if write_names else None
                     pending_since = pending_since if write_names else None
@@ -269,6 +280,7 @@ NOTICE = (
     "EXAMPLE   python3 r1_rules.py --notice\n"
     "PITFALLS  2026-09-06 55 minutes and 5 commits went by without one log entry.\n"
     "          2026-09-19 a grep that named the log tool disarmed the guard: only a real call counts, never a mention.\n"
+    "          2026-12-04 a write to a target built from a variable showed only \"<cible inconnue>\": the message now names the folder the entry must cite.\n"
 )
 
 
