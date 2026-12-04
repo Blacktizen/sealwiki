@@ -20,6 +20,7 @@ GESTURES = [
 ]
 LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*)(?:\S*/)?python3?\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
 VAULT_ARG = re.compile(r"--vault\s+(\S+)")
+PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 CD_ARG = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
 GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
 
@@ -85,18 +86,24 @@ def title_of(command):
     return ""
 
 
-def log_vaults(command):
+def log_vaults(command, cwd=""):
     if not is_log_call(command):
         return []
     import safe_vars
     # --vault $V with V=... earlier in the same command (03/12)
     command = safe_vars.resolve(command)
+    if cwd:
+        # $PWD and ${PWD} equal the folder the command runs in: the hook cwd,
+        # moved by the cd that precede it in the same command (04/12)
+        here = command_repo(command, cwd)
+        command = PWD_USE.sub(lambda match: here, command)
     result = []
     for match in VAULT_ARG.finditer(command):
         value = match.group(1)
         value = strip_outer_quotes(value)
         if value.startswith("--"):
             continue
+        value = os.path.normpath(value)
         if value not in result:
             result.append(value)
     return result
@@ -281,6 +288,7 @@ NOTICE = (
     "PITFALLS  2026-09-06 55 minutes and 5 commits went by without one log entry.\n"
     "          2026-09-19 a grep that named the log tool disarmed the guard: only a real call counts, never a mention.\n"
     "          2026-12-04 a write to a target built from a variable showed only \"<cible inconnue>\": the message now names the folder the entry must cite.\n"
+    "          2026-12-04 --vault $PWD/vault stayed text and settled nothing: $PWD now equals the folder the command runs in (the hook cwd, moved by the cd that precede it).\n"
 )
 
 
@@ -325,7 +333,7 @@ def _autotest():
         failures += 1
 
     # Test 2: is_log_call and log_vaults
-    expected2 = [True, True, False, False, ["/a/vault", "/b/vault"], []]
+    expected2 = [True, True, False, False, ["/a/vault", "/b/vault"], [], ["/a/b/vault"]]
     got2 = [
         is_log_call(LOG),
         is_log_call("cd /p && python3 journal_add.py --vault v"),
@@ -333,6 +341,7 @@ def _autotest():
         is_log_call('python3 -c "import journal_add.py"'),
         log_vaults('python3 journal_add.py --vault "/a/vault" --title t ; python3 journal_add.py --vault /b/vault --title u'),
         log_vaults("sed -n 1p journal_add.py --vault /a/vault"),
+        log_vaults("python3 journal_add.py --vault $PWD/vault", "/a/b"),
     ]
     if got2 == expected2:
         print("PASS 2 is_log_call/log_vaults: expected " + repr(expected2) + " got " + repr(got2))

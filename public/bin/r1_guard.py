@@ -49,11 +49,11 @@ def entry_landed(command, entry, since):
             since_dt = since_dt.astimezone()
         since_minute = since_dt.replace(second=0, microsecond=0, tzinfo=None)
 
-        vaults = r1_rules.log_vaults(command)
+        cwd = entry.get("cwd", "")
+        vaults = r1_rules.log_vaults(command, cwd)
         if not vaults:
             return False
 
-        cwd = entry.get("cwd", "")
         for vault in vaults:
             vault_path = vault
             if not os.path.isabs(vault_path):

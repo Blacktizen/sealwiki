@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.12 — 2026-12-04
+
+- R1: an entry written with --vault $PWD/vault (or after a cd) now settles gestures like an absolute path.
+
 ## 0.2.11 — 2026-12-04
 
 - R1: a gesture whose target is unknown (a write to a name built from a variable) now says which folder to name in the entry to settle it.
