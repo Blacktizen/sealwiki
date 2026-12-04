@@ -40,10 +40,19 @@ def last_entry_time(log_path):
     return last
 
 
-def open_gaps(root, since):
+def open_gaps(root, since, log_path=None):
+    """Gaps noted after the last log entry. Entries are stamped to the minute: within the
+    minute of the last entry, the log file's modification time decides (2026-12-04: a gap
+    noted seconds after an entry of the same minute was taken as settled)."""
     path = os.path.join(root, ".sealwiki", "manques.jsonl")
     if not os.path.isfile(path):
         return []
+    precise = None
+    if log_path:
+        try:
+            precise = datetime.fromtimestamp(int(os.path.getmtime(log_path)))
+        except OSError:
+            precise = None
     gaps = []
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -62,7 +71,10 @@ def open_gaps(root, since):
                     ts = datetime.fromisoformat(ts_str).replace(tzinfo=None)
                 except (ValueError, TypeError):
                     continue
-                if since is None or ts.replace(second=0, microsecond=0) > since:
+                minute = ts.replace(second=0, microsecond=0)
+                if since is None or minute > since:
+                    gaps.append(obj)
+                elif minute == since and precise is not None and ts.replace(microsecond=0) >= precise:
                     gaps.append(obj)
     except OSError:
         return []
@@ -85,7 +97,7 @@ def check(project, session):
     import vault_locate
     log_path = os.path.join(vault_locate.resolve(project)[1], "log.md")
     since = last_entry_time(log_path)
-    manques = open_gaps(root, since)
+    manques = open_gaps(root, since, log_path=log_path)
 
     lignes = []
     for g in gestes:

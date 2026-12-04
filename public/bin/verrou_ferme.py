@@ -65,7 +65,7 @@ def open_gap_refusal(
     try:
         log_path = os.path.join(vault, "log.md")
         since = close_check.last_entry_time(log_path)
-        gaps = close_check.open_gaps(root, since)
+        gaps = close_check.open_gaps(root, since, log_path=log_path)
 
         if not gaps:
             return ""
