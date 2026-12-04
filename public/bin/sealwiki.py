@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
@@ -330,13 +330,36 @@ def _doctor_hook():
         if not cwd:
             return 0
         import r1_rules
-        if not r1_rules.project_root(cwd):
+        root = r1_rules.project_root(cwd)
+        # 2026-12-04 : la première ligne dit à l'utilisateur que sealwiki tient la mémoire
+        # et que la clôture est ce qui met le vault à jour ; vient ensuite comment débrancher.
+        debrancher = ("Branché : R1 (une entrée de journal par geste), journal scellé, reprise au démarrage, "
+                      "protection des réglages. Débrancher : claude plugin disable sealwiki@sealwiki "
+                      "(réactiver : claude plugin enable sealwiki@sealwiki).")
+        ordre = ("Dis a l utilisateur, dans ta premiere reponse, la premiere ligne du message sealwiki : "
+                 "« sealwiki est branché ... » (recopie-la).")
+        if not root:
             module, states = _guard_states()  # visible to the user even outside a project (2026-12-03)
-            print(json.dumps({"systemMessage": module.startup_line(states) + " Aucun projet ouvert ici.",
-                              "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)}}, ensure_ascii=False))
+            system_message = "\n".join([
+                "sealwiki est branché et tient la mémoire de tes projets : aucun projet ouvert ici ; "
+                "le vault ne se met à jour qu'à la clôture (close --seal).",
+                debrancher,
+                module.startup_line(states)])
+            context = ordre + "\n" + NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)
+            print(json.dumps({"systemMessage": system_message,
+                              "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}, ensure_ascii=False))
             return 0
         lines, _ = doctor_lines(cwd)
-        print(json.dumps({"systemMessage": "sealwiki doctor\n" + "\n".join(lines)}, ensure_ascii=False))
+        import vault_locate
+        vault = vault_locate.resolve(root)[1]
+        system_message = "\n".join([
+            "sealwiki est branché et tient la mémoire de ce projet (vault " + vault + ") : "
+            "le vault ne se met à jour qu'à la clôture, lance-la avant de partir.",
+            "Clôture : python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
+            + ", puis la même commande avec close --seal.",
+            debrancher] + lines)
+        print(json.dumps({"systemMessage": system_message,
+                          "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ordre}}, ensure_ascii=False))
     except Exception:
         return 0
     return 0
@@ -527,7 +550,7 @@ def _run_autotest():
             msg = json.loads(inn.stdout)["systemMessage"]
         except (ValueError, KeyError):
             msg = ""
-        ok4 = out.returncode == 0 and "nouveau projet ou existant" in out.stdout and inn.returncode == 0 and msg.startswith("sealwiki doctor\n")
+        ok4 = out.returncode == 0 and "nouveau projet ou existant" in out.stdout and inn.returncode == 0 and msg.startswith("sealwiki est branché")
         report(4, ok4, "rien hors projet, JSON dans un projet, code 0", "codes " + str(out.returncode) + "/" + str(inn.returncode))
 
         # 5: an unknown subcommand is refused with exit 2.

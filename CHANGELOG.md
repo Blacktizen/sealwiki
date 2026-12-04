@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6 — 2026-12-04
+
+- Session start: the first line the user sees says that sealwiki is on, keeps the memory, and that the vault is only updated at closing (with the closing command), then what is on and how to turn it off (`claude plugin disable sealwiki@sealwiki`).
+- `dead_links.py`: dead `[[...]]` links are warned at closing, never blocking.
+
 ## 0.2.5 — 2026-12-04
 
 - A gap noted in the same minute as the last log entry, but after it, stays open (writes stay locked until it is logged).

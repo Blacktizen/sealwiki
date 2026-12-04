@@ -164,6 +164,13 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
         except Exception:
             lignes.append("VAULT : contrôle impossible")
 
+        # Liens [[…]] morts : signalés sans bloquer la clôture (décision de l'opérateur, 2026-12-04)
+        try:
+            import dead_links
+            lignes.extend(dead_links.warnings(vault))
+        except Exception:
+            pass
+
         # Déterminer les problèmes
         problem_prefixes = (
             "GESTE SANS ENTRÉE",
