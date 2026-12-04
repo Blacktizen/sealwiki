@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5 — 2026-12-04
+
+- A gap noted in the same minute as the last log entry, but after it, stays open (writes stay locked until it is logged).
+
 ## 0.2.4 — 2026-12-04
 
 - `write_guard`: a Write or Edit of a vault `overview.md` is no longer refused (the marker stays in place); deleting or moving it still is.
