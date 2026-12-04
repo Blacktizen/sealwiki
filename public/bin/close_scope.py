@@ -9,6 +9,8 @@ READS
     - close_check.check(project, session) : (code, lignes) de vérification de clôture.
     - vault_check.py (script voisin) : validation du vault (PASS/FAIL/SKIP).
     - <project>/.sealwiki/manques.jsonl : lignes d'anomalies manuelles.
+    - <project>/.sealwiki/manifest.json : empreinte overview_sha256 posée par le dernier sceau.
+    - vault/overview.md et vault/log.md : décisions journalisées depuis le dernier sceau.
 
 WRITES
     (rien)
@@ -16,13 +18,17 @@ WRITES
 PITFALLS
     2026-12-03 close --check jugeait la session la plus récente de n'importe quel projet,
     ignorait le vault (commits cités, index) et close --seal ne jugeait aucune session.
+    2026-12-04 cinq décisions MySQL journalisées, overview restée sur SQLite, clôture VERTE :
+    des décisions depuis le dernier sceau sans mouvement de l'overview bloquent désormais.
 """
 
 import os
 import sys
 import json
-import subprocess
+import re
 import glob
+import hashlib
+import subprocess
 
 # Permet d'importer les modules frères (session_log, r1_rules, vault_locate, close_check)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,6 +37,7 @@ import session_log
 import r1_rules
 import vault_locate
 import close_check
+import chain_rules
 
 
 def session_for_project(project: str) -> str | None:
@@ -119,6 +126,69 @@ def manques_illisibles(project: str) -> list[str]:
     return out
 
 
+HEAD = re.compile(r"^## \[\d{4}-\d\d-\d\d \d\d:\d\d\] (.*)$")
+
+
+def overview_decision_problem(root: str, vault: str) -> list[str]:
+    """
+    OVERVIEW À REVOIR : le manifeste du dernier sceau existe avec overview_sha256,
+    des entrées portent une ligne Décision:/Decision: depuis la dernière entrée au titre
+    exactement clôture, et overview.md n'a pas bougé depuis ce sceau. Jamais de faux rouge sur un
+    ancien sceau sans cette cle.
+    """
+    mpath = os.path.join(os.path.abspath(root), ".sealwiki", "manifest.json")
+    if not os.path.isfile(mpath):
+        return []
+    try:
+        with open(mpath, "r", encoding="utf-8") as f:
+            stored = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(stored, dict):
+        return []
+    sealed_sha = stored.get("overview_sha256")
+    if not sealed_sha:
+        return []
+
+    overview_path = os.path.join(vault, "overview.md")
+    if not os.path.isfile(overview_path):
+        return []
+    try:
+        with open(overview_path, "rb") as f:
+            current_sha = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return []
+    if current_sha != sealed_sha:
+        return []
+
+    log_path = os.path.join(vault, "log.md")
+    try:
+        with open(log_path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return []
+    ents = chain_rules.entries(text)
+
+    # index de la dernière entrée dont le titre est exactement clôture (le sceau)
+    last_seal = -1
+    for i, ent in enumerate(ents):
+        m = HEAD.match(ent["body"].split("\n", 1)[0])
+        if m and m.group(1) == "clôture":
+            last_seal = i
+
+    n = 0
+    for ent in ents[last_seal + 1:]:
+        for line in ent["body"].split("\n")[1:]:
+            if line.startswith("Décision:") or line.startswith("Decision:"):
+                n += 1
+                break
+
+    if n == 0:
+        return []
+    return ["OVERVIEW À REVOIR : " + str(n) + " décision(s) journalisée(s) depuis le dernier sceau, "
+            "overview.md n'a pas bougé : relis-la et mets-la d'accord avec elles."]
+
+
 def strict_check(project: str, session: str | None = None) -> tuple[int, list[str]]:
     """
     Vérification stricte de clôture : close_check + manques illisibles + vault_check.
@@ -171,12 +241,17 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
         except Exception:
             pass
 
+        # Décisions journalisées depuis le dernier sceau sans mouvement de l'overview (2026-12-04)
+        if root:
+            lignes.extend(overview_decision_problem(root, vault))
+
         # Déterminer les problèmes
         problem_prefixes = (
             "GESTE SANS ENTRÉE",
             "MANQUE",
             "MANQUES ILLISIBLES",
             "VAULT : ",
+            "OVERVIEW À REVOIR",
         )
         problemes = [l for l in lignes if l.startswith(problem_prefixes)]
 

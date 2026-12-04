@@ -23,7 +23,7 @@ import vault_locate
 USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] | verify [--project DIR] | --notice | --autotest"
 
 NOTICE = (
-    "NAME      seal_cmd.py - close --seal writes <project>/.sealwiki/manifest.json (log sha, entry count, sha of every raw file) and appends one sealed clôture entry naming that manifest; check compares each raw file with the manifest.\n"
+    "NAME      seal_cmd.py - close --seal writes <project>/.sealwiki/manifest.json (log sha, entry count, sha of every raw file, sha of overview.md) and appends one sealed clôture entry naming that manifest; check compares each raw file with the manifest.\n"
     "READS     --project (default: current folder), vault/log.md, every file under vault/raw except .keep, <project>/.sealwiki/manifest.json.\n"
     "WRITES    <project>/.sealwiki/manifest.json and one clôture entry through journal_add.py, only when the closing check passes; a refusal writes nothing. Exit 0 sealed or already sealed, 2 usage, 6 closing not done, 7 raw modified since the seal.\n"
     "EXAMPLE   python3 sealwiki.py close --seal --project ~/projects/demo\n"
@@ -75,13 +75,20 @@ def manifest(project):
     vault, text = _vault_and_log(project)
     text = text or ""
     _ok, n, _bad, _reason = chain_rules.verify(text)
-    return {
+    man = {
         "format_version": 1,
         "ts": datetime.datetime.now().isoformat(timespec="seconds"),
         "log_sha256": _sha(text.encode("utf-8")),
         "entries": n,
         "raw": _raw_sha_map(os.path.join(vault, "raw")),
     }
+    # 2026-12-04: the seal also records the sha256 of overview.md, so the strict check
+    # can tell whether the overview moved since the last seal.
+    overview_path = os.path.join(vault, "overview.md") if vault else ""
+    if overview_path and os.path.isfile(overview_path):
+        with open(overview_path, "rb") as handle:
+            man["overview_sha256"] = _sha(handle.read())
+    return man
 
 
 def _last_entry_manifest(project):

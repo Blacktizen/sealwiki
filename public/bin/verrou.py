@@ -265,13 +265,22 @@ def _cmd_stop():
 
         rpath = os.path.join(_sealwiki(root), "rattrapage.json")
         if os.path.exists(rpath) and not payload.get("stop_hook_active"):
-            vpath = os.path.abspath(__file__)
-            out = {
-                "decision": "block",
-                "reason": "RATTRAPAGE non soldé : écris une entrée par geste, relis l'overview, puis python3 "
-                    + vpath + " close --project " + root + "."
-            }
-            print(json.dumps(out, ensure_ascii=False))
+            # 2026-12-04 : le rattrapage appartient à LA session qui l'a reçu au démarrage ;
+            # une autre session ouverte sur le même projet n'est pas bloquée à son Stop.
+            rdata = None
+            try:
+                with open(rpath, "r", encoding="utf-8") as f:
+                    rdata = json.load(f)
+            except (OSError, ValueError):
+                rdata = None
+            if isinstance(rdata, dict) and rdata.get("session") == payload.get("session_id"):
+                vpath = os.path.abspath(__file__)
+                out = {
+                    "decision": "block",
+                    "reason": "RATTRAPAGE non soldé : écris une entrée par geste, relis l'overview, puis python3 "
+                        + vpath + " close --project " + root + "."
+                }
+                print(json.dumps(out, ensure_ascii=False))
     except Exception as exc:
         import verrou_ferme
         active = bool(payload.get("stop_hook_active")) if isinstance(payload, dict) else False

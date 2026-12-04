@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.9 — 2026-12-04
+
+- Closing refuses a vault that contradicts itself: decisions logged since the last seal while `overview.md` has not changed => `OVERVIEW À REVOIR` (the seal now records the overview's sha256).
+- Known projects (`projets_connus.py`): every project opened once is listed; outside a project the start lists them, and a message that names one is recognised so the assistant offers to work in it.
+- The doctor prescribes the single closing (`close --check`, then `close --seal`), never `close_cmd.py`.
+- A catch-up only blocks the session that received it, not every session of the project.
+
 ## 0.2.8 — 2026-12-04
 
 - Catch-up never targets a session that is still alive (no `end` event, active in the last 30 minutes): two sessions open on one vault no longer write entries for each other; the new one is told another session is open.
