@@ -5,7 +5,7 @@
 **A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.3.0-blue)
+![version](https://img.shields.io/badge/version-0.3.1-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![network](https://img.shields.io/badge/network-none-brightgreen)
@@ -57,7 +57,7 @@ At the start of every session, three short lines tell you where your memory is a
 
 ```
 🟢 sealwiki is on and keeps this project's memory (vault ~/code/my-app/vault): the vault is only updated at the close, run it before leaving.
-⚠️ Before leaving: say “close the session” or type /sealwiki:close (status: /sealwiki:doctor).
+⚠️ Before leaving: say “close the session” or type /sealwiki:close (close --check then close --seal; status: /sealwiki:doctor).
 Unplug: claude plugin disable sealwiki@sealwiki
 ```
 

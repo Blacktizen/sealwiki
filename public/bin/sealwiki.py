@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
@@ -264,13 +264,18 @@ def _check_close(directory):
         return ("ROUGE", "dernière clôture", "pas de vault", _vault_fix(directory))
     # Same source as the resume: the last journal entry whose title starts with "clôture".
     ts = None
+    n_entries = 0
     try:
         with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
             for ln in handle:
+                if ln.startswith("## ["):
+                    n_entries += 1
                 if ln.startswith("## [") and "] " in ln and ln.split("] ", 1)[1].startswith("clôture"):
                     ts = ln[4:ln.index("]")]
     except OSError:
         ts = None
+    if not ts and n_entries <= 1:  # a brand-new vault (only its setup entry): nothing to close yet (0.3.1)
+        return ("VERT", "dernière clôture", "vault neuf, pas encore de clôture", "")
     if not ts:
         return ("ROUGE", "dernière clôture", "aucune clôture enregistrée",
                 "python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
@@ -375,7 +380,7 @@ def _doctor_hook():
         rouges = [ln for ln in lines if ln.startswith("ROUGE")]
         system_message = "\n".join(
             [("🟢 " if green else "🟠 ") + premiere,
-             "⚠️ Avant de partir : dis « clos la session » ou tape /sealwiki:close (état : /sealwiki:doctor)."]
+             "⚠️ Avant de partir : dis « clos la session » ou tape /sealwiki:close (close --check puis close --seal ; état : /sealwiki:doctor)."]
             + ["🔴 " + ln[6:] for ln in rouges]
             + ["Débrancher : claude plugin disable sealwiki@sealwiki"])
         ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 — 2026-12-07
+
+- A brand-new vault (only its creation entry) no longer shows a red "no close recorded" at the first start: doctor says "new vault, nothing to close yet" (found by the fresh-install bench).
+- The start banner names the close commands next to `/sealwiki:close`.
+
 ## 0.3.0 — 2026-12-07
 
 - **English by default**: every message shown to the user (start banner, doctor, close, guards) is in English, or in French on a French system; `SEALWIKI_LANG=en|fr` or `"lang"` in `preferences.json` to choose. The journal itself is unchanged.
