@@ -1,116 +1,138 @@
-# sealwiki
+<div align="center">
 
-Mémoire de projet en Markdown + Git pour Claude Code : un journal append-only scellé par empreintes
-SHA-256, un contrôle à la fin de chaque tour (R1 : tout geste qui change un état laisse une entrée),
-une reprise injectée au démarrage (R2) et une clôture vérifiable. Python 3.10+, bibliothèque standard
-seulement, aucune dépendance, aucun réseau. macOS et Linux (Windows natif non pris en charge : `fcntl`).
+# 🔏 sealwiki
 
-## À savoir d'abord
+**A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
-sealwiki est branché dès que le plugin est installé : au démarrage de chaque session, la première ligne
-affichée le dit, et dit où est le vault.
+[![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
+![version](https://img.shields.io/badge/version-0.2.15-blue)
+![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
+![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
+![network](https://img.shields.io/badge/network-none-brightgreen)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Le vault ne se met à jour qu'à la clôture : avant de partir, lancez ces deux commandes.
+Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero network · zero AI calls
+
+[Quick start](#-quick-start) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [Guarantees](#-what-it-guarantees-and-what-it-does-not) · [Français](#-en-français)
+
+</div>
+
+> [!IMPORTANT]
+> The vault is only updated at the close (*clôture*). Before leaving, say **"close the session"**,
+> or run `sealwiki.py close --check`, then `sealwiki.py close --seal`.
+
+---
+
+## ✨ What it does
+
+Most AI memory tools help the assistant **remember**. sealwiki makes the assistant **keep a record you can trust**:
+
+- **📝 Every action leaves a trace (rule R1).** A commit, a push or a file written without a journal entry blocks the end of the turn until the entry is written. Nothing slips through silently.
+- **🔒 The journal is sealed.** Each entry is chained to the previous one with SHA-256. Editing or deleting an old entry breaks the chain, and `check` says where.
+- **🔁 Every session starts where the last one stopped (rule R2).** At start-up, Claude gets the project overview, the open todos and the latest decisions — read from your files, nothing invented.
+- **✅ A verifiable close.** `close --check` proves that nothing is missing, then `close --seal` seals the session.
+- **🪶 Light.** Python standard library only, no database, no server, no model call, no network. Your memory is a folder of Markdown files in your own Git repository.
+
+## 🚀 Quick start
+
+Inside Claude Code:
 
 ```
-python3 ~/sealwiki/public/bin/sealwiki.py close --check
-python3 ~/sealwiki/public/bin/sealwiki.py close --seal
-```
-
-Débrancher : `claude plugin disable sealwiki@sealwiki` ; rebrancher : `claude plugin enable sealwiki@sealwiki`.
-
-## Installation (5 minutes)
-
-```
-git clone https://github.com/Blacktizen/sealwiki ~/sealwiki
-```
-
-Dans Claude Code :
-
-```
-/plugin marketplace add ~/sealwiki
+/plugin marketplace add Blacktizen/sealwiki
 /plugin install sealwiki@sealwiki
 ```
 
-Puis, dans le projet à doter d'une mémoire :
+Restart the session. That's it. Open a project folder: sealwiki asks once whether it is a new or an existing project and creates its `vault/`. Before leaving, just say **"close the session"**.
+
+Check everything at any time:
 
 ```
-python3 ~/sealwiki/public/bin/sealwiki.py init --name mon-projet
-python3 ~/sealwiki/public/bin/sealwiki.py doctor
+python3 ~/.claude/plugins/cache/sealwiki/sealwiki/*/public/bin/sealwiki.py doctor
 ```
 
-`sealwiki init` crée `vault/` (journal scellé, `overview.md`, `todo.md`…), le fichier `.memoire` qui désigne
-le vault, et un crochet git `pre-commit` qui refuse un commit quand la chaîne du journal est cassée.
-Les crochets git que le projet avait déjà (`.git/hooks/`, Husky, Lefthook…) sont chaînés et
-continuent de tourner. Un projet qui a déjà un vault est refusé : rien n'est écrasé. `doctor` doit
-afficher huit lignes VERT (dont garde-fous, plugin installé, inscription). Ce que l'installation écrit, où, et comment désinstaller : `docs/INSTALL.md`.
+`doctor` prints one green or red line per component, with the exact fix for every red line.
 
-`pip install .` fournit aussi une commande `sealwiki` (il demande `setuptools`) ; elle est facultative.
+> Requires Python 3.10+ on macOS or Linux (native Windows is not supported: `fcntl`). Prefer a clone?
+> `git clone https://github.com/Blacktizen/sealwiki ~/sealwiki`, then `/plugin marketplace add ~/sealwiki`.
 
-## Usage
+## 👀 What you see
+
+At the start of every session, three short lines tell you where your memory is and what to do:
 
 ```
-python3 ~/sealwiki/public/bin/journal_add.py --vault <vault absolu> --title "<titre>" --field "Décision=<d>" --field "Pourquoi=<p>"
-python3 ~/sealwiki/public/bin/sealwiki.py check             # chaîne du journal intacte ?
-python3 ~/sealwiki/public/bin/sealwiki.py doctor            # une ligne VERT/ROUGE par composant
-python3 ~/sealwiki/public/bin/sealwiki.py close --check     # clôture complète (voir plus bas)
-python3 ~/sealwiki/public/bin/sealwiki.py close --seal      # même contrôle, puis sceau
-python3 ~/sealwiki/public/bin/sealwiki.py seal-history LOG  # scelle d'un bloc un ancien journal
+🟢 sealwiki est branché et tient la mémoire de ce projet (vault ~/code/my-app/vault) : le vault ne se met à jour qu'à la clôture, lance-la avant de partir.
+⚠️ Avant de partir : dis « clos la session » (ou sealwiki.py close --check, puis close --seal).
+Débrancher : claude plugin disable sealwiki@sealwiki
 ```
 
-Une entrée solde les écritures qu'elle **nomme** (nom du fichier ou de son dossier) ; les autres
-restent en attente. `close --check` et `close --seal` font le même contrôle : les gestes de la session
-de CE projet, les manques laissés aux sessions précédentes, la chaîne du journal, les pages, l'index,
-les sources et les commits cités. Un vault qui cite des commits de plusieurs dépôts : un `repos.txt`
-dans le vault (un chemin par ligne, `~` accepté, `#` ignoré).
+🟢 everything is plugged in · 🟠 something needs fixing, followed by one 🔴 line per problem with its fix.
 
-Les données de session vont sous `~/.sealwiki` (ou `$SEALWIKI_HOME`). Chaque module de `public/bin`
-se vérifie avec `--autotest`. Extensions : voir `docs/MODULES.md`.
+Your vault is plain Markdown you can read, diff and push:
 
-**OVERVIEW À REVOIR** : si des décisions sont journalisées depuis le dernier sceau et que `overview.md`
-n'a pas bougé, la clôture refuse ; il faut relire l'overview et la mettre d'accord avec les décisions.
+```
+vault/
+├── overview.md        where the project stands
+├── todo.md            what is left, and who decides
+├── log.md             the sealed journal (append-only, SHA-256 chained)
+├── 02-decisions/      04-pitfalls/   05-reference/
+└── SCHEMA.md          the rules of the vault
+```
 
-**projets connus** : chaque projet ouvert une fois est inscrit dans `~/.sealwiki/projets.json`. Hors
-projet, le démarrage liste les projets connus, et un message qui nomme l'un d'eux fait proposer d'y
-travailler ; un projet dont le dossier n'existe plus est oublié.
+## 🤔 Why sealwiki
 
-## Ce que sealwiki garantit, et ce qu'il ne garantit pas
+|                         | Retrieval memories (vector / graph stores) | **sealwiki**                                  |
+|-------------------------|--------------------------------------------|-----------------------------------------------|
+| Goal                    | find a past detail again                   | **prove** what was done and decided           |
+| Who writes              | an AI summarises in the background         | the assistant, and a guard blocks if it skips |
+| Storage                 | database, embeddings                       | Markdown + Git, readable by you               |
+| Tamper evidence         | none                                       | SHA-256 chain, `check`, sealed closes         |
+| Cost per session        | extra model calls                          | none: plain scripts                           |
+| Dependencies / network  | services, packages                         | **none**                                      |
 
-- **Il garantit** qu'un oubli se voit : un geste (commit, push, écriture par un outil ou par le terminal,
-  appel en échec ou session tuée en cours d'appel) sans entrée de journal bloque la fin du tour, puis
-  les écritures suivantes, puis la clôture. Une erreur interne d'un garde refuse l'écriture au lieu de
-  la laisser passer.
-- **Il protège** ses réglages, ses journaux de session et son propre code contre l'assistant : un appel
-  d'outil qui les écrit est refusé (`write_guard.py`).
-- **Il ne garantit pas** la qualité d'une entrée : il vérifie qu'elle existe et nomme ce qu'elle solde,
-  pas qu'elle dit vrai.
-- **Il ne résiste pas** à un acteur qui a tous les droits du compte en dehors de Claude Code : les
-  empreintes SHA-256 ne sont pas signées, quelqu'un qui réécrit le journal ET recalcule toute la chaîne
-  n'est pas détecté localement. Pour cela, poussez le dépôt du vault sur un serveur distant : l'historique
-  poussé sert d'ancre.
+Use sealwiki when the memory must be **reliable**: decisions you will be held to, long projects, several sessions or several assistants on the same code.
+
+## 🛡️ What it guarantees, and what it does not
+
+- **Guaranteed:** a forgotten entry is seen. A gesture (commit, push, write by a tool or by the terminal, failed call, session killed mid-call) without an entry blocks the end of the turn, then further writes, then the close. An internal error of a guard refuses rather than lets through.
+- **Protected:** its settings, session logs and own code are protected from the assistant (`write_guard.py`).
+- **Not guaranteed:** that an entry tells the truth — sealwiki checks it exists and names what it settles.
+- **Not resistant to** someone with full rights on the account outside Claude Code: the hashes are not signed. Push the vault's repository to a remote: the pushed history is the anchor.
+
+## 🧪 Tested
+
+- 60+ self-tests (`--autotest` on every module), run by CI on Linux and macOS × Python 3.10 and 3.12, plus a `pip install` run.
+- Hook bench: 35 scenarios on the real Claude Code hooks.
+- Endurance bench: real Claude Code sessions driving a user (new project, contradictions, long loops, context compaction).
+- Fresh-install bench: an empty home and an empty Claude config, install from GitHub, a real session creates a project, then `doctor` and the close must be green.
+
+## 🧰 Commands
+
+```
+sealwiki.py doctor              # one VERT/ROUGE line per component, with the fix
+sealwiki.py check               # is the journal chain intact?
+sealwiki.py close --check       # is the session complete?
+sealwiki.py close --seal        # same check, then seal
+sealwiki.py init --name NAME    # create a vault by hand
+journal_add.py --vault V --title T --field "Décision=..."   # add an entry (also an MCP tool)
+```
+
+To unplug: `claude plugin disable sealwiki@sealwiki` · to plug back: `claude plugin enable sealwiki@sealwiki`.
+What the install writes, where, and how to uninstall: [`docs/INSTALL.md`](docs/INSTALL.md). Extending it: [`docs/MODULES.md`](docs/MODULES.md). Changes: [`CHANGELOG.md`](CHANGELOG.md).
+
+## 🇫🇷 En français
+
+sealwiki est une mémoire de projet pour Claude Code, en Markdown + Git : un journal scellé par empreintes SHA-256, un contrôle à la fin de chaque tour (R1 : tout geste qui change un état laisse une entrée), une reprise au démarrage (R2) et une clôture vérifiable. Aucune dépendance, aucun réseau, aucun appel à un modèle.
+
+**Installer** (dans Claude Code) : `/plugin marketplace add Blacktizen/sealwiki`, puis `/plugin install sealwiki@sealwiki`, puis redémarrer la session.
+
+**À savoir** : le vault ne se met à jour qu'à la clôture. Avant de partir, dites « clos la session » (ou `sealwiki.py close --check`, puis `close --seal`). Le bandeau du démarrage le rappelle : 🟢 tout est branché, 🟠 quelque chose à corriger (une ligne 🔴 par problème, avec la correction).
+
+**La première ligne** du démarrage dit que sealwiki est branché et où est le vault.
+
+**OVERVIEW À REVOIR** : si des décisions sont journalisées depuis le dernier sceau et que `overview.md` n'a pas bougé, la clôture refuse ; il faut relire l'overview et la mettre d'accord avec les décisions.
+
+**Projets connus** : chaque projet ouvert une fois est inscrit dans `~/.sealwiki/projets.json`. Hors projet, le démarrage liste les projets connus, et un message qui nomme l'un d'eux fait proposer d'y travailler ; un projet dont le dossier n'existe plus est oublié.
+
+**Débrancher** : `claude plugin disable sealwiki@sealwiki` ; rebrancher : `claude plugin enable sealwiki@sealwiki`.
 
 Licence MIT.
-
-## English
-
-sealwiki is a Markdown + Git project memory for Claude Code: a SHA-256 sealed append-only journal,
-an end-of-turn check that every state-changing action left an entry, a resume injected at session
-start, and a verifiable close. Python 3.10+ standard library only, no network. macOS and Linux.
-
-```
-git clone https://github.com/Blacktizen/sealwiki ~/sealwiki
-/plugin marketplace add ~/sealwiki          # inside Claude Code
-/plugin install sealwiki@sealwiki
-python3 ~/sealwiki/public/bin/sealwiki.py init --name my-project   # in your project
-python3 ~/sealwiki/public/bin/sealwiki.py doctor
-```
-
-`init` creates `vault/`, `.memoire`, and a `pre-commit` hook that refuses a commit while the journal
-chain is broken; existing git hooks (`.git/hooks`, Husky, Lefthook…) are chained and keep running.
-What it guarantees: a forgotten entry is seen and blocks the turn, further writes and the close; its
-settings, session logs and code are protected from the assistant. What it does not: the truth of an
-entry, nor resistance to someone with full account rights outside Claude Code (hashes are not signed:
-push the vault repository to a remote to anchor its history). The vault is only updated at the close:
-run `python3 ~/sealwiki/public/bin/sealwiki.py close --check` then `python3 ~/sealwiki/public/bin/sealwiki.py close --seal`
-before leaving. To unplug sealwiki: `claude plugin disable sealwiki@sealwiki` ; to plug it back:
-`claude plugin enable sealwiki@sealwiki`. MIT licensed.
