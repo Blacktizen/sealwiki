@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.14 — 2026-12-07
+
+- doctor: the "dernière clôture" line reads the last closing entry of the vault log (the same source as the resume) instead of an old point.json, so a sealed closing shows VERT from any folder.
+
 ## 0.2.13 — 2026-12-04
 
 - pip install: every module of public/bin is installed (close --check no longer fails with ModuleNotFoundError); --autotest skips the examples test when examples/ is absent; CI installs with pip and runs init and close --check.

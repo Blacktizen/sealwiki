@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.2.13"
+VERSION = "0.2.14"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
@@ -262,10 +262,14 @@ def _check_close(directory):
     root, vault, has_log = _locate(directory)
     if not has_log:
         return ("ROUGE", "dernière clôture", "pas de vault", _vault_fix(directory))
+    # Same source as the resume: the last journal entry whose title starts with "clôture".
+    ts = None
     try:
-        with open(os.path.join(root, ".sealwiki", "point.json"), "r", encoding="utf-8") as handle:
-            ts = json.load(handle).get("ts")
-    except (OSError, ValueError, AttributeError):
+        with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
+            for ln in handle:
+                if ln.startswith("## [") and "] " in ln and ln.split("] ", 1)[1].startswith("clôture"):
+                    ts = ln[4:ln.index("]")]
+    except OSError:
         ts = None
     if not ts:
         return ("ROUGE", "dernière clôture", "aucune clôture enregistrée",
@@ -535,6 +539,10 @@ def _run_autotest():
         new = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj, "--name", "demo"],
                              capture_output=True, text=True, env=env, cwd=tmp)
         subprocess.run([sys.executable, "-I", os.path.join(BIN, "close_cmd.py"), "--vault", os.path.join(proj, "vault")],
+                       capture_output=True, text=True, env=env, cwd=tmp)
+        # the closing doctor reads: a "clôture scellée" entry in log.md, as close --seal writes it
+        subprocess.run([sys.executable, "-I", os.path.join(BIN, "journal_add.py"), "--vault", os.path.join(proj, "vault"),
+                        "--title", "clôture scellée", "--field", "Décision=clôture scellée"],
                        capture_output=True, text=True, env=env, cwd=tmp)
 
         # 1: a healthy project gives six VERT lines (garde-fous since 2026-12-03) and exit 0.
