@@ -710,5 +710,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--autotest" not in sys.argv:
+        import i18n
+        i18n.install()  # English unless the user or the system is French (0.3.0)
     import exit_log
     exit_log.run(main, "r1_guard", sys.argv[1:])

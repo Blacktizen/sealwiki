@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""i18n.py - language of what sealwiki shows the user: English by default, French when asked or when the system is French.
+Internal logic and journal stay unchanged: only the text printed to the user (and to the assistant) is translated."""
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+
+NOTICE = (
+    "NAME      i18n.py - picks the display language (en or fr) and translates sealwiki's French messages to English.\n"
+    "READS     $SEALWIKI_LANG, $SEALWIKI_HOME (default ~/.sealwiki)/preferences.json {\"lang\"}, $LC_ALL/$LC_MESSAGES/$LANG, macOS AppleLocale.\n"
+    "WRITES    nothing: tr(text) returns the text for the chosen language; install() wraps sys.stdout.\n"
+)
+
+# Fragments, French -> English. Longest first at use time. Only text shown to people; never journal content.
+TABLE = {
+    "sealwiki est branché et tient la mémoire de ce projet (vault ": "sealwiki is on and keeps this project's memory (vault ",
+    ") : le vault ne se met à jour qu'à la clôture, lance-la avant de partir.": "): the vault is only updated at the close, run it before leaving.",
+    "sealwiki est branché et tient la mémoire de tes projets : aucun projet ouvert ici ; ": "sealwiki is on and keeps your projects' memory: no project open here; ",
+    "le vault ne se met à jour qu'à la clôture (close --seal).": "the vault is only updated at the close (close --seal).",
+    "⚠️ Avant de partir : dis « clos la session » ou tape /sealwiki:close (état : /sealwiki:doctor).": "⚠️ Before leaving: say “close the session” or type /sealwiki:close (status: /sealwiki:doctor).",
+    "copie installée différente de la source : ": "installed copy differs from the source: ",
+    " fichier(s), ex. ": " file(s), e.g. ",
+    "augmenter la version dans .claude-plugin/plugin.json et marketplace.json, puis : ": "raise the version in .claude-plugin/plugin.json and marketplace.json, then: ",
+    "(CLAUDE_CONFIG_DIR=<dossier> pour chaque dossier de config)": "(CLAUDE_CONFIG_DIR=<folder> for each config folder)",
+    "dossier ~/.frugalflow": "folder ~/.frugalflow",
+    "voir docs/INSTALL.md (inscription) : retirer chaque reste ; settings.json et CLAUDE.md appartiennent à l'utilisateur, sealwiki ne les modifie pas": "see docs/INSTALL.md (registration): remove each leftover; settings.json and CLAUDE.md belong to the user, sealwiki does not change them",
+    ", puis la même commande avec close --seal": ", then the same command with close --seal",
+    "Débrancher : claude plugin disable sealwiki@sealwiki": "Unplug: claude plugin disable sealwiki@sealwiki",
+    "(réactiver : claude plugin enable sealwiki@sealwiki).": "(plug back: claude plugin enable sealwiki@sealwiki).",
+    "Branché : R1 (une entrée de journal par geste), journal scellé, reprise au démarrage, ": "On: R1 (one journal entry per gesture), sealed journal, resume at start, ",
+    "protection des réglages. ": "settings protection. ",
+    "Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, ": "Begin your first answer to the user with this sentence, word for word, ",
+    "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :": "in full (it tells them sealwiki keeps their memory and that they must run the close):",
+    "Quand l'utilisateur demande de clore la session : ": "When the user asks to close the session: ",
+    "garde du Stop branchée, mode ": "Stop guard on, mode ",
+    "la garde du Stop n'est pas branchée": "the Stop guard is not plugged in",
+    "crochets non installés dans Claude Code": "hooks not installed in Claude Code",
+    " entrées scellées, reprise branchée": " sealed entries, resume on",
+    "la reprise n'est pas branchée": "the resume is not plugged in",
+    "aucune clôture enregistrée": "no close recorded yet",
+    "dernière clôture": "last close",
+    "R2 chaîne": "R2 chain",
+    "aucun manque": "nothing missing",
+    " manque(s), le plus ancien : ": " missing, oldest: ",
+    "manques": "missing",
+    "garde-fous": "guards",
+    "plugin installé": "plugin installed",
+    " installation(s) identique(s) à la source": " install(s) identical to the source",
+    "aucune installation à comparer": "no install to compare",
+    "inscription": "registration",
+    "plugin activé, aucun reste de prédécesseur": "plugin enabled, no leftover of a predecessor",
+    "(trouvé dans un parent, hors du dossier courant : ": "(found in a parent, outside the current folder: ",
+    "pas de vault": "no vault",
+    "branchés, débranchés : ": "on, off: ",
+    " branchés": " on",
+    ". Pour corriger : ": ". To fix: ",
+    "Pour corriger : ": "To fix: ",
+    "écrire l'entrée avec python3 ": "write the entry with python3 ",
+    ", puis retirer la ligne de ": ", then remove the line from ",
+    "rebrancher r1_guard.py sur Stop dans ": "plug r1_guard.py back on Stop in ",
+    "rebrancher session_resume.py sur SessionStart dans ": "plug session_resume.py back on SessionStart in ",
+    "sceller l'historique : python3 ": "seal the history: python3 ",
+    "CLÔTURE FAITE : contrôle complet (session ": "CLOSE DONE: full check (session ",
+    "CLÔTURE FAITE : aucun geste sans entrée, aucun manque": "CLOSE DONE: no gesture without an entry, nothing missing",
+    "CLÔTURE FAITE": "CLOSE DONE",
+    "CLÔTURE INCOMPLÈTE : erreur interne ": "CLOSE INCOMPLETE: internal error ",
+    " problème(s)": " problem(s)",
+    "CLÔTURE INCOMPLÈTE": "CLOSE INCOMPLETE",
+    "CLÔTURE SCELLÉE": "CLOSE SEALED",
+    "SCEAU POSÉ : ": "SEAL SET: ",
+    " entrées, ": " entries, ",
+    " fichiers raw": " raw files",
+    "SCEAU REFUSÉ : clôture non faite": "SEAL REFUSED: close not done",
+    "SCEAU REFUSÉ : entrée refusée par journal_add : ": "SEAL REFUSED: entry refused by journal_add: ",
+    "GESTE SANS ENTRÉE : ": "GESTURE WITHOUT ENTRY: ",
+    "Gestes sans entrée :": "Gestures without an entry:",
+    "<cible inconnue> (nomme le dossier ": "<unknown target> (name the folder ",
+    " dans l'entrée)": " in the entry)",
+    "OVERVIEW À REVOIR : ": "OVERVIEW TO REVIEW: ",
+    " décision(s) journalisée(s) depuis le dernier sceau, ": " decision(s) logged since the last seal, ",
+    "overview.md n'a pas bougé : relis-la et mets-la d'accord avec elles.": "overview.md did not change: reread it and bring it in line with them.",
+    "CHECK ROUGE : chaîne cassée à l'entrée ": "CHECK FAILED: chain broken at entry ",
+    "CHECK ROUGE : raw modifié : ": "CHECK FAILED: raw file changed: ",
+    "CHECK ROUGE : sujet ": "CHECK FAILED: subject ",
+    " entrées actives": " active entries",
+    "log.md : chaîne cassée à l'entrée ": "log.md: chain broken at entry ",
+    "MODE RATTRAPAGE : la clôture de la session ": "CATCH-UP MODE: the close of session ",
+    " n'est pas scellée.": " is not sealed.",
+    "RATTRAPAGE non soldé : écris une entrée par geste, relis l'overview, puis python3 ": "CATCH-UP not settled: write one entry per gesture, reread the overview, then python3 ",
+    "Aucun autre travail tant que ce n'est pas soldé : une entrée par geste avec python3 ": "No other work until it is settled: one entry per gesture with python3 ",
+    " et n'écris pas d'entrée à sa place.": " and do not write an entry in its place.",
+    "Une autre session est ouverte sur ce vault : ": "Another session is open on this vault: ",
+    "Écriture dans le vault refusée : relis d'abord ": "Write to the vault refused: first reread ",
+    " avec l'outil Read (exigé après le démarrage, /clear ou une compaction).": " with the Read tool (required after start-up, /clear or a compaction).",
+    ") : à relire avec l'outil Read avant toute écriture dans le vault.": "): reread it with the Read tool before any write to the vault.",
+    "Pages du vault modifiées depuis la dernière clôture scellée :": "Vault pages changed since the last sealed close:",
+    "REPRISE BLOQUÉE : la chaîne du journal est cassée, la reprise normale n'est pas injectée.": "RESUME BLOCKED: the journal chain is broken, the normal resume is not injected.",
+    "REFUS : entrée vide : il faut un titre et au moins un --field avec du contenu ": "REFUSED: empty entry: a title and at least one --field with content are needed ",
+    "(ex. --field \"Décision=ce qui a été fait\").": "(e.g. --field \"Decision=what was done\").",
+    "REFUS : vault déjà présent : ": "REFUSED: a vault is already here: ",
+    "REFUS : geste sans entrée : ": "REFUSED: gesture without an entry: ",
+    "sealwiki : le dossier %s n'appartient à aucun projet connu (aucun vault trouvé). ": "sealwiki: the folder %s belongs to no known project (no vault found). ",
+    "Existant : écrire dans ": "Existing: write in ",
+    " le chemin absolu du vault de ce projet (une ligne).": " the absolute path of this project's vault (one line).",
+    "nouveau projet ou existant": "new or existing project",
+    "Projets connus :": "Known projects:",
+    "sealwiki branché : garde-fous ": "sealwiki on: guards ",
+    " actifs (": " active (",
+    ": NON branché sur ": ": NOT plugged on ",
+}
+_ORDER = sorted(TABLE, key=len, reverse=True)
+_LINE = [(re.compile(r"(?m)^VERT  "), "OK    "), (re.compile(r"(?m)^ROUGE "), "FAIL  ")]
+_CACHE = []
+
+
+def lang():
+    """'fr' or 'en'."""
+    if _CACHE:
+        return _CACHE[0]
+    choice = ""
+    env = os.environ.get("SEALWIKI_LANG", "").strip().lower()
+    if env:
+        choice = env
+    if not choice:
+        home = os.environ.get("SEALWIKI_HOME") or os.path.join(os.path.expanduser("~"), ".sealwiki")
+        try:
+            with open(os.path.join(home, "preferences.json"), "r", encoding="utf-8") as handle:
+                choice = str(json.load(handle).get("lang", "")).strip().lower()
+        except (OSError, ValueError, AttributeError):
+            choice = ""
+    if not choice:
+        for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+            value = os.environ.get(var, "")
+            if value and value not in ("C", "POSIX") and not value.startswith("C."):
+                choice = value[:2].lower()
+                break
+    if not choice and sys.platform == "darwin":
+        try:
+            out = subprocess.run(["defaults", "read", "-g", "AppleLocale"], capture_output=True, text=True, timeout=2)
+            choice = out.stdout.strip()[:2].lower()
+        except (OSError, subprocess.SubprocessError):
+            choice = ""
+    result = "fr" if choice.startswith("fr") else "en"
+    _CACHE.append(result)
+    return result
+
+
+def tr(text):
+    """The text in the display language."""
+    if lang() == "fr" or not isinstance(text, str):
+        return text
+    for pattern, repl in _LINE:
+        text = pattern.sub(repl, text)
+    for key in _ORDER:
+        if key in text:
+            text = text.replace(key, TABLE[key])
+    return text
+
+
+class _Writer(io.TextIOBase):
+    def __init__(self, inner):
+        self._inner = inner
+
+    def write(self, text):
+        return self._inner.write(tr(text))
+
+    def flush(self):
+        self._inner.flush()
+
+    def fileno(self):
+        return self._inner.fileno()
+
+
+def install():
+    """Translate everything printed on stdout and stderr from now on (no-op in French)."""
+    if lang() != "fr" and not isinstance(sys.stdout, _Writer):
+        sys.stdout = _Writer(sys.stdout)
+        sys.stderr = _Writer(sys.stderr)
+
+
+def _autotest():
+    import tempfile
+    ok = True
+    def check(n, good, got):
+        nonlocal ok
+        ok = ok and good
+        print(("PASS " if good else "FAIL ") + n + ("" if good else " :: " + repr(got)[:200]))
+    _CACHE.clear(); os.environ["SEALWIKI_LANG"] = "en"
+    s = tr("VERT  dernière clôture : 2026-12-07\nROUGE manques : 1 manque(s), le plus ancien : x. Pour corriger : y")
+    check("1 en: VERT/ROUGE lines and labels", s.startswith("OK    last close") and "FAIL  missing" in s and "To fix" in s, s)
+    _CACHE.clear(); os.environ["SEALWIKI_LANG"] = "fr"
+    check("2 fr: unchanged", tr("VERT  dernière clôture") == "VERT  dernière clôture", tr("VERT  dernière clôture"))
+    del os.environ["SEALWIKI_LANG"]; _CACHE.clear()
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "preferences.json"), "w") as h:
+        h.write('{"lang": "en"}')
+    os.environ["SEALWIKI_HOME"] = d
+    check("3 preferences.json lang=en wins over the system", lang() == "en", lang())
+    _CACHE.clear(); os.environ.pop("SEALWIKI_HOME")
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        os.environ.pop(var, None)
+    os.environ["LANG"] = "fr_FR.UTF-8"; os.environ["SEALWIKI_HOME"] = tempfile.mkdtemp()
+    check("4 LANG=fr_FR gives fr", lang() == "fr", lang())
+    _CACHE.clear(); os.environ["LANG"] = "en_US.UTF-8"
+    check("5 LANG=en_US gives en", lang() == "en", lang())
+    print("VERT" if ok else "ROUGE")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--autotest"]:
+        sys.exit(_autotest())
+    if sys.argv[1:] == ["--notice"]:
+        print(NOTICE); sys.exit(0)
+    print(lang())

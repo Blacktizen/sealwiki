@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-12-07
+
+- **English by default**: every message shown to the user (start banner, doctor, close, guards) is in English, or in French on a French system; `SEALWIKI_LANG=en|fr` or `"lang"` in `preferences.json` to choose. The journal itself is unchanged.
+- **Slash commands** `/sealwiki:doctor` and `/sealwiki:close`; the start banner points to them.
+- **Empty entries refused**: `journal_add` refuses an entry with no content (exit 5).
+- **Verify without sealwiki**: the journal format is documented in `docs/FORMAT.md`; `tools/verify_log.py` checks a journal in ~50 lines.
+- **Benches in the repository and in CI**: `bench/hooks_bench.py` (real hooks) and `bench/journal_bench.py` (10,000 entries, six kinds of tampering, two verifiers).
+- README: animated demo (`docs/demo.svg`), example vault (`examples/demo/vault`), benches table.
+
 ## 0.2.15 — 2026-12-07
 
 - R1: an entry written with the MCP tool `journal_add` settles the pending gestures, like the shell command.

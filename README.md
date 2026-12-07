@@ -5,7 +5,7 @@
 **A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.2.15-blue)
+![version](https://img.shields.io/badge/version-0.3.0-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![network](https://img.shields.io/badge/network-none-brightgreen)
@@ -16,6 +16,8 @@ Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero netw
 [Quick start](#-quick-start) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [Guarantees](#-what-it-guarantees-and-what-it-does-not) · [Français](#-en-français)
 
 </div>
+
+<p align="center"><img src="docs/demo.svg" alt="sealwiki demo: start banner, R1 blocks a commit without a journal entry, a tampered journal is detected" width="860"></p>
 
 > [!IMPORTANT]
 > The vault is only updated at the close (*clôture*). Before leaving, say **"close the session"**,
@@ -42,15 +44,9 @@ Inside Claude Code:
 /plugin install sealwiki@sealwiki
 ```
 
-Restart the session. That's it. Open a project folder: sealwiki asks once whether it is a new or an existing project and creates its `vault/`. Before leaving, just say **"close the session"**.
+Restart the session. That's it. Open a project folder: sealwiki asks once whether it is a new or an existing project and creates its `vault/`. Before leaving, say **"close the session"** or type **`/sealwiki:close`**.
 
-Check everything at any time:
-
-```
-python3 ~/.claude/plugins/cache/sealwiki/sealwiki/*/public/bin/sealwiki.py doctor
-```
-
-`doctor` prints one green or red line per component, with the exact fix for every red line.
+Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line per component, with the exact fix for every FAIL.
 
 > Requires Python 3.10+ on macOS or Linux (native Windows is not supported: `fcntl`). Prefer a clone?
 > `git clone https://github.com/Blacktizen/sealwiki ~/sealwiki`, then `/plugin marketplace add ~/sealwiki`.
@@ -60,14 +56,15 @@ python3 ~/.claude/plugins/cache/sealwiki/sealwiki/*/public/bin/sealwiki.py docto
 At the start of every session, three short lines tell you where your memory is and what to do:
 
 ```
-🟢 sealwiki est branché et tient la mémoire de ce projet (vault ~/code/my-app/vault) : le vault ne se met à jour qu'à la clôture, lance-la avant de partir.
-⚠️ Avant de partir : dis « clos la session » (ou sealwiki.py close --check, puis close --seal).
-Débrancher : claude plugin disable sealwiki@sealwiki
+🟢 sealwiki is on and keeps this project's memory (vault ~/code/my-app/vault): the vault is only updated at the close, run it before leaving.
+⚠️ Before leaving: say “close the session” or type /sealwiki:close (status: /sealwiki:doctor).
+Unplug: claude plugin disable sealwiki@sealwiki
 ```
 
 🟢 everything is plugged in · 🟠 something needs fixing, followed by one 🔴 line per problem with its fix.
+Messages are in English, or in French on a French system (`SEALWIKI_LANG=en|fr` to choose).
 
-Your vault is plain Markdown you can read, diff and push:
+Your vault is plain Markdown you can read, diff and push — see a real one in [`examples/demo/vault`](examples/demo/vault):
 
 ```
 vault/
@@ -98,17 +95,34 @@ Use sealwiki when the memory must be **reliable**: decisions you will be held to
 - **Not guaranteed:** that an entry tells the truth — sealwiki checks it exists and names what it settles.
 - **Not resistant to** someone with full rights on the account outside Claude Code: the hashes are not signed. Push the vault's repository to a remote: the pushed history is the anchor.
 
-## 🧪 Tested
+## 🧪 Tested — and you can rerun every test
 
-- 60+ self-tests (`--autotest` on every module), run by CI on Linux and macOS × Python 3.10 and 3.12, plus a `pip install` run.
-- Hook bench: 35 scenarios on the real Claude Code hooks.
-- Endurance bench: real Claude Code sessions driving a user (new project, contradictions, long loops, context compaction).
-- Fresh-install bench: an empty home and an empty Claude config, install from GitHub, a real session creates a project, then `doctor` and the close must be green.
+Every push runs on Linux and macOS × Python 3.10 and 3.12 ([CI](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)):
+
+| Bench | What it proves | Run it |
+|---|---|---|
+| Self-tests | every module checks itself (`--autotest`) | `python3 public/bin/<module>.py --autotest` |
+| [Hook bench](bench/hooks_bench.py) | the plugin's **real** hooks, fed realistic Claude Code events: gestures blocked, entries accepted, crashes, catch-up | `python3 bench/hooks_bench.py` |
+| [Journal bench](bench/journal_bench.py) | 10,000 entries checked in well under a second; 6 kinds of tampering (edit, delete, insert, swap, unseal, last entry) refused by **two independent verifiers** | `python3 bench/journal_bench.py` |
+| pip install | `pip install .` then `init` and `close --check` work | see CI |
+| English output | the default language prints no French | see CI |
+
+Run outside CI, because they drive real Claude Code sessions: an **endurance bench** (new project, contradictions, long loops, context compaction) and a **fresh-install bench** (empty home and Claude config, install from GitHub, a real session creates a project; `doctor` and the close must be green — 8/8 on 0.2.15).
+
+## 🔍 Verify it yourself
+
+The journal format is documented in [`docs/FORMAT.md`](docs/FORMAT.md). [`tools/verify_log.py`](tools/verify_log.py) checks a journal in about 50 lines of standard-library Python, without sealwiki:
+
+```
+python3 tools/verify_log.py vault/log.md      # OK … chain intact   |   BROKEN entry N was rewritten
+```
 
 ## 🧰 Commands
 
+In Claude Code: **`/sealwiki:doctor`** (status) and **`/sealwiki:close`** (close the session). From a shell (`pip install .` also gives a `sealwiki` command):
+
 ```
-sealwiki.py doctor              # one VERT/ROUGE line per component, with the fix
+sealwiki.py doctor              # one OK/FAIL line per component, with the fix
 sealwiki.py check               # is the journal chain intact?
 sealwiki.py close --check       # is the session complete?
 sealwiki.py close --seal        # same check, then seal
@@ -125,7 +139,7 @@ sealwiki est une mémoire de projet pour Claude Code, en Markdown + Git : un jou
 
 **Installer** (dans Claude Code) : `/plugin marketplace add Blacktizen/sealwiki`, puis `/plugin install sealwiki@sealwiki`, puis redémarrer la session.
 
-**À savoir** : le vault ne se met à jour qu'à la clôture. Avant de partir, dites « clos la session » (ou `sealwiki.py close --check`, puis `close --seal`). Le bandeau du démarrage le rappelle : 🟢 tout est branché, 🟠 quelque chose à corriger (une ligne 🔴 par problème, avec la correction).
+**À savoir** : le vault ne se met à jour qu'à la clôture. Avant de partir, dites « clos la session » ou tapez `/sealwiki:close` (état : `/sealwiki:doctor`). Les messages sont en français sur un système français (`SEALWIKI_LANG=fr` pour l'imposer). Le bandeau du démarrage le rappelle : 🟢 tout est branché, 🟠 quelque chose à corriger (une ligne 🔴 par problème, avec la correction).
 
 **La première ligne** du démarrage dit que sealwiki est branché et où est le vault.
 

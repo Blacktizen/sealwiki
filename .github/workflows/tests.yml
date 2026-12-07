@@ -13,6 +13,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ["3.10", "3.12"]
     runs-on: ${{ matrix.os }}
+    env:
+      # the self-tests check the original (French) messages; the English output has its own step below
+      SEALWIKI_LANG: fr
+      LANG: fr_FR.UTF-8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,3 +44,15 @@ jobs:
         run: |
           python3 -m pip install .
           d=$(mktemp -d) && cd "$d" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -c init.defaultBranch=main init -q && sealwiki init --name ci && { out=$(sealwiki close --check --project "$d" 2>&1 || true); echo "$out"; echo "$out" | grep -q "CLÔTURE"; }
+      - name: hook bench (the plugin's real hooks, realistic payloads)
+        run: python3 bench/hooks_bench.py
+      - name: journal bench (10000 entries, six kinds of tampering, two verifiers)
+        run: python3 bench/journal_bench.py
+      - name: English output (default outside a French system)
+        shell: bash
+        env:
+          SEALWIKI_LANG: en
+        run: |
+          d=$(mktemp -d) && cd "$d" && git init -q && python3 "$GITHUB_WORKSPACE/public/bin/sealwiki.py" init --name en >/dev/null
+          out=$(python3 "$GITHUB_WORKSPACE/public/bin/sealwiki.py" doctor --project "$d" || true); echo "$out"
+          echo "$out" | grep -q "^OK    vault" && ! echo "$out" | grep -qE "VERT|ROUGE|clôture"

@@ -300,6 +300,13 @@ def main():
         sys.exit(0)
     if mode == "autotest":
         sys.exit(_autotest())
+    # 0.3.0 : an entry with no content (no field, or only empty / punctuation values) settles nothing.
+    values = [str(v) for v in (kw["fields"].values() if isinstance(kw["fields"], dict) else
+                               [f[1] if isinstance(f, (list, tuple)) and len(f) > 1 else f for f in (kw["fields"] or [])])]
+    if not kw["title"].strip() or not any(any(ch.isalnum() for ch in v) for v in values):
+        sys.stderr.write("REFUS : entrée vide : il faut un titre et au moins un --field avec du contenu "
+                         "(ex. --field \"Décision=ce qui a été fait\").\n")
+        sys.exit(5)
     code, msg = append_locked(kw["vault"], kw["when"], kw["title"], kw["fields"],
                               geste=kw["geste"], sujet=kw["sujet"], remplace=kw["remplace"])
     if code == 5:
@@ -310,5 +317,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--autotest" not in sys.argv:
+        import i18n
+        i18n.install()  # English unless the user or the system is French (0.3.0)
     import exit_log
     exit_log.run(main, "journal_add", sys.argv[1:])

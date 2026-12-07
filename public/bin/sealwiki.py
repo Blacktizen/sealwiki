@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.2.15"
+VERSION = "0.3.0"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
@@ -375,7 +375,7 @@ def _doctor_hook():
         rouges = [ln for ln in lines if ln.startswith("ROUGE")]
         system_message = "\n".join(
             [("🟢 " if green else "🟠 ") + premiere,
-             "⚠️ Avant de partir : dis « clos la session » (ou " + close_cmd + ")."]
+             "⚠️ Avant de partir : dis « clos la session » ou tape /sealwiki:close (état : /sealwiki:doctor)."]
             + ["🔴 " + ln[6:] for ln in rouges]
             + ["Débrancher : claude plugin disable sealwiki@sealwiki"])
         ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
@@ -719,4 +719,7 @@ def _run_autotest():
 
 
 if __name__ == "__main__":
+    if "--autotest" not in sys.argv:
+        import i18n
+        i18n.install()  # English unless the user or the system is French (0.3.0)
     sys.exit(main(sys.argv[1:]))

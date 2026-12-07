@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 430" width="860" height="430" role="img" aria-label="sealwiki demo: start banner, R1 blocks a commit without a journal entry, the entry is written, a tampered journal is detected">
+  <style>
+    .bg { fill: #0d1117; }
+    .bar { fill: #161b22; }
+    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; fill: #c9d1d9; }
+    .dim { fill: #8b949e; }
+    .ok { fill: #3fb950; }
+    .warn { fill: #d29922; }
+    .bad { fill: #f85149; }
+    .you { fill: #79c0ff; }
+    .l { opacity: 0; animation: show 20s infinite; }
+    @keyframes show { 0% { opacity: 0; } 2% { opacity: 1; } 94% { opacity: 1; } 98% { opacity: 0; } 100% { opacity: 0; } }
+    .s1 { animation-delay: 0s; } .s2 { animation-delay: .8s; } .s3 { animation-delay: 1.4s; } .s4 { animation-delay: 3s; }
+    .s5 { animation-delay: 4.2s; } .s6 { animation-delay: 5.4s; } .s7 { animation-delay: 7.4s; } .s8 { animation-delay: 8.6s; }
+    .s9 { animation-delay: 10.6s; } .s10 { animation-delay: 12s; } .s11 { animation-delay: 13.2s; } .s12 { animation-delay: 14.4s; }
+    @media (prefers-reduced-motion: reduce) { .l { animation: none; opacity: 1; } }
+  </style>
+  <rect class="bg" width="860" height="430" rx="10"/>
+  <rect class="bar" width="860" height="32" rx="10"/>
+  <rect class="bar" y="20" width="860" height="12"/>
+  <circle cx="20" cy="16" r="6" fill="#f85149"/><circle cx="40" cy="16" r="6" fill="#d29922"/><circle cx="60" cy="16" r="6" fill="#3fb950"/>
+  <text x="430" y="21" text-anchor="middle" class="dim">claude — ~/code/demo-app</text>
+
+  <g class="l s1"><text x="20" y="62"><tspan class="dim">$</tspan> claude</text></g>
+  <g class="l s2"><text x="20" y="88"><tspan class="ok">🟢 sealwiki is on</tspan> and keeps this project's memory (vault ~/code/demo-app/vault)</text></g>
+  <g class="l s3"><text x="20" y="110" class="warn">⚠️ Before leaving: say “close the session” or type /sealwiki:close</text></g>
+
+  <g class="l s4"><text x="20" y="146"><tspan class="you">&gt;</tspan> add notes.py and commit it</text></g>
+  <g class="l s5"><text x="20" y="170"><tspan class="dim">●</tspan> Bash  git commit -m "add notes.py"   <tspan class="dim">[main 3f2a1c0]</tspan></text></g>
+  <g class="l s6"><text x="20" y="194" class="bad">✖ R1 MISSING: 1 gesture(s) without a log entry: git commit -m "add notes.py"</text></g>
+  <g class="l s7"><text x="20" y="218"><tspan class="dim">●</tspan> journal_add  title="commit 3f2a1c0: add notes.py"  Files=notes.py</text></g>
+  <g class="l s8"><text x="20" y="242" class="ok">✔ entry 3 appended — chain intact, turn done</text></g>
+
+  <g class="l s9"><text x="20" y="282" class="dim"># later, someone edits an old decision by hand…</text></g>
+  <g class="l s10"><text x="20" y="306"><tspan class="dim">$</tspan> sed -i 's/SQLite file/PostgreSQL file/' vault/log.md</text></g>
+  <g class="l s11"><text x="20" y="330"><tspan class="dim">$</tspan> python3 tools/verify_log.py vault/log.md</text></g>
+  <g class="l s12"><text x="20" y="354" class="bad">BROKEN entry 2 was rewritten (## [2026-12-01 10:12] Storage: SQLite, not PostgreSQL)</text></g>
+  <g class="l s12"><text x="20" y="390" class="dim">No database. No model call. No network. Just Markdown, Git and SHA-256.</text></g>
+</svg>

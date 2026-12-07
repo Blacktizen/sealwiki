@@ -548,4 +548,7 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--autotest" not in sys.argv:
+        import i18n
+        i18n.install()  # English unless the user or the system is French (0.3.0)
     main()
