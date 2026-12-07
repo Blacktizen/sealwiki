@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.2.14"
+VERSION = "0.2.15"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
@@ -139,19 +139,19 @@ def _stop_commands(doc):
 
 def _claude_installed(directory):
     """True if Claude Code really has the sealwiki hooks installed for this project."""
-    home = os.path.expanduser("~")
-    user_settings = _read_json(os.path.join(home, ".claude", "settings.json"))
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    user_settings = _read_json(os.path.join(cfg, "settings.json"))
     if user_settings is not None:
         enabled = user_settings.get("enabledPlugins")
         if isinstance(enabled, dict):
             keys = [k for k, v in enabled.items()
                     if isinstance(k, str) and k.startswith("sealwiki@") and v is True]
             if keys:
-                installed = _read_json(os.path.join(home, ".claude", "plugins", "installed_plugins.json"))
+                installed = _read_json(os.path.join(cfg, "plugins", "installed_plugins.json"))
                 plugins = installed.get("plugins") if installed is not None else None
                 if isinstance(plugins, dict) and any(k in plugins for k in keys):
                     return True
-    for path in (os.path.join(home, ".claude", "settings.json"),
+    for path in (os.path.join(cfg, "settings.json"),
                  os.path.join(directory, ".claude", "settings.json"),
                  os.path.join(directory, ".claude", "settings.local.json")):
         if any("r1_guard.py" in c for c in _stop_commands(_read_json(path))):
@@ -348,7 +348,7 @@ def _doctor_hook():
             premiere = ("sealwiki est branché et tient la mémoire de tes projets : aucun projet ouvert ici ; "
                         "le vault ne se met à jour qu'à la clôture (close --seal).")
             system_message = "\n".join([
-                premiere,
+                "🟢 " + premiere,
                 debrancher,
                 module.startup_line(states)])
             ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
@@ -364,19 +364,23 @@ def _doctor_hook():
             print(json.dumps({"systemMessage": system_message,
                               "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}, ensure_ascii=False))
             return 0
-        lines, _ = doctor_lines(cwd)
+        lines, green = doctor_lines(cwd)
         import vault_locate
         vault = vault_locate.resolve(root)[1]
         premiere = ("sealwiki est branché et tient la mémoire de ce projet (vault " + vault + ") : "
                     "le vault ne se met à jour qu'à la clôture, lance-la avant de partir.")
-        system_message = "\n".join([
-            premiere,
-            "Clôture : python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
-            + ", puis la même commande avec close --seal.",
-            debrancher] + lines)
+        close_cmd = ("python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
+                     + ", puis la même commande avec close --seal")
+        # 2026-12-07 : court, en couleur (pastilles, visibles partout), le détail seulement s'il y a un ROUGE.
+        rouges = [ln for ln in lines if ln.startswith("ROUGE")]
+        system_message = "\n".join(
+            [("🟢 " if green else "🟠 ") + premiere,
+             "⚠️ Avant de partir : dis « clos la session » (ou " + close_cmd + ")."]
+            + ["🔴 " + ln[6:] for ln in rouges]
+            + ["Débrancher : claude plugin disable sealwiki@sealwiki"])
         ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
                  "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :\n"
-                 + premiere)
+                 + premiere + "\nQuand l'utilisateur demande de clore la session : " + close_cmd + ".")
         print(json.dumps({"systemMessage": system_message,
                           "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ordre}}, ensure_ascii=False))
     except Exception:
@@ -573,7 +577,7 @@ def _run_autotest():
             msg = json.loads(inn.stdout)["systemMessage"]
         except (ValueError, KeyError):
             msg = ""
-        ok4 = out.returncode == 0 and "nouveau projet ou existant" in out.stdout and inn.returncode == 0 and msg.startswith("sealwiki est branché")
+        ok4 = out.returncode == 0 and "nouveau projet ou existant" in out.stdout and inn.returncode == 0 and msg.lstrip("🟢🟠 ").startswith("sealwiki est branché")
         report(4, ok4, "rien hors projet, JSON dans un projet, code 0", "codes " + str(out.returncode) + "/" + str(inn.returncode))
 
         # 5: an unknown subcommand is refused with exit 2.

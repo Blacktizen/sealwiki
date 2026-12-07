@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.15 — 2026-12-07
+
+- R1: an entry written with the MCP tool `journal_add` settles the pending gestures, like the shell command.
+- doctor: finds the plugin in `CLAUDE_CONFIG_DIR` when it is set (not only in `~/.claude`).
+- Start banner: three short lines with a colour dot (🟢 all good, 🟠 something to fix, 🔴 per problem), says to close the session before leaving; the assistant gets the closing command.
+
 ## 0.2.14 — 2026-12-07
 
 - doctor: the "dernière clôture" line reads the last closing entry of the vault log (the same source as the resume) instead of an old point.json, so a sealed closing shows VERT from any folder.

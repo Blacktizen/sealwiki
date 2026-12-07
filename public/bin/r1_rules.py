@@ -123,11 +123,35 @@ def command_repo(command, cwd):
     return os.path.normpath(os.path.join(cwd, os.path.expanduser(target)))
 
 
+def mcp_log_command(entry):
+    """For a tool_before of the sealwiki MCP journal_add tool, the equivalent journal_add.py command, else ""."""
+    tool = str(entry.get("tool", ""))
+    if entry.get("event") != "tool_before" or "sealwiki" not in tool or not tool.endswith("__journal_add"):
+        return ""
+    try:
+        args = json.loads(entry.get("input", ""))
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    if not isinstance(args, dict) or not isinstance(args.get("vault"), str) or not isinstance(args.get("title"), str):
+        return ""
+    import shlex
+    argv = ["python3", "journal_add.py", "--vault", args["vault"], "--title", args["title"]]
+    fields = args.get("fields")
+    if isinstance(fields, dict):
+        for key, value in fields.items():
+            argv += ["--field", str(key) + "=" + str(value)]
+    return shlex.join(argv)
+
+
 def executed_commands(entries):
     import call_outcome
     done = call_outcome.finished_ids(entries)
     result = []
     for entry in entries:
+        mcp = mcp_log_command(entry)  # the MCP journal_add tool settles like the shell command (2026-12-07)
+        if mcp and entry.get("id") in done:
+            result.append((entry, mcp))
+            continue
         if entry.get("event") == "tool_before" and entry.get("tool") == "Bash" and entry.get("id") in done:
             try:
                 payload = json.loads(entry.get("input", ""))

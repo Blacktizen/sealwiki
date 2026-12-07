@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sealwiki"
-version = "0.2.14"
+version = "0.2.15"
 description = "Sealed Markdown+Git memory for Claude Code: append-only journal, end-of-turn check, resume at start."
 readme = "README.md"
 license = { text = "MIT" }
