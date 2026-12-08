@@ -254,6 +254,9 @@ def mcp_gesture(tool):
     action = rest[rest.rindex("__") + 2:]
     if not server or not action:
         return ""
+    if server.startswith("ccd_") or server.startswith("Claude_"):
+        # the app's own tools (turn, plan, browser UI) are not writes (2026-12-08)
+        return ""
     lowered = action.lower()
     for word in MCP_WRITE_WORDS:
         if word in lowered:
@@ -737,6 +740,19 @@ def _autotest():
         print("PASS 12 missing_log journal call inside a command: expected " + repr(expected12) + " got " + repr(got12))
     else:
         print("FAIL 12 missing_log journal call inside a command: expected " + repr(expected12) + " got " + repr(got12))
+        failures += 1
+
+    # Test 13: the app's own MCP servers (ccd_*, Claude_*) are never write gestures (2026-12-08)
+    expected13 = ["", "", "filesystem write_file"]
+    got13 = [
+        mcp_gesture("mcp__ccd_turn__update_plan"),
+        mcp_gesture("mcp__Claude_Browser__update_page"),
+        mcp_gesture("mcp__filesystem__write_file"),
+    ]
+    if got13 == expected13:
+        print("PASS 13 mcp_gesture app tools: expected " + repr(expected13) + " got " + repr(got13))
+    else:
+        print("FAIL 13 mcp_gesture app tools: expected " + repr(expected13) + " got " + repr(got13))
         failures += 1
 
     return 0 if failures == 0 else 1

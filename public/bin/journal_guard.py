@@ -1594,8 +1594,12 @@ def touched(tool, tool_input, protected, cwd, depth=0, collect=None):
                             if nonopt:
                                 judge(nonopt[-1], parent=False)
                     else:
-                        # Other touching heads (chflags, chmod, chown, install): all non-option args are targets
-                        for w in nonopt:
+                        # Other touching heads (chflags, chmod, chown, install): all non-option args are targets.
+                        # chmod, chown and chflags name a mode, an owner or flags first: not a file (2026-12-08).
+                        named = nonopt
+                        if head in ("chmod", "chown", "chflags") and named:
+                            named = named[1:]
+                        for w in named:
                             judge(w, parent=head in REMOVING_HEADS)
                 if head in ("sed", "perl"):
                     args = words[1:]
@@ -2393,6 +2397,36 @@ def run_autotest():
             print("PASS 14: a shell heredoc body, a json.tool output file and an unreadable target named guard.json are touches")
         else:
             print(f"FAIL 14: expected {ep14_error[0]!r}, got {ep14_error[1]!r}")
+            all_pass = False
+
+        # Proof 15
+        # chmod, chown and chflags name their files, never the mode, the owner
+        # or the flags: the first non-option argument is not a target; install is unchanged.
+        ep15_pass = True
+        ep15_error = None
+        with open(os.path.join(H, "run.sh"), "w") as fh:
+            fh.write("echo\n")
+        FIX15 = [
+            ("chmod +x run.sh", "+x"),
+            ("chmod 755 run.sh", "755"),
+            ("chown user:group run.sh", "user:group"),
+            ("chflags hidden run.sh", "hidden"),
+        ]
+        for cmd, word in FIX15:
+            targets = write_targets("Bash", {"command": cmd}, H)
+            if any(t.endswith(word) for t in targets) or not any(t.endswith("run.sh") for t in targets):
+                ep15_pass = False
+                ep15_error = (cmd, targets)
+                break
+        if ep15_pass:
+            targets = write_targets("Bash", {"command": "install run.sh /tmp/out5b.sh"}, H)
+            if not (any(t.endswith("run.sh") for t in targets) and any(t.endswith("out5b.sh") for t in targets)):
+                ep15_pass = False
+                ep15_error = ("install run.sh /tmp/out5b.sh", targets)
+        if ep15_pass:
+            print("PASS 15: chmod, chown and chflags name their files, never the mode, the owner or the flags")
+        else:
+            print(f"FAIL 15: {ep15_error[0]} gave {ep15_error[1]!r}")
             all_pass = False
 
         return all_pass
