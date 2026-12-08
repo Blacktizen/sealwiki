@@ -277,6 +277,21 @@ if run("m"):
     c, o = sw("close", "--check", "--project", p)
     report("m", "a close entry without a manifest does not hide an earlier session's gesture", c != 0 and "app.py" in o, o[-300:])
 
+# n — a long command whose commit comes after 120 characters is still settled by an entry naming the commit
+if run("n"):
+    p, v = mkproj("long")
+    open(os.path.join(p, "a.txt"), "w").write("a\n")
+    ready("sn", p, v)
+    pad = "; ".join("echo step%02d-of-a-long-preparation > /dev/null" % i for i in range(6))
+    tool("sn", p, "Bash", {"command": pad + "; git add a.txt && git commit -qm feat-long"})
+    s = stop("sn", p)
+    report("n", "a long command with a commit blocks the turn", blocked(s), s[:300])
+    tool("sn", p, "Bash", {"command": jadd(v, "commit feat-long", "Decision=git commit of a.txt")})
+    s = stop("sn", p)
+    report("n", "an entry naming the commit settles it", not blocked(s), s[:300])
+    c, o = sw("close", "--check", "--project", p)
+    report("n", "and the close agrees", c == 0, o[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
