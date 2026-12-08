@@ -24,6 +24,9 @@ PITFALLS
     (le geste d'une autre session du projet passait) ; une exception dans le contrôle levait
     avant que 'lignes' existe (UnboundLocalError) ; la dernière clôture se cherchait au titre
     exactement 'clôture' alors que verrou.py écrit 'clôture scellée'.
+    2026-12-08 lot 7 : verrou.py close écrit 'clôture scellée' sans contrôle strict ; une
+    entrée ne compte comme clôture que si son corps porte une ligne 'Manifeste:' — seule
+    close --seal (seal_cmd.py) l'écrit, donc seule elle déplace la fenêtre des sessions.
     Autotest : python3 close_scope.py --autotest.
 """
 
@@ -106,18 +109,29 @@ def session_for_project(project: str) -> str | None:
 
 # Un titre de cloture commence par l'un de ces prefix(es) : seal_cmd.py ecrit
 # "cl\u00f4ture", verrou.py ecrit "cl\u00f4ture scellee", un sceau anglais "closing".
+# Le titre ne suffit pas (lot 7) : l'entree ne compte comme cloture scellee que si son corps
+# porte une ligne "Manifeste:" : seule close --seal (seal_cmd.py) l'ecrit.
 # Les litteraux du code restent non accentues : l'accent vient de l'echappement.
 CLOSING_PREFIXES = ("cl\u00f4ture", "closing")
 CONCLUSION_PREFIXES = ("CL\u00d4TURE FAITE", "CL\u00d4TURE INCOMPL\u00c8TE")
+MANIFESTE_PREFIX = "Manifeste:"
+
+
+def is_sealed_closing(title: str, body_lines: list) -> bool:
+    """True when the entry is a sealed closing : its title starts with a closing prefix AND
+    its body lines carry a 'Manifeste:' line. verrou.py close writes 'cl\u00f4ture scellee'
+    without the strict check and without a Manifeste : it is not a closing (lot 7)."""
+    return (title.strip().startswith(CLOSING_PREFIXES)
+            and any(line.startswith(MANIFESTE_PREFIX) for line in body_lines))
 
 
 def last_closing_time(log_path: str) -> datetime.datetime | None:
-    """Minute de la dernière entrée dont le titre commence par un préfixe de clôture,
+    """Minute de la dernière entrée de clôture scellée (titre de clôture + ligne Manifeste),
     None si le journal n'en contient aucune."""
     when = None
     for minute, text in close_check.log_entries(log_path):
-        title = text.split("\n", 1)[0].strip()
-        if title.startswith(CLOSING_PREFIXES):
+        lines = text.split("\n")
+        if is_sealed_closing(lines[0], lines[1:]):
             when = minute
     return when
 
@@ -267,11 +281,12 @@ def overview_decision_problem(root: str, vault: str) -> list[str]:
         return []
     ents = chain_rules.entries(text)
 
-    # index de la dernière entrée dont le titre commence par un prefix de cloture (le sceau)
+    # index de la dernière cloture scellee (le sceau) : titre de cloture + ligne Manifeste (lot 7)
     last_seal = -1
     for i, ent in enumerate(ents):
-        m = HEAD.match(ent["body"].split("\n", 1)[0])
-        if m and m.group(1).startswith(CLOSING_PREFIXES):
+        body_lines = ent["body"].split("\n")
+        m = HEAD.match(body_lines[0])
+        if m and is_sealed_closing(m.group(1), body_lines[1:]):
             last_seal = i
 
     n = 0
@@ -391,7 +406,7 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
 def _run_autotest() -> int:
     """Epreuves de la portee de la cloture : toutes les sessions du projet sont jugees,
     une exception ne fait plus planter le controle, la derniere cloture se reconnait par
-    son debut de titre."""
+    son debut de titre et sa ligne Manifeste (lot 7)."""
     import tempfile
     import time
 
@@ -482,9 +497,11 @@ def _run_autotest() -> int:
                    else "FAIL 4: attendu code=1 + CLOSE CHECK ERROR obtenu code=" + str(code4)
                         + " lignes=" + repr(lignes4))
 
-    # Epreuve 5 : apres une cloture scellee, seules les sessions modifiees apres restent jugees
+    # Epreuve 5 : apres une cloture scellee (avec Manifeste, comme close --seal), seules les
+    # sessions modifiees apres restent jugees
     subprocess.run([sys.executable, "-I", journal, "--vault", vault,
-                    "--title", "cl\u00f4ture scell\u00e9e", "--field", "Decision=sceau du banc"],
+                    "--title", "cl\u00f4ture scell\u00e9e", "--field", "Decision=sceau du banc",
+                    "--field", "Manifeste=sceau-du-banc"],
                    capture_output=True, text=True, env=env)
     os.utime(os.path.join(sdir, "s_new.jsonl"), (now + 120, now + 120))
     os.utime(os.path.join(sdir, "s_old.jsonl"), (now - 3600, now - 3600))
@@ -494,6 +511,23 @@ def _run_autotest() -> int:
     results.append("PASS 5: la cloture scellee arrete les sessions plus anciennes" if ok5
                    else "FAIL 5: attendu ['s_new'] + code=0 obtenu " + repr(got5)
                         + " code=" + str(code5) + " lignes=" + repr(lignes5))
+
+    # Epreuve 6 (lot 7) : une entree "clôture scellée" SANS Manifeste n'est pas une cloture
+    log6 = os.path.join(tmp, "log6.md")
+    with open(log6, "w", encoding="utf-8") as f:
+        f.write("## [2026-12-08 10:00] cl\u00f4ture scell\u00e9e\nDecision: sceau sans manifeste\n")
+    got6 = last_closing_time(log6)
+    results.append("PASS 6: cloture sans Manifeste -> None" if got6 is None
+                   else "FAIL 6: attendu None obtenu " + repr(got6))
+
+    # Epreuve 7 (lot 7) : une entree "clôture" portant "Manifeste: abc" est une cloture scellee
+    log7 = os.path.join(tmp, "log7.md")
+    with open(log7, "w", encoding="utf-8") as f:
+        f.write("## [2026-12-08 11:00] cl\u00f4ture\nManifeste: abc\n")
+    got7 = last_closing_time(log7)
+    ok7 = got7 == datetime.datetime(2026, 12, 8, 11, 0)
+    results.append("PASS 7: cloture avec Manifeste -> sa date" if ok7
+                   else "FAIL 7: attendu 2026-12-08 11:00 obtenu " + repr(got7))
 
     for r in results:
         print(r)

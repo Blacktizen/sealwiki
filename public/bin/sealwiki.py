@@ -259,16 +259,23 @@ def _check_close(directory):
     root, vault, has_log = _locate(directory)
     if not has_log:
         return ("ROUGE", "dernière clôture", "pas de vault", _vault_fix(directory))
-    # Same source as the resume: the last journal entry whose title starts with "clôture".
+    # Same source as the resume: the last journal entry whose title starts with "clôture"
+    # AND whose body carries a "Manifeste:" line — only close --seal writes it (lot 7, 2026-12-08).
+    # verrou.py close writes "clôture scellée" without the strict check: it is not a closing.
     ts = None
     n_entries = 0
     try:
         with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
+            candidate = None  # minute of a closing-titled entry, until its Manifeste line is seen
             for ln in handle:
                 if ln.startswith("## ["):
                     n_entries += 1
-                if ln.startswith("## [") and "] " in ln and ln.split("] ", 1)[1].startswith(("cl\u00f4ture", "closing")):
-                    ts = ln[4:ln.index("]")]
+                    candidate = None
+                    if "] " in ln and ln.split("] ", 1)[1].startswith(("cl\u00f4ture", "closing")):
+                        candidate = ln[4:ln.index("]")]
+                elif candidate is not None and ln.startswith("Manifeste:"):
+                    ts = candidate
+                    candidate = None
     except OSError:
         ts = None
     if not ts and n_entries <= 1:  # a brand-new vault (only its setup entry): nothing to close yet (0.3.1)
@@ -603,8 +610,10 @@ def _run_autotest():
         subprocess.run([sys.executable, "-I", os.path.join(BIN, "close_cmd.py"), "--vault", os.path.join(proj, "vault")],
                        capture_output=True, text=True, env=env, cwd=tmp)
         # the closing doctor reads: a "clôture scellée" entry in log.md, as close --seal writes it
+        # — with its Manifeste line, the only proof of a sealed close (lot 7, 2026-12-08)
         subprocess.run([sys.executable, "-I", os.path.join(BIN, "journal_add.py"), "--vault", os.path.join(proj, "vault"),
-                        "--title", "clôture scellée", "--field", "Décision=clôture scellée"],
+                        "--title", "clôture scellée", "--field", "Décision=clôture scellée",
+                        "--field", "Manifeste=empreinte-du-banc"],
                        capture_output=True, text=True, env=env, cwd=tmp)
 
         # 1: a healthy project gives six VERT lines (garde-fous since 2026-12-03) and exit 0.

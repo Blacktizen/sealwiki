@@ -90,8 +90,8 @@ Use sealwiki when the memory must be **reliable**: decisions you will be held to
 
 ## 🛡️ How it keeps your memory complete
 
-- **Every gesture is seen:** commits, pushes, tags, files written by a tool, by the terminal, inside `sh -c` / `bash -c` / `eval`, or by an MCP tool; failed calls and sessions killed mid-call too. Without its entry, the end of the turn is blocked, then further writes, then the close.
-- **Every decision is kept:** when you state a decision in the conversation ("we go with SQLite", "from now on…"), the turn does not end until it is in the journal.
+- **Gestures are seen:** commits, pushes, tags, files written by a tool, by the terminal, inside `sh -c` / `bash -c` / `eval`, or by an MCP tool; failed calls and sessions killed mid-call too. Without its entry, the end of the turn is blocked, then further writes, then the close.
+- **Decisions are kept:** when you state a decision in the conversation ("we go with SQLite", "from now on…"), the turn does not end until it is in the journal.
 - **An entry settles only what it names:** one vague note cannot clear several gestures at once.
 - **Every session of the project is checked** at the close, not only the last one.
 - **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` removes a torn last entry and keeps a copy.

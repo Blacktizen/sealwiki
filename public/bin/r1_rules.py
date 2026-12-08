@@ -869,6 +869,15 @@ def _autotest():
         print("FAIL 15 missing_log decision said: expected ['decision said: ...'] then [] got " + repr(got15a) + " / " + repr(got15b))
         failures += 1
 
+    # Test 16: "garde-fou" is not a decision said in the conversation (2026-12-08, lot 7):
+    # the marker "on garde" sits inside "son garde-fou" but is neither a whole word nor followed by a space
+    got16 = said_decision("dans son garde-fou de fin de tour")
+    if got16 == "":
+        print("PASS 16 said_decision garde-fou: expected '' got " + repr(got16))
+    else:
+        print("FAIL 16 said_decision garde-fou: expected '' got " + repr(got16))
+        failures += 1
+
     return 0 if failures == 0 else 1
 
 
