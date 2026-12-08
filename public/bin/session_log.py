@@ -72,14 +72,45 @@ def append(session, entry):
     try:
         fcntl.flock(handle, fcntl.LOCK_EX)
         handle.seek(0)
-        lines = [line for line in handle if line.strip()]
+        raw = handle.read()
+        lines = [line for line in raw.split("\n") if line.strip()]
         last = None
+        torn = None
         if lines:
-            last = json.loads(lines[-1])
+            try:
+                last = json.loads(lines[-1])
+            except ValueError:
+                torn = lines[-1]
+        if torn is not None:
+            # A crash left a half line at the end: it must not blind the log.
+            # Keep its raw text in <log>.torn, cut the file back to the last line
+            # that still reads, and chain a repair event before the new one (2026-12-08).
+            with open(path + ".torn", "a", encoding="utf-8") as tf:
+                tf.write(torn + "\n")
+                tf.flush()
+                os.fsync(tf.fileno())
+            cut, pos, last = 0, 0, None
+            for chunk in raw.splitlines(keepends=True):
+                pos += len(chunk.encode("utf-8"))
+                if not chunk.strip():
+                    continue
+                try:
+                    last = json.loads(chunk)
+                except ValueError:
+                    continue  # a torn line in the middle is not touched here
+                cut = pos
+            handle.truncate(cut)
+            handle.seek(0, 2)
+            repair = session_chain.seal(last, {"kind": "repair", "torn": torn[:200]})
+            handle.write(session_chain.canonical(repair) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+            last = repair
         line = session_chain.seal(last, entry)
         handle.seek(0, 2)
         handle.write(session_chain.canonical(line) + "\n")
         handle.flush()
+        os.fsync(handle.fileno())
         _write_anchor(session, line)  # still under the lock: the anchor never lags the head (2026-12-03)
     finally:
         handle.close()  # closing releases the lock
@@ -294,6 +325,47 @@ def _autotest():
             results.append("PASS 7: check-unknown=3 exit_3, bogus=2 exit_2, bad-json=1 exit_1 + errors.log, notice=0 no line")
         else:
             results.append("FAIL 7: expected rc 3/2/1/0, SESSION LOG DOWN on bad-json stderr, errors.log under home/sessions, rules ['exit_3', 'exit_2', 'exit_1'], notice with SEALWIKI_HOME, got rc=" + str(proc_g1.returncode) + "/" + str(proc_g2.returncode) + "/" + str(proc_g3.returncode) + "/" + str(proc_g4.returncode) + " err=" + repr(proc_g3.stderr[:60]) + " errors.log=" + str(os.path.isfile(os.path.join(home2, "sessions", "errors.log"))) + " rules=" + repr(rules) + " notice_home=" + str("SEALWIKI_HOME" in proc_g4.stdout))
+
+        # Test 8: a torn last line is kept in <log>.torn, cut out, and the chain resumes (repair + new event).
+        torn_half = '{"seq": 9, "half'
+        start8 = dict(START, session_id="s8")
+        before8 = dict(BEFORE, session_id="s8", tool_use_id="t8a")
+        after8 = dict(BEFORE, session_id="s8", hook_event_name="PostToolUse", tool_use_id="t8b", tool_response={"ok": True})
+        proc_h1 = subprocess.run([sys.executable, os.path.abspath(__file__)], input=json.dumps(start8), capture_output=True, text=True, env=env)
+        proc_h2 = subprocess.run([sys.executable, os.path.abspath(__file__)], input=json.dumps(before8), capture_output=True, text=True, env=env)
+        proc_h3 = proc_h4 = None
+        parsed8, torn8 = [], []
+        logs8 = glob.glob(os.path.join(base, "sessions", "*", "s8.jsonl"))
+        cond_8 = proc_h1.returncode == 0 and proc_h2.returncode == 0 and len(logs8) == 1
+        if cond_8:
+            with open(logs8[0], "a", encoding="utf-8") as fh:
+                fh.write(torn_half)
+            proc_h3 = subprocess.run([sys.executable, os.path.abspath(__file__)], input=json.dumps(after8), capture_output=True, text=True, env=env)
+            cond_8 = cond_8 and proc_h3.returncode == 0
+            valid8 = [l for l in read_lines(logs8[0]) if l.strip()]
+            parsed8 = []
+            try:
+                parsed8 = [json.loads(l) for l in valid8]
+            except ValueError:
+                parsed8 = []
+            torn8 = read_lines(logs8[0] + ".torn") if os.path.exists(logs8[0] + ".torn") else []
+            proc_h4 = subprocess.run([sys.executable, os.path.abspath(__file__), "--check", "s8"], capture_output=True, text=True, env=env)
+            cond_8 = (
+                cond_8
+                and len(parsed8) == 4
+                and [p.get("seq") for p in parsed8] == [0, 1, 2, 3]
+                and parsed8[2].get("kind") == "repair"
+                and parsed8[2].get("torn") == torn_half
+                and parsed8[3].get("event") == "tool_after"
+                and torn8 == [torn_half]
+                and proc_h4.returncode == 0
+            )
+        if cond_8:
+            results.append("PASS 8: torn line moved to .torn, journal has 4 valid lines (repair + event), check=0")
+        else:
+            rc3 = proc_h3.returncode if proc_h3 is not None else "-"
+            rc4 = proc_h4.returncode if proc_h4 is not None else "-"
+            results.append("FAIL 8: expected rc 0/0/0, 4 valid lines seq 0..3, line 2 kind=repair torn=" + repr(torn_half) + ", line 3 event=tool_after, .torn=[" + repr(torn_half) + "], check rc=0, got rc=" + str(proc_h1.returncode) + "/" + str(proc_h2.returncode) + "/" + str(rc3) + " lines=" + str(len(parsed8)) + " torn8=" + repr(torn8) + " check_rc=" + str(rc4))
 
     finally:
         shutil.rmtree(base, ignore_errors=True)
