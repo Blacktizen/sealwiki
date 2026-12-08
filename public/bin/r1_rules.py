@@ -79,22 +79,50 @@ def wrapped_payloads(command):
     return payloads
 
 
-def gesture_in(command, depth=3):
-    """The gesture a command really runs, "" if none. A gesture hidden in the quoted text of
-    sh -c, bash -c, zsh -c, eval or an echo piped into sh is read in the wrapped text
-    (2026-12-08), three wrappings deep at most."""
+def _gesture_found(command, depth=3):
+    """(gesture, source): the gesture a command really runs and the raw text it was found in
+    -- the command itself or a wrapped payload. None when there is no gesture."""
+    if not isinstance(command, str) or not command:
+        return None
     effective = effective_command(command)
     for pattern in GESTURES:
         match = re.search(pattern, effective)
         if match:
-            return match.group(0)
+            return match.group(0), command
     if depth <= 0:
-        return ""
+        return None
     for payload in wrapped_payloads(command):
-        found = gesture_in(payload, depth - 1)
+        found = _gesture_found(payload, depth - 1)
         if found:
             return found
-    return ""
+    return None
+
+
+def gesture_in(command, depth=3):
+    """The gesture a command really runs, "" if none. A gesture hidden in the quoted text of
+    sh -c, bash -c, zsh -c, eval or an echo piped into sh is read in the wrapped text
+    (2026-12-08), three wrappings deep at most."""
+    found = _gesture_found(command, depth)
+    return found[0] if found else ""
+
+
+def gesture_text(command):
+    """The text a pending gesture is named by: the command STARTING AT the gesture itself,
+    not at the head of the command (2026-12-08, lot 8). A commit that comes after a long
+    preparation was named by that preparation ("echo step00..."), so no entry naming the
+    commit could ever settle it. When the gesture was found in a wrapped payload
+    (sh -c, bash -c, eval), the text starts in that payload. Spaces reduced, 120 characters
+    at most. With no gesture found, the old text: the head of the command."""
+    if not isinstance(command, str) or not command:
+        return ""
+    tail = command
+    found = _gesture_found(command)
+    if found:
+        gesture, source = found
+        idx = source.find(gesture)
+        if idx >= 0:
+            tail = source[idx:]
+    return " ".join(tail.split())[:120]
 
 
 def is_log_call(command):
@@ -477,7 +505,7 @@ def missing_log(entries, exempt=None, landed=None):
                     if gesture_in(piece) != "":
                         text = piece
                         break
-            pending.append(("git", " ".join(text.split())[:120]))
+            pending.append(("git", gesture_text(text)))
             if pending_since is None:
                 pending_since = entry.get("ts")
         if is_log_call(command):
@@ -535,6 +563,7 @@ NOTICE = (
     "          2026-12-04 --vault $PWD/vault stayed text and settled nothing: $PWD now equals the folder the command runs in (the hook cwd, moved by the cd that precede it).\n"
     "          2026-12-08 a commit hidden in sh -c, bash -c, eval or an echo piped to sh was invisible, an MCP tool that writes was never a gesture, and a journal call sitting in a longer command settled everything around it: wrapped_payloads() reads the wrapped text, mcp_gesture() names the MCP write, and an entry settles only its own text (entry_text).\n"
     "          2026-12-08 a decision said in the conversation (\"we decided\", \"on garde\") waited for no entry at all: said_decision() reads the prompt events, and the first accepted entry after it settles it.\n"
+    "          2026-12-08 lot 8: a commit sitting after 120 characters of preparation was named by the head of the command (\"echo step00...\"), so no entry naming it could settle it, in the pending list and in manques.jsonl alike: gesture_text() starts the text at the gesture itself, or at the wrapped payload that carries it.\n"
 )
 
 
@@ -876,6 +905,34 @@ def _autotest():
         print("PASS 16 said_decision garde-fou: expected '' got " + repr(got16))
     else:
         print("FAIL 16 said_decision garde-fou: expected '' got " + repr(got16))
+        failures += 1
+
+    # Test 17: gesture_text names a gesture by its verb, not by the head of the command (2026-12-08, lot 8)
+    LONG_PREP = "echo a > /dev/null; " * 8 + "git commit -qm x"
+    expected17 = [True, True, "git commit -qm feat-long", "ls -la", 120, "git commit -m x"]
+    got17 = [
+        gesture_text(LONG_PREP).startswith("git commit"),
+        gesture_text("sh -c 'git push origin main'").startswith("git push"),
+        gesture_text("git add a.txt && git commit -qm feat-long"),
+        gesture_text("ls -la"),  # no gesture: the old text, the head of the command
+        len(gesture_text("git commit -m " + "z" * 200)),  # 120 characters at most
+        gesture_text("git   commit\n -m x"),  # spaces reduced
+    ]
+    if got17 == expected17:
+        print("PASS 17 gesture_text: expected " + repr(expected17) + " got " + repr(got17))
+    else:
+        print("FAIL 17 gesture_text: expected " + repr(expected17) + " got " + repr(got17))
+        failures += 1
+
+    # Test 18: missing_log reports the long command by its commit, and an entry naming it settles it
+    LONG_THEN_LOG = [before("q1", LONG_PREP), after("q1"), before("q2", LOG), after("q2", LOG_SUCCESS)]
+    expected18 = [["git commit -qm x"], []]
+    got18 = [missing_log([before("q0", LONG_PREP), after("q0")]),
+             missing_log(LONG_THEN_LOG, landed=landed_true)]
+    if got18 == expected18:
+        print("PASS 18 missing_log long command named by its gesture: expected " + repr(expected18) + " got " + repr(got18))
+    else:
+        print("FAIL 18 missing_log long command named by its gesture: expected " + repr(expected18) + " got " + repr(got18))
         failures += 1
 
     return 0 if failures == 0 else 1
