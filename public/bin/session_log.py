@@ -162,16 +162,39 @@ def run_hook(text):
             transcript_lines = read_lines(tpath)
     now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     entry = session_event.build(payload, now, find_vault(payload.get("cwd", "")), transcript_lines)
+    frame_snapshots(entry, payload)
     return append(session, entry)
+
+
+def frame_snapshots(entry, payload):
+    """A Bash call is framed by two snapshots of the project: what changed inside it is a write
+    (2026-12-08, 0.4.2 lot 3). The snapshot never blocks the tool: no cwd, no git project, no vault,
+    a delay over 5 s or any error leaves nothing, and the tool runs as if this hook were absent."""
+    cwd = payload.get("cwd") or ""
+    if not cwd or entry.get("tool") != "Bash":
+        return
+    try:
+        import snap_writes
+        if entry.get("event") == "tool_before":
+            snap_writes.take(cwd, entry.get("id", ""))
+        elif entry.get("event") == "tool_after":
+            found, framed = snap_writes.finish_framed(cwd, entry.get("id", ""))
+            if framed:
+                # an empty list recorded here means "the two snapshots saw no change" -
+                # the absence of the field means "never framed" (2026-12-08, 0.4.2 lot 4)
+                entry["snap_writes"] = found
+    except Exception:
+        pass
 
 
 _NOTICE = (
     "NAME      session_log.py - the Claude Code hook that writes every session event as one sealed line of the session log, keeps the log head apart, and checks a log.\n"
     "READS     the hook payload on stdin; its transcript on Stop; SEALWIKI_SESSIONS (default $SEALWIKI_HOME/sessions, else ~/.sealwiki/sessions) and SEALWIKI_ANCHORS (default the same path + \"-anchors\").\n"
-    "WRITES    one line to <sessions>/<date>/<session>.jsonl and the head to <anchors>/<session>.head.json; errors.log on failure. Exit 0 written or log OK, 1 hook down, 2 usage, 3 log missing, 6 log broken.\n"
+    "WRITES    one line to <sessions>/<date>/<session>.jsonl and the head to <anchors>/<session>.head.json; errors.log on failure; around a Bash call, the before snapshot of the project in <project>/.sealwiki/instantanes/<tool_use_id>.json, erased at PostToolUse. Exit 0 written or log OK, 1 hook down, 2 usage, 3 log missing, 6 log broken.\n"
     "EXAMPLE   python3 session_log.py --check 4f1c2a9e\n"
     "PITFALLS  2026-09-19 the log is the only proof of what the session did: a line rewritten, removed or cut at the end is reported, never repaired.\n"
     "          A failing hook exits 1 and writes errors.log: it never fails in silence.\n"
+    "          2026-12-08 what a Bash call really changed comes from two snapshots (snap_writes), not from reading the command: the difference lands in the tool_after line as snap_writes; an empty snap_writes means the snapshots saw no change, a missing field means the call was never framed (0.4.2 lot 4).\n"
 )
 
 _USAGE = "usage: session_log.py [--check SESSION] | --notice | --autotest   (no argument: hook mode, reads the hook payload on stdin)"
@@ -366,6 +389,37 @@ def _autotest():
             rc3 = proc_h3.returncode if proc_h3 is not None else "-"
             rc4 = proc_h4.returncode if proc_h4 is not None else "-"
             results.append("FAIL 8: expected rc 0/0/0, 4 valid lines seq 0..3, line 2 kind=repair torn=" + repr(torn_half) + ", line 3 event=tool_after, .torn=[" + repr(torn_half) + "], check rc=0, got rc=" + str(proc_h1.returncode) + "/" + str(proc_h2.returncode) + "/" + str(rc3) + " lines=" + str(len(parsed8)) + " torn8=" + repr(torn8) + " check_rc=" + str(rc4))
+
+        # Test 9: a Bash call framed by two snapshots that saw no change records snap_writes []
+        # on its tool_after line (2026-12-08, 0.4.2 lot 4): [] means "no change", not "no snapshot".
+        proj9 = os.path.join(base, "proj9")
+        os.makedirs(os.path.join(proj9, "vault"))
+        with open(os.path.join(proj9, "vault", "log.md"), "w", encoding="utf-8") as fh:
+            fh.write("# log\n")
+        with open(os.path.join(proj9, ".memoire"), "w", encoding="utf-8") as fh:
+            fh.write("vault\n")
+        subprocess.run(["git", "init", "-q", proj9], capture_output=True, text=True, env=env)
+        before9 = dict(BEFORE, session_id="s9", cwd=proj9, tool_use_id="t9a", tool_input={"command": "ls"})
+        after9 = dict(before9, hook_event_name="PostToolUse", tool_response={"ok": True})
+        proc_i1 = subprocess.run([sys.executable, os.path.abspath(__file__)], input=json.dumps(before9), capture_output=True, text=True, env=env)
+        proc_i2 = subprocess.run([sys.executable, os.path.abspath(__file__)], input=json.dumps(after9), capture_output=True, text=True, env=env)
+        logs9 = glob.glob(os.path.join(base, "sessions", "*", "s9.jsonl"))
+        parsed9 = []
+        if logs9:
+            try:
+                parsed9 = [json.loads(l) for l in read_lines(logs9[0]) if l.strip()]
+            except ValueError:
+                parsed9 = []
+        after_line9 = next((p for p in parsed9 if p.get("event") == "tool_after"), {})
+        cond_9 = (
+            proc_i1.returncode == 0
+            and proc_i2.returncode == 0
+            and after_line9.get("snap_writes") == []
+        )
+        if cond_9:
+            results.append("PASS 9: framed Bash call with no change records snap_writes [] on the tool_after line")
+        else:
+            results.append("FAIL 9: expected rc 0/0 and snap_writes [] on the tool_after line, got rc=" + str(proc_i1.returncode) + "/" + str(proc_i2.returncode) + " line=" + repr(after_line9.get("snap_writes")))
 
     finally:
         shutil.rmtree(base, ignore_errors=True)

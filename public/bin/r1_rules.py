@@ -266,13 +266,50 @@ WRITE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 PATH_RE = re.compile(r'"(file_path|notebook_path)"\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 MCP_WRITE_WORDS = ("write", "edit", "create", "delete", "remove", "move", "rename", "push",
-                   "commit", "merge", "update", "upload", "publish", "apply", "insert", "patch")
+                   "commit", "merge", "update", "upload", "publish", "apply", "insert", "patch",
+                   "execute", "exec", "send", "post", "put", "set", "add", "append", "save",
+                   "submit", "drop", "deploy", "trigger", "archive", "run", "import", "reply",
+                   "comment", "share", "schedule")
+
+# An action whose name starts with one of these words only reads: it is not a gesture even
+# when a write word sits inside it ("get_settings", "list_runs") (2026-12-08, 0.4.2 lot 4).
+MCP_READ_PREFIXES = ("get", "list", "read", "search", "find", "fetch", "query", "describe",
+                     "show", "view")
 
 
-def mcp_gesture(tool):
+MCP_TARGET_KEYS = ("path", "file_path", "file", "name", "id")
+
+
+def mcp_target(entry):
+    """Target an MCP call names: the value of its path/file_path/file/name/id key,
+    the basename for a path. "" when the entry has none or is not a dict."""
+    if not isinstance(entry, dict):
+        return ""
+    try:
+        payload = json.loads(entry.get("input", ""))
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    for key in MCP_TARGET_KEYS:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            value = value.strip()
+            if "/" in value or "\\" in value:
+                value = os.path.basename(value.rstrip("/\\"))
+            if value:
+                return value
+    return ""
+
+
+def mcp_gesture(tool, entry=None):
     """Gesture text of an MCP call that writes: "<server> <action>" read out of
     mcp__<server>__<action> (e.g. "filesystem write_file"). "" for a tool that only reads,
-    for a sealwiki tool (its journal_add settles itself), and for a name that is not MCP."""
+    for a sealwiki tool (its journal_add settles itself), and for a name that is not MCP.
+    With `entry`, the call's target joins the text ("filesystem write_file two.txt",
+    2026-12-08 lot 1): two write_file calls on different files are two gestures.
+    An action that starts with a read word ("get_settings", "list_runs") is not a gesture,
+    even when a write word sits inside it (2026-12-08, 0.4.2 lot 4)."""
     if not isinstance(tool, str) or not tool.startswith("mcp__") or "sealwiki" in tool:
         return ""
     rest = tool[len("mcp__"):]
@@ -286,9 +323,16 @@ def mcp_gesture(tool):
         # the app's own tools (turn, plan, browser UI) are not writes (2026-12-08)
         return ""
     lowered = action.lower()
+    if lowered.startswith(MCP_READ_PREFIXES):
+        # an action that only reads is not a gesture (2026-12-08, 0.4.2 lot 4)
+        return ""
     for word in MCP_WRITE_WORDS:
         if word in lowered:
-            return server + " " + action
+            gesture = server + " " + action
+            target = mcp_target(entry) if entry is not None else ""
+            if target:
+                gesture += " " + target
+            return gesture
     return ""
 
 
@@ -339,21 +383,56 @@ def write_display(path):
     return name
 
 
+def snapshot_writes(entries):
+    """{tool_use_id: [absolute paths]}: what the two snapshots of each finished Bash call found
+    (session_log + snap_writes, 2026-12-08, 0.4.2 lot 3). Only paths R1 counts as writes are kept.
+    A call whose snapshots ran and saw no change keeps an EMPTY list here: membership in the dict
+    says the call was framed, which is what tells an unknown target apart from a write
+    (2026-12-08, 0.4.2 lot 4)."""
+    found = {}
+    for entry in entries:
+        if entry.get("event") != "tool_after":
+            continue
+        call_id = entry.get("id")
+        paths = entry.get("snap_writes")
+        if not call_id or not isinstance(paths, list):
+            continue
+        kept = [path for path in paths
+                if isinstance(path, str) and path and counts_as_write(path, entry.get("cwd", ""))]
+        found[call_id] = kept
+    return found
+
+
 def executed_calls(entries):
     """In log order: (entry, "bash", command) and (entry, "write", absolute path) for finished calls.
 
     A write made by a Bash command is reported BEFORE the command itself, so that a journal
     entry written in that same command can settle a write it names (2026-12-08).
-    A finished MCP call that writes is a gesture too: ("bash", "<server> <action>")."""
+    A finished MCP call that writes is a gesture too: ("bash", "<server> <action>").
+    What a Bash call really changed between its two snapshots joins those writes, without
+    doubling the ones the command text already named (2026-12-08, 0.4.2 lot 3)."""
     import call_outcome
     done = call_outcome.finished_ids(entries)
     bash = {id(entry): command for entry, command in executed_commands(entries)}
+    snap = snapshot_writes(entries)
     for entry in entries:
         if id(entry) in bash:
             command = bash[id(entry)]
             import shell_writes  # a write made through the terminal is a write too (2026-12-03)
+            call_id = entry.get("id")
+            framed = call_id in snap  # the two snapshots ran for this call (lot 4)
+            seen = set()
             for path in shell_writes.terminal_writes(command, entry.get("cwd", "")):
+                if framed and not snap[call_id] and os.path.basename(path) == UNKNOWN_TARGET:
+                    # the snapshots saw no change: a target the command text cannot name
+                    # is not a write (2026-12-08, 0.4.2 lot 4)
+                    continue
+                seen.add(path)
                 yield entry, "write", path
+            for path in snap.get(call_id, ()):
+                if path not in seen:
+                    seen.add(path)
+                    yield entry, "write", path
             yield entry, "bash", command
         elif entry.get("event") == "tool_before" and entry.get("id") in done:
             tool = str(entry.get("tool", ""))
@@ -365,6 +444,10 @@ def executed_calls(entries):
                 path = write_path(entry.get("input", ""))
                 if counts_as_write(path, cwd):
                     yield entry, "write", os.path.normpath(os.path.join(cwd or "", path))
+            elif tool == "Bash":
+                # a Bash call whose command text cannot be read still shows what it changed
+                for path in snap.get(entry.get("id"), ()):
+                    yield entry, "write", path
 
 
 def gesture_pieces(command):
@@ -405,14 +488,79 @@ DECISION_MARKERS = [
     r"from now on",
     r"never again",
     r"always use",
+    r"je choisis",
+    r"on prend",
+    r"je prends",
+    "je pr[e\\u00e9]f[e\\u00e9]re finalement",
+    r"we pick",
+    r"we choose",
+    r"i choose",
 ]
 DECISION_RE = re.compile(r"(?<!\w)(?:" + "|".join(DECISION_MARKERS) + r")(?![\w-])", re.IGNORECASE)  # whole words: "son garde-fou" is not "on garde"
 
+# What is cited between angle quotes (chr(171)/chr(187)) or straight quotes "..." is not said
+# by the user (2026-12-08, lot 2). The angle quotes are built with chr(): the source stays ASCII.
+QUOTE_SPANS = re.compile(chr(171) + "[^" + chr(187) + "]*" + chr(187) + "|\"[^\"]*\"")
+SENTENCE_BREAKS = ".!?"
+
+# Words that never settle a said decision: the words making up the markers and common words
+# (2026-12-08, lot 2). Accents built with chr(): the source stays ASCII.
+ACCENT_E = chr(233)
+STOP_WORDS = {
+    "avec", "pour", "from", "with", "that", "this", "dans", "plus", "sans",
+    "nous", "vous", "then", "also", "mais", "donc",
+    "decided", "decide",
+    "d" + ACCENT_E + "cide", "d" + ACCENT_E + "cid" + ACCENT_E,
+    "d" + ACCENT_E + "sormais", "dor" + ACCENT_E + "navant",
+    "valide", "garde", "abandonne", "retient", "part", "sur",
+    "veux", "jamais", "maintenant", "partir",
+    "choisis", "prends", "prend", "prefere", "finalement",
+    "pick", "choose", "never", "again", "always",
+}
+WORD_RE = re.compile(r"\w+", re.UNICODE)
+
+
+def decision_words(excerpt):
+    """The distinctive words of a said decision: 4 letters at least, lowercase, punctuation
+    removed, neither a marker word nor a common word (2026-12-08, lot 2)."""
+    return {word for word in WORD_RE.findall(excerpt.lower()) if len(word) >= 4 and word not in STOP_WORDS}
+
+
+def settles_decision(excerpt, named):
+    """True when an entry's text settles a said decision: it names at least one distinctive
+    word of the decision sentence (2026-12-08, lot 2). A decision with no distinctive word
+    (all its words are markers or common) is settled by any accepted entry."""
+    wanted = decision_words(excerpt)
+    if not wanted:
+        return True
+    named_words = {word for word in WORD_RE.findall(named.lower()) if len(word) >= 4}
+    return bool(wanted & named_words)
+
+
+def _sentence_bounds(body, pos):
+    """(start, end) of the sentence holding position pos: the text up to the next . ! ?"""
+    start = 0
+    for i in range(pos - 1, -1, -1):
+        if body[i] in SENTENCE_BREAKS:
+            start = i + 1
+            break
+    end = len(body)
+    for i in range(pos, len(body)):
+        if body[i] in SENTENCE_BREAKS:
+            end = i + 1
+            break
+    return start, end
+
 
 def said_decision(text):
-    """A decision said in the conversation: a 60-character excerpt around the first decision
-    marker in the user's own words, "" if none. A pasted instruction (first non-empty line
-    starts with NATURE:) returns ""; quoted lines (starting with >) are ignored."""
+    """A decision said in the conversation: the sentence holding the first decision marker in
+    the user's own words (a 60-character window, cut on word bounds, when the sentence is
+    longer), "" if none (2026-12-08, lot 2). A pasted instruction (first non-empty line starts
+    with NATURE:) returns ""; quoted lines (starting with >) are ignored; a prompt longer than
+    1500 characters is pasted text, only its first 300 characters are read; what sits between
+    angle quotes or "..." is cited, not said; a sentence starting with "si "/"if " is a
+    conditional and a sentence containing "je veux que tu"/"i want you to" is a request:
+    neither is a decision."""
     if not isinstance(text, str) or not text:
         return ""
     for line in text.splitlines():
@@ -422,11 +570,31 @@ def said_decision(text):
             break
     kept = [line for line in text.splitlines() if not line.strip().startswith(">")]
     body = " ".join(" ".join(kept).split())
-    match = DECISION_RE.search(body)
-    if not match:
-        return ""
-    start = max(0, match.start() - 30)
-    return body[start:start + 60]
+    if len(body) > 1500:
+        body = body[:300]  # pasted text: only its first 300 characters are read
+    body = " ".join(QUOTE_SPANS.sub(" ", body).split())
+    for match in DECISION_RE.finditer(body):
+        lo, hi = _sentence_bounds(body, match.start())
+        sentence = body[lo:hi].strip()
+        lowered = sentence.lower()
+        if lowered.startswith("si ") or lowered.startswith("if "):
+            continue  # a conditional is not a decision
+        if "je veux que tu" in lowered or "i want you to" in lowered:
+            continue  # a request addressed to the agent is not a decision
+        if len(sentence) <= 60:
+            return sentence  # the whole sentence, no letter lost
+        start = max(lo, match.start() - 30)
+        if start > lo and body[start].isalnum() and body[start - 1].isalnum():
+            while start < hi and not body[start].isspace():
+                start += 1  # the window starts mid-word: move to the next word
+            while start < hi and body[start].isspace():
+                start += 1
+        end = min(start + 60, hi)
+        if end < hi and body[end].isalnum() and body[end - 1].isalnum():
+            while end > start and not body[end].isspace():
+                end -= 1  # the window ends mid-word: keep the whole word, lose no letter
+        return body[start:end].strip()
+    return ""
 
 
 def log_order_calls(entries):
@@ -456,8 +624,9 @@ def missing_log(entries, exempt=None, landed=None):
     it names (entry_scope.names_gesture, 2026-12-08); every other gesture stays pending.
     What the entry names is its own text -- title and field values -- never the command that
     carried the call (2026-12-08). A finished MCP call that writes counts like a commit.
-    A decision said in a prompt event (said_decision) is a pending gesture too: the first
-    accepted entry that lands after it settles it, whatever that entry says (2026-12-08).
+    A decision said in a prompt event (said_decision) is a pending gesture too: it is settled
+    only by an accepted entry that lands after it and whose text names at least one
+    distinctive word of the decision sentence (2026-12-08, lot 2).
     Without landed, nothing is cleared.
     """
     # Build a map from tool_after id to response
@@ -468,13 +637,22 @@ def missing_log(entries, exempt=None, landed=None):
             if after_id:
                 after_responses[after_id] = entry.get("response", "")
 
-    # the gesture texts the MCP write tools of this session produced (2026-12-08)
+    # the gesture texts the MCP write tools of this session produced (2026-12-08);
+    # when the same tool+action ran on several targets, each pending gesture carries its
+    # own target ("filesystem write_file two.txt"), so one entry cannot settle them all
+    # (2026-12-08, lot 1)
     mcp_texts = set()
+    mcp_counts = {}
+    mcp_targeted = {}
     for entry in entries:
         if entry.get("event") == "tool_before":
             text = mcp_gesture(str(entry.get("tool", "")))
             if text:
                 mcp_texts.add(text)
+                mcp_counts[text] = mcp_counts.get(text, 0) + 1
+                targeted = mcp_gesture(str(entry.get("tool", "")), entry)
+                if targeted != text:
+                    mcp_targeted[id(entry)] = targeted
 
     pending = []  # in log order: ("git", gesture), ("write", "") for the single write line, ("said", excerpt)
     pending_since = None  # ts of the first pending gesture
@@ -494,12 +672,17 @@ def missing_log(entries, exempt=None, landed=None):
                 pending_since = entry.get("ts")
             continue
         gesture = gesture_in(command)
+        text = command
         if gesture == "" and command in mcp_texts:
             gesture = command  # an MCP tool that writes is a gesture, like a commit
+            if mcp_counts.get(command, 0) > 1:
+                # the same tool+action ran on several targets: the pending text carries
+                # this call's target, so one entry cannot settle them all (lot 1)
+                gesture = mcp_targeted.get(id(entry), command)
+                text = gesture
         if gesture != "" and (exempt is None or exempt(command, entry) is False):
             # a command that carries a journal entry is judged on the piece that runs the gesture:
             # the entry it carries never names that gesture by itself (2026-12-08)
-            text = command
             if is_log_call(command):
                 for piece in gesture_pieces(command):
                     if gesture_in(piece) != "":
@@ -514,11 +697,13 @@ def missing_log(entries, exempt=None, landed=None):
                     import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
                     named = entry_text(command)
                     write_paths = entry_scope.settle(write_paths, named)
-                    # a decision said in the conversation is settled by the first accepted
-                    # entry that lands after it, whatever that entry says (2026-12-08)
+                    # a decision said in the conversation is settled only by an accepted entry
+                    # that lands after it and names a distinctive word of the decision
+                    # (2026-12-08, lot 2)
                     pending = [item for item in pending
                                if item[0] == "write"
-                               or (item[0] == "git" and not entry_scope.names_gesture(item[1], named))]
+                               or (item[0] == "git" and not entry_scope.names_gesture(item[1], named))
+                               or (item[0] == "said" and not settles_decision(item[1], named))]
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                     pending_since = pending_since if pending else None
@@ -564,6 +749,8 @@ NOTICE = (
     "          2026-12-08 a commit hidden in sh -c, bash -c, eval or an echo piped to sh was invisible, an MCP tool that writes was never a gesture, and a journal call sitting in a longer command settled everything around it: wrapped_payloads() reads the wrapped text, mcp_gesture() names the MCP write, and an entry settles only its own text (entry_text).\n"
     "          2026-12-08 a decision said in the conversation (\"we decided\", \"on garde\") waited for no entry at all: said_decision() reads the prompt events, and the first accepted entry after it settles it.\n"
     "          2026-12-08 lot 8: a commit sitting after 120 characters of preparation was named by the head of the command (\"echo step00...\"), so no entry naming it could settle it, in the pending list and in manques.jsonl alike: gesture_text() starts the text at the gesture itself, or at the wrapped payload that carries it.\n"
+    "          2026-12-08 lot 2: any accepted entry settled a said decision whatever it said, a conditional (\"si on garde...\") and a marker quoted in a report blocked the turn, and \"Je choisis PostgreSQL\" went unseen: said_decision() reads the whole sentence (no letter lost), ignores si/if sentences, requests (\"je veux que tu\"), quoted spans and pasted text over 1500 characters; an entry settles a said decision only by naming one of its distinctive words.\n"
+    "          2026-12-08 lot 4: an MCP action that acts under another verb (execute_sql, send_message) passed without an entry, and a Bash call that only read was held a write to an unknown target: MCP_WRITE_WORDS names those verbs, MCP_READ_PREFIXES keeps a read-only action out, and an unknown target framed by two snapshots that saw no change is not a write.\n"
 )
 
 
@@ -885,10 +1072,12 @@ def _autotest():
         print("FAIL 14 said_decision: expected " + repr(expected14) + " got " + repr(got14))
         failures += 1
 
-    # Test 15: a decision said in a prompt is a pending gesture, settled by the first accepted entry after it
+    # Test 15: a decision said in a prompt is a pending gesture, settled by the first accepted
+    # entry after it that names it (2026-12-08, lot 2: the entry must say what it settles)
     now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     PROMPT_SAID = [{"ts": now, "event": "prompt", "text": "on garde SQLite"}]
-    SAID_THEN_LOG = PROMPT_SAID + [before("s1", LOG), after("s1", LOG_SUCCESS)]
+    LOG_SAID = 'python3 public/bin/journal_add.py --vault /w/vault --title "storage" --field Decision=SQLite kept'
+    SAID_THEN_LOG = PROMPT_SAID + [before("s1", LOG_SAID), after("s1", LOG_SUCCESS)]
     got15a = missing_log(PROMPT_SAID)
     got15b = missing_log(SAID_THEN_LOG, landed=landed_true)
     if (len(got15a) == 1 and got15a[0].startswith("decision said: ") and "on garde SQLite" in got15a[0]
@@ -934,6 +1123,115 @@ def _autotest():
     else:
         print("FAIL 18 missing_log long command named by its gesture: expected " + repr(expected18) + " got " + repr(got18))
         failures += 1
+
+    # Test 19: two MCP write calls are two gestures, each named by its target (2026-12-08, lot 1):
+    # an entry naming one.txt settles one.txt only, never two.txt
+    MCP_ONE = mcp_before("t1", "mcp__filesystem__write_file", {"path": "/w/one.txt", "content": "1"})
+    MCP_TWO = mcp_before("t2", "mcp__filesystem__write_file", {"path": "/w/two.txt", "content": "2"})
+    TWO_WRITES = [MCP_ONE, mcp_after("t1"), MCP_TWO, mcp_after("t2")]
+    LOG_ONE = 'python3 public/bin/journal_add.py --vault /w/vault --title "filesystem write_file one.txt" --field Files=one.txt'
+    expected19 = [
+        "filesystem write_file two.txt",
+        ["filesystem write_file one.txt", "filesystem write_file two.txt"],
+        ["filesystem write_file two.txt"],
+    ]
+    got19 = [
+        mcp_gesture("mcp__filesystem__write_file", MCP_TWO),
+        missing_log(TWO_WRITES),
+        missing_log(TWO_WRITES + [before("t3", LOG_ONE), after("t3", LOG_SUCCESS)], landed=landed_true),
+    ]
+    if got19 == expected19:
+        print("PASS 19 mcp_gesture target: expected " + repr(expected19) + " got " + repr(got19))
+    else:
+        print("FAIL 19 mcp_gesture target: expected " + repr(expected19) + " got " + repr(got19))
+        failures += 1
+
+    # Test 20: a conditional is not a decision said in the conversation (2026-12-08, lot 2);
+    # accents built with chr(): the source stays ASCII
+    got20 = said_decision("Si quelqu'un demande si on garde l'ancien format, r" + chr(233) + "ponds non.")
+    if got20 == "":
+        print("PASS 20 said_decision conditional: expected '' got " + repr(got20))
+    else:
+        print("FAIL 20 said_decision conditional: expected '' got " + repr(got20))
+        failures += 1
+
+    # Test 21: "je choisis" is a decision marker and the excerpt keeps the whole sentence,
+    # no letter lost (2026-12-08, lot 2)
+    got21 = said_decision("Je choisis PostgreSQL pour ce projet.")
+    if "PostgreSQL pour ce projet." in got21:
+        print("PASS 21 said_decision je choisis: expected a sentence holding 'PostgreSQL pour ce projet.' got " + repr(got21))
+    else:
+        print("FAIL 21 said_decision je choisis: expected a sentence holding 'PostgreSQL pour ce projet.' got " + repr(got21))
+        failures += 1
+
+    # Test 22: a marker cited between angle quotes is not a decision said (2026-12-08, lot 2)
+    got22 = said_decision("Le rapport cite " + chr(171) + " je valide " + chr(187) + " comme exemple.")
+    if got22 == "":
+        print("PASS 22 said_decision quoted marker: expected '' got " + repr(got22))
+    else:
+        print("FAIL 22 said_decision quoted marker: expected '' got " + repr(got22))
+        failures += 1
+
+    # Test 23: a said decision is settled only by an entry naming one of its distinctive words
+    # (2026-12-08, lot 2): an unrelated entry leaves it pending, an entry about SQLite settles it
+    UNRELATED = 'python3 public/bin/journal_add.py --vault /w/vault --title "README typo" --field Decision=spelling fixed'
+    ABOUT = 'python3 public/bin/journal_add.py --vault /w/vault --title "storage" --field Decision=SQLite instead of JSON'
+    PROMPT_Q = [{"ts": now, "event": "prompt", "text": "OK, we decided: we go with SQLite, not JSON."}]
+    expected23 = [["decision said: OK, we decided: we go with SQLite, not JSON."], []]
+    got23 = [
+        missing_log(PROMPT_Q + [before("v1", UNRELATED), after("v1", LOG_SUCCESS)], landed=landed_true),
+        missing_log(PROMPT_Q + [before("v1", UNRELATED), after("v1", LOG_SUCCESS),
+                                before("v2", ABOUT), after("v2", LOG_SUCCESS)], landed=landed_true),
+    ]
+    if got23 == expected23:
+        print("PASS 23 missing_log decision settled by its words: expected " + repr(expected23) + " got " + repr(got23))
+    else:
+        print("FAIL 23 missing_log decision settled by its words: expected " + repr(expected23) + " got " + repr(got23))
+        failures += 1
+
+    # Test 24: an MCP action that acts under another verb is a gesture (execute_sql,
+    # send_message); an action that only reads is not, even when a write word sits inside it
+    # (get_settings, list_runs) (2026-12-08, 0.4.2 lot 4)
+    expected24 = ["postgres execute_sql", "chat send_message", "", ""]
+    got24 = [
+        mcp_gesture("mcp__postgres__execute_sql"),
+        mcp_gesture("mcp__chat__send_message"),
+        mcp_gesture("mcp__x__get_settings"),
+        mcp_gesture("mcp__x__list_runs"),
+    ]
+    if got24 == expected24:
+        print("PASS 24 mcp_gesture mutating verbs and read actions: expected " + repr(expected24) + " got " + repr(got24))
+    else:
+        print("FAIL 24 mcp_gesture mutating verbs and read actions: expected " + repr(expected24) + " got " + repr(got24))
+        failures += 1
+
+    # Test 25: a Bash call whose target is unknown is not a write when its two snapshots ran
+    # and saw no change (snap_writes [] on the tool_after line); without a snapshot it stays
+    # a write (2026-12-08, 0.4.2 lot 4)
+    import shutil
+    import tempfile
+    base25 = os.path.realpath(tempfile.mkdtemp(prefix="sealwiki-r1-unknown-"))
+    proj25 = os.path.join(base25, "proj")
+    os.makedirs(os.path.join(proj25, "vault"))
+    UNKNOWN_CMD = "echo 'unterminated"
+
+    def before_unknown(ident):
+        return dict(before(ident, UNKNOWN_CMD), cwd=proj25)
+
+    def after_framed(ident):
+        return dict(after(ident), cwd=proj25, snap_writes=[])
+
+    got25 = [
+        missing_log([before_unknown("u1"), after_framed("u1")]),
+        missing_log([before_unknown("u2"), after("u2")]),
+    ]
+    ok25 = got25[0] == [] and len(got25[1]) == 1 and got25[1][0].startswith("write: <cible inconnue>")
+    if ok25:
+        print("PASS 25 unknown target framed by unchanged snapshots: expected [] then a write line got " + repr(got25))
+    else:
+        print("FAIL 25 unknown target framed by unchanged snapshots: expected [] then a write line got " + repr(got25))
+        failures += 1
+    shutil.rmtree(base25, ignore_errors=True)
 
     return 0 if failures == 0 else 1
 

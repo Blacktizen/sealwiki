@@ -1,0 +1,387 @@
+"""
+NAME
+    snap_writes - Ce qu'un appel Bash a vraiment change, vu par deux instantanes du projet.
+
+READS
+    vault_locate.resolve
+    git status --porcelain -uall -z, lance dans la racine du projet
+
+WRITES
+    <racine du projet>/.sealwiki/instantanes/<tool_use_id>.json : l'instantane d'avant, efface a la fin de l'appel
+
+PITFALLS
+    2026-12-08 0.4.2 lot 3 : terminal_writes lit la commande, pas ses effets. "python3 scripts/upd.py"
+      et "find . -name '*.tmp' -delete" ne nommaient aucun fichier. Deux instantanes encadrent l'appel :
+      ce qui a change entre les deux est une ecriture.
+    2026-12-08 un commit fait pendant l'appel vide le status : un fichier sorti du status sans etre
+      supprime du disque n'est pas une ecriture (son contenu est inchange).
+    2026-12-08 0.4.2 lot 4 : finish rendait [] aussi bien pour "pas d'instantane" que pour "aucun
+      changement" ; finish_framed rend (chemins, encadre) pour que l'appel qui n'a rien change se
+      distingue de l'appel jamais encadre.
+    Un fichier que git ignore (build/, *.pyc) ne parait pas dans le status : il reste invisible ici.
+"""
+
+import os
+import sys
+import json
+import glob
+import time
+import hashlib
+import subprocess
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+DELAY = 5.0  # seconds: past it there is no snapshot at all, and the tool is never blocked
+ABSENT = "absent"  # the value of a file the status lists but the disk no longer holds
+STATUS = b" MARCUTD!?~TV"  # porcelain status letters (space = unchanged in that column)
+KEEP = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+STALE = 24 * 3600  # a snapshot left by a call that never came back is dropped after a day
+SNAP_DIR = os.path.join(".sealwiki", "instantanes")
+
+
+class _TooLate(Exception):
+    pass
+
+
+def _limit():
+    return time.monotonic() + DELAY
+
+
+def _project(cwd):
+    """(root, vault) of the project cwd belongs to; ("", "") outside a project that has a vault."""
+    try:
+        import vault_locate
+        root, vault = vault_locate.resolve(cwd or os.getcwd())
+    except Exception:
+        return ("", "")
+    if not root or not vault:
+        return ("", "")
+    return (root, vault)
+
+
+def _listed(raw):
+    """Relative paths listed by `git status --porcelain -uall -z`, in order.
+    A rename or a copy emits a second record without a status prefix: it is skipped."""
+    rels = []
+    skip = False
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        if skip:
+            skip = False
+            continue
+        if len(record) < 4 or record[2:3] != b" ":
+            continue
+        status = record[:2]
+        if any(byte not in STATUS for byte in status):
+            continue
+        try:
+            rel = record[3:].decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if status[:1] in (b"R", b"C"):
+            skip = True
+        rels.append(rel)
+    return rels
+
+
+def _sha(path, limit):
+    """sha256 of the file bytes, or ABSENT when the disk does not hold it."""
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            while True:
+                if time.monotonic() > limit:
+                    raise _TooLate()
+                chunk = handle.read(1 << 20)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest()
+    except _TooLate:
+        raise
+    except OSError:
+        return ABSENT
+
+
+def snapshot(root, limit=None):
+    """{relative path: sha256 or ABSENT} for every file the status lists in root.
+    None when git fails (no git project), or when the delay is over: no snapshot, never a block."""
+    if limit is None:
+        limit = _limit()
+    remaining = limit - time.monotonic()
+    if remaining <= 0:
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", root, "status", "--porcelain", "-uall", "-z"],
+            capture_output=True, timeout=min(4.0, remaining),
+            env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"))
+        if proc.returncode != 0:
+            return None
+        files = _listed(proc.stdout)
+        result = {}
+        for rel in files:
+            result[rel] = _sha(os.path.join(root, rel), limit)
+        return result
+    except Exception:
+        return None
+
+
+def _excluded(rel, root, vault):
+    """A path under .sealwiki/, .git/ or the vault folder is never an R1 write."""
+    parts = rel.replace("\\", "/").split("/")
+    if ".sealwiki" in parts or ".git" in parts:
+        return True
+    if vault:
+        vrel = os.path.relpath(vault, root).replace("\\", "/")
+        if vrel not in (".", ".."):
+            vparts = vrel.split("/")
+            if parts[:len(vparts)] == vparts:
+                return True
+    return False
+
+
+def diff(before, after, root, vault=""):
+    """Absolute paths written between two snapshots, in path order.
+
+    - listed after and not listed before, or listed with another content: an write.
+    - listed before and gone from the status: a commit emptied the status. The file is an
+      write only if the disk no longer holds it, or no longer holds the same bytes (2026-12-08).
+    """
+    out = []
+    limit = _limit()
+    for rel in sorted(set(before) | set(after)):
+        if not isinstance(rel, str) or not rel:
+            continue
+        if _excluded(rel, root, vault):
+            continue
+        was = before.get(rel)
+        now = after.get(rel)
+        if now is not None:
+            if now != was:
+                out.append(os.path.realpath(os.path.join(root, rel)))
+            continue
+        try:
+            disk = _sha(os.path.join(root, rel), limit)
+        except _TooLate:
+            continue  # too slow to judge: say nothing rather than block a tool
+        if disk != ABSENT and disk == was:
+            continue  # committed during the call: the content is unchanged
+        out.append(os.path.realpath(os.path.join(root, rel)))
+    return out
+
+
+def _snap_folder(root):
+    return os.path.join(root, SNAP_DIR)
+
+
+def _snap_name(call_id):
+    raw = str(call_id if call_id is not None else "")
+    safe = "".join(c for c in raw if c in KEEP)
+    if not safe:
+        safe = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return safe[:80] + ".json"
+
+
+def _prune(folder):
+    """Drop snapshots left by calls that never came back (a tool denied at PreToolUse)."""
+    cutoff = time.time() - STALE
+    for path in glob.glob(os.path.join(folder, "*.json")):
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def take(cwd, call_id):
+    """PreToolUse of a Bash call: keep the before snapshot of the project. Never raises."""
+    try:
+        root, vault = _project(cwd)
+        if not root:
+            return None
+        files = snapshot(root)
+        if files is None:
+            return None
+        folder = _snap_folder(root)
+        os.makedirs(folder, exist_ok=True)
+        _prune(folder)
+        path = os.path.join(folder, _snap_name(call_id))
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"root": root, "vault": vault, "files": files},
+                      handle, ensure_ascii=True, sort_keys=True)
+        return path
+    except Exception:
+        return None
+
+
+def finish_framed(cwd, call_id):
+    """PostToolUse of the same call: (paths written, framed).
+
+    framed is True only when the call really was framed by the two snapshots: a before
+    snapshot exists, reads back, and the new snapshot succeeded. An empty path list then
+    means "no change" - not "no snapshot" (2026-12-08, 0.4.2 lot 4): the caller can tell a
+    call that read only from a call that was never framed."""
+    try:
+        root, vault = _project(cwd)
+        if not root:
+            return ([], False)
+        path = os.path.join(_snap_folder(root), _snap_name(call_id))
+        if not os.path.isfile(path):
+            return ([], False)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except Exception:
+            data = None
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        if not isinstance(data, dict):
+            return ([], False)
+        before = data.get("files")
+        if not isinstance(before, dict):
+            return ([], False)
+        base = data.get("root") or root
+        after = snapshot(base)
+        if after is None:
+            # the new snapshot failed: say nothing rather than blame the tool, and say nothing framed
+            return ([], False)
+        return (diff(before, after, base, data.get("vault") or vault), True)
+    except Exception:
+        return ([], False)
+
+
+def finish(cwd, call_id):
+    """PostToolUse of the same call: the new snapshot, the difference, and the snapshot file erased."""
+    return finish_framed(cwd, call_id)[0]
+
+
+def _autotest():
+    import shutil
+    import tempfile
+
+    base = os.path.realpath(tempfile.mkdtemp(prefix="sealwiki-snap-"))
+    results = []
+
+    def git(cwd, *args):
+        env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C",
+                   GIT_AUTHOR_NAME="snap", GIT_AUTHOR_EMAIL="snap@example.com",
+                   GIT_COMMITTER_NAME="snap", GIT_COMMITTER_EMAIL="snap@example.com")
+        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, env=env)
+
+    def write(rel, text, folder):
+        path = os.path.join(folder, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def check(name, good, detail=""):
+        results.append(("PASS " if good else "FAIL ") + name + ("" if good else ": " + str(detail)))
+
+    # a project git with a vault
+    proj = os.path.join(base, "proj")
+    os.makedirs(proj)
+    write("vault/log.md", "# log\n", proj)
+    write(".memoire", "vault\n", proj)
+    git(proj, "init", "-q")
+    vault = os.path.join(proj, "vault")
+
+    # 1: a file written between two snapshots is a write
+    s1 = snapshot(proj)
+    write("x.txt", "hello\n", proj)
+    s2 = snapshot(proj)
+    got = diff(s1, s2, proj, vault)
+    check("1 a file written between two snapshots is a write",
+          got == [os.path.join(proj, "x.txt")], got)
+
+    # 2: a file modified then committed between two snapshots is not a write (content unchanged)
+    write("util.py", "one\n", proj)
+    git(proj, "add", "util.py")
+    git(proj, "commit", "-qm", "util added")
+    write("util.py", "two\n", proj)
+    s3 = snapshot(proj)
+    git(proj, "add", "-A")
+    git(proj, "commit", "-qm", "util committed during the call")
+    s4 = snapshot(proj)
+    got = diff(s3, s4, proj, vault)
+    check("2 a file committed during the call is not a write", got == [], got)
+
+    # 3: a tracked file whose content really changed between two snapshots is a write
+    write("util.py", "three\n", proj)
+    s5 = snapshot(proj)
+    got = diff(s4, s5, proj, vault)
+    check("3 a file whose content changed is a write",
+          got == [os.path.join(proj, "util.py")], got)
+
+    # 4: a tracked file deleted from the disk between two snapshots is a write
+    s6 = snapshot(proj)
+    git(proj, "add", "-A")
+    git(proj, "commit", "-qm", "util three")
+    s7 = snapshot(proj)
+    os.remove(os.path.join(proj, "util.py"))
+    s8 = snapshot(proj)
+    got = diff(s7, s8, proj, vault)
+    check("4 a file deleted from the disk is a write",
+          got == [os.path.join(proj, "util.py")], got)
+
+    # 5: .sealwiki/, .git/ and the vault folder are never writes
+    s9 = snapshot(proj)
+    write(".sealwiki/instantanes/stale.json", "{}\n", proj)
+    write("vault/note.md", "note\n", proj)
+    s10 = snapshot(proj)
+    got = diff(s9, s10, proj, vault)
+    check("5 .sealwiki/, .git/ and the vault folder are never writes", got == [], got)
+
+    # 6: take then finish names what the call wrote, and erases the snapshot file
+    snap_file = take(proj, "call-6")
+    wrote = snap_file is not None and os.path.isfile(snap_file) and os.path.basename(snap_file) == "call-6.json"
+    wrote = wrote and os.path.dirname(snap_file) == os.path.join(proj, SNAP_DIR)
+    write("y.txt", "written by the call\n", proj)
+    got = finish(proj, "call-6")
+    check("6 take then finish names the file the call wrote",
+          wrote and got == [os.path.join(proj, "y.txt")] and not os.path.isfile(snap_file),
+          (snap_file, got))
+
+    # 7: a call with no snapshot before (denied at PreToolUse) reports nothing
+    check("7 a call with no snapshot before reports nothing", finish(proj, "never-taken") == [],
+          finish(proj, "never-taken"))
+
+    # 8: outside a git project, or without a vault, nothing changes
+    plain = os.path.join(base, "plain")
+    os.makedirs(plain)
+    write("a.txt", "a\n", plain)
+    git(plain, "init", "-q")
+    check("8a a git project without a vault takes no snapshot",
+          take(plain, "c8") is None and finish(plain, "c8") == [], None)
+    novault = os.path.join(base, "novault")
+    os.makedirs(novault)
+    write("vault/log.md", "# log\n", novault)
+    write(".memoire", "vault\n", novault)
+    check("8b a project without git takes no snapshot",
+          take(novault, "c8") is None and finish(novault, "c8") == [], None)
+
+    # 9: finish_framed says whether the two snapshots framed the call (2026-12-08, 0.4.2 lot 4):
+    # a framed call that changed nothing is framed with no write; a call never framed is not
+    snap_file9 = take(proj, "call-9")
+    paths9, framed9 = finish_framed(proj, "call-9")
+    check("9 a framed call that changed nothing is framed, with no write",
+          snap_file9 is not None and paths9 == [] and framed9 is True, (snap_file9, paths9, framed9))
+    paths9b, framed9b = finish_framed(proj, "never-framed")
+    check("9b a call with no snapshot before is not framed",
+          paths9b == [] and framed9b is False, (paths9b, framed9b))
+
+    shutil.rmtree(base, ignore_errors=True)
+    for line in results:
+        print(line)
+    return 0 if all(line.startswith("PASS") for line in results) else 1
+
+
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(_autotest())
+    print("usage: snap_writes.py --autotest")
+    sys.exit(2)

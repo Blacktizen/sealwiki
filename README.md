@@ -5,7 +5,7 @@
 **A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.4.1-blue)
+![version](https://img.shields.io/badge/version-0.4.2-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![network](https://img.shields.io/badge/network-none-brightgreen)
@@ -110,7 +110,7 @@ Every push runs on Linux and macOS × Python 3.10 and 3.12 ([CI](https://github.
 |---|---|---|
 | Self-tests | every module checks itself (`--autotest`) | `python3 public/bin/<module>.py --autotest` |
 | [Hook bench](bench/hooks_bench.py) | the plugin's **real** hooks, fed realistic Claude Code events: gestures blocked, entries accepted, crashes, catch-up | `python3 bench/hooks_bench.py` |
-| [Memory bench](bench/memory_bench.py) | every way a change or a decision could be forgotten — crash mid-write, vague entries, hidden commands, MCP tools, parallel sessions, decisions said in chat — is caught | `python3 bench/memory_bench.py` |
+| [Memory bench](bench/memory_bench.py) | every way a change or a decision could be forgotten — crash mid-write, vague entries, hidden commands, scripts, MCP tools, parallel sessions, decisions said in chat — is caught | `python3 bench/memory_bench.py` |
 | [Journal bench](bench/journal_bench.py) | 10,000 entries checked in well under a second; 6 kinds of tampering (edit, delete, insert, swap, unseal, last entry) refused by **two independent verifiers** | `python3 bench/journal_bench.py` |
 | pip install | `pip install .` then `init` and `close --check` work | see CI |
 | English output | the default language prints no French | see CI |

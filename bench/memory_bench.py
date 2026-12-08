@@ -292,6 +292,121 @@ if run("n"):
     c, o = sw("close", "--check", "--project", p)
     report("n", "and the close agrees", c == 0, o[-300:])
 
+# o — an entry naming one commit does not settle another commit
+if run("o"):
+    p, v = mkproj("twocommits")
+    open(os.path.join(p, "a.txt"), "w").write("a\n")
+    open(os.path.join(p, "b.txt"), "w").write("b\n")
+    ready("so", p, v)
+    tool("so", p, "Bash", {"command": "git add a.txt && git commit -qm feat-alpha"})
+    tool("so", p, "Bash", {"command": "git add b.txt && git commit -qm feat-beta"})
+    tool("so", p, "Bash", {"command": jadd(v, "commit feat-alpha", "Decision=a.txt committed as feat-alpha")})
+    s = stop("so", p)
+    report("o", "the second commit stays pending", blocked(s) and "feat-beta" in s, s[:300])
+    tool("so", p, "Bash", {"command": jadd(v, "commit feat-beta", "Decision=b.txt committed as feat-beta")})
+    s = stop("so", p)
+    report("o", "an entry naming the second commit settles it", not blocked(s), s[:300])
+
+# p — an entry naming one file does not settle another file of the same folder
+if run("p"):
+    p, v = mkproj("samedir")
+    ready("sp", p, v)
+    tool("sp", p, "Write", {"file_path": os.path.join(p, "src", "alpha.py"), "content": "a"})
+    tool("sp", p, "Write", {"file_path": os.path.join(p, "src", "beta.py"), "content": "b"})
+    tool("sp", p, "Bash", {"command": jadd(v, "src/alpha.py written", "Files=src/alpha.py")})
+    s = stop("sp", p)
+    report("p", "beta.py stays pending", blocked(s) and "beta.py" in s, s[:300])
+
+# q — a decision is settled only by an entry about it
+if run("q"):
+    p, v = mkproj("saidwhat")
+    ready("sq", p, v)
+    prompt("sq", p, "OK, we decided: we go with SQLite, not JSON.")
+    tool("sq", p, "Bash", {"command": jadd(v, "README typo", "Decision=spelling fixed")})
+    s = stop("sq", p)
+    report("q", "an unrelated entry does not settle the decision", blocked(s), s[:300])
+    tool("sq", p, "Bash", {"command": jadd(v, "storage", "Decision=SQLite instead of JSON")})
+    s = stop("sq", p)
+    report("q", "an entry about SQLite settles it", not blocked(s), s[:300])
+
+# r — what a script or find -delete really changes is seen
+if run("r"):
+    p, v = mkproj("script")
+    os.makedirs(os.path.join(p, "scripts"))
+    open(os.path.join(p, "scripts", "upd.py"), "w").write("open('config.toml', 'w').write('mode = 1\\n')\n")
+    open(os.path.join(p, "scripts", "rebuild.sh"), "w").write("echo built > out.txt\n")
+    open(os.path.join(p, "scripts", "show.py"), "w").write("print('hello')\n")
+    open(os.path.join(p, "junk.tmp"), "w").write("x\n")
+    subprocess.run("git add -A && git commit -qm base", shell=True, cwd=p, env=ENV, capture_output=True)
+    cases = (("python script", "python3 scripts/upd.py", "config.toml"),
+             ("shell script", "bash scripts/rebuild.sh", "out.txt"),
+             ("find -delete", "find . -name '*.tmp' -delete", "junk.tmp"))
+    for i, (name, cmd, word) in enumerate(cases):
+        ready("sr%d" % i, p, v)
+        tool("sr%d" % i, p, "Bash", {"command": cmd})
+        s = stop("sr%d" % i, p)
+        report("r", name + ": the turn is blocked and names " + word, blocked(s) and word in s, s[:300])
+        subprocess.run(jadd(v, "settle " + name, "Files=" + word), shell=True, env=ENV, cwd=p, capture_output=True)
+    ready("sr9", p, v)
+    tool("sr9", p, "Bash", {"command": "python3 scripts/show.py"})
+    s = stop("sr9", p)
+    report("r", "a script that changes nothing does not block", not blocked(s), s[:300])
+
+# s — MCP tools: a mutating verb outside the old list is seen, and two calls are two gestures
+if run("s"):
+    p, v = mkproj("mcp")
+    for i, tname in enumerate(("mcp__postgres__execute_sql", "mcp__chat__send_message")):
+        ready("ss%d" % i, p, v)
+        tool("ss%d" % i, p, tname, {"query": "INSERT INTO t VALUES (1)", "text": "hi"})
+        s = stop("ss%d" % i, p)
+        report("s", tname + " blocks the turn", blocked(s), s[:300])
+        subprocess.run(jadd(v, "settle " + tname, "Decision=" + tname.split("__")[1] + " " + tname.split("__")[2]), shell=True, env=ENV, cwd=p, capture_output=True)
+    ready("ss9", p, v)
+    tool("ss9", p, "mcp__filesystem__write_file", {"path": os.path.join(p, "one.txt"), "content": "1"})
+    tool("ss9", p, "mcp__filesystem__write_file", {"path": os.path.join(p, "two.txt"), "content": "2"})
+    tool("ss9", p, "Bash", {"command": jadd(v, "filesystem write_file one.txt", "Files=one.txt")})
+    s = stop("ss9", p)
+    report("s", "the second MCP write (two.txt) stays pending", blocked(s) and "two.txt" in s, s[:300])
+
+# t — an entry written in another project's vault is no proof for this project
+if run("t"):
+    pa, va = mkproj("projA")
+    pb, vb = mkproj("projB")
+    open(os.path.join(pa, "a.txt"), "w").write("a\n")
+    ready("st", pa, va)
+    tool("st", pa, "Bash", {"command": "git add a.txt && git commit -qm feature-x"})
+    tool("st", pa, "Bash", {"command": jadd(vb, "git commit feature-x", "Decision=feature-x committed")})
+    s = stop("st", pa)
+    report("t", "an entry in project B's vault does not settle project A's commit", blocked(s), s[:300])
+
+# u — what is not a decision does not block; plain choices do
+if run("u"):
+    p, v = mkproj("words")
+    texts = (("conditional", "Si quelqu'un demande si on garde l'ancien format, réponds non.", False),
+             ("asking to compare", "Je veux que tu compares SQLite et PostgreSQL avant de choisir. Aucune décision n'est prise.", False),
+             ("quoted", "Le rapport cite « we go with… » et « je valide » comme exemples.", False),
+             ("pasted report", "Voici le rapport :\n\n" + "Le banc vérifie des formulations. " * 60 + "\nL'utilisateur écrit : OK, we decided: we go with SQLite.", False),
+             ("je choisis", "Je choisis PostgreSQL pour ce projet.", True),
+             ("on prend", "On prend PostgreSQL.", True))
+    for i, (name, text, want_block) in enumerate(texts):
+        ready("su%d" % i, p, v)
+        prompt("su%d" % i, p, text)
+        s = stop("su%d" % i, p)
+        report("u", name + (" blocks" if want_block else " does not block"), blocked(s) == want_block, s[:300])
+        if blocked(s):
+            subprocess.run(jadd(v, "settle " + name, "Decision=PostgreSQL SQLite format"), shell=True, env=ENV, cwd=p, capture_output=True)
+
+# v — ordinary network commands are not file writes
+if run("v"):
+    p, v = mkproj("net")
+    ready("sv", p, v)
+    for name, cmd in (("curl --max-time", "true || curl -s --max-time 5 http://127.0.0.1:9/x"),
+                      ("ssh user@host", "true || ssh -o ConnectTimeout=8 user@127.0.0.1 'echo hi'")):
+        st = tool("sv", p, "Bash", {"command": cmd})
+        report("v", name + " is not refused", st != "deny")
+    s = stop("sv", p)
+    report("v", "and does not block the turn", not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

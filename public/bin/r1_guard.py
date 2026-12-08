@@ -31,6 +31,9 @@ def entry_landed(command, entry, since):
       local minute, is >= the minute of the since field (same minute accepted)
     - chain_rules.verify(text) returns ok
     - any exception returns False
+    When the session runs inside a project (a vault resolved from its cwd), only the vault
+    of THAT project is considered: an entry written in another project's vault settles
+    nothing here (2026-12-08, 0.4.2 lot 5). Outside a project, every vault named counts.
     The response output is NEVER read. The mtime is not used.
     """
     try:
@@ -53,6 +56,18 @@ def entry_landed(command, entry, since):
         vaults = r1_rules.log_vaults(command, cwd)
         if not vaults:
             return False
+
+        # 2026-12-08, 0.4.2 lot 5: an entry settles only the project it was written into.
+        # Inside a project (a vault resolved from the session cwd), only the vault of that
+        # project counts -- a call to another project's vault stays an ordinary call and
+        # settles nothing here. Outside a project, every vault the call names counts as before.
+        import vault_locate
+        project_vault = vault_locate.resolve(cwd)[1]
+        if project_vault:
+            wanted = os.path.realpath(project_vault)
+            vaults = [v for v in vaults if os.path.realpath(os.path.join(cwd, v)) == wanted]
+            if not vaults:
+                return False
 
         for vault in vaults:
             vault_path = vault
@@ -130,6 +145,7 @@ NOTICE = (
     "          A guard that crashes blocks, it never lets the turn end in silence; a commit that only carries vault/log.md is exempt, read from git.\n"
     "          2026-11-14 observe blocks nothing; a missing preferences.json means active, never off.\n"
     "          2026-12-03 a folder without a vault used to block nothing: R1 now applies everywhere, as the old guard did."
+    "          2026-12-08 lot 5: an entry written in another project's vault settled this project's gestures: inside a project, an entry counts only in the vault of that project (real path); outside one, every vault named counts."
 )
 
 
@@ -651,6 +667,69 @@ def autotest():
                 results.append(("FAIL", "test13 entry_landed False when entry older than since", "got " + str(r13)))
         finally:
             shutil.rmtree(t11, ignore_errors=True)
+
+        # Test 14: an entry written in another project's vault settles nothing here
+        # (2026-12-08, 0.4.2 lot 5). Two temporary projects A and B: a commit in A, an
+        # entry naming it in B's vault -- the gesture of A stays pending; the same entry
+        # in A's own vault settles it.
+        t14 = tempfile.mkdtemp()
+        try:
+            clean14 = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+            bin14 = os.path.dirname(os.path.abspath(__file__))
+            vault_new14 = os.path.join(bin14, "vault_new.py")
+            journal14 = os.path.join(bin14, "journal_add.py")
+            projA = os.path.join(t14, "projA")
+            projB = os.path.join(t14, "projB")
+            os.makedirs(projA)
+            os.makedirs(projB)
+            subprocess.run(["git", "init", "-q"], cwd=projA, check=True, env=clean14)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=projA, check=True, env=clean14)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=projA, check=True, env=clean14)
+            for proj14, name14 in ((projA, "projA"), (projB, "projB")):
+                subprocess.run([sys.executable, vault_new14, "--root", proj14, "--name", name14],
+                               check=True, env=clean14)
+            vaultA = os.path.join(projA, "vault")
+            vaultB = os.path.join(projB, "vault")
+            with open(os.path.join(projA, "a14.py"), "w") as handle:
+                handle.write("1\n")
+            subprocess.run(["git", "add", "a14.py"], cwd=projA, check=True, env=clean14)
+
+            ts14 = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+            cmd_commit14 = "git commit -qm feat14"
+            cmd_other14 = "python3 " + journal14 + " --vault " + vaultB + ' --title "commit feat14" --field Decision=d'
+            cmd_own14 = "python3 " + journal14 + " --vault " + vaultA + ' --title "commit feat14 in A" --field Decision=d'
+
+            ev14 = [{"ts": ts14, "cwd": projA, "event": "tool_before", "tool": "Bash", "id": "c1",
+                     "input": json.dumps({"command": cmd_commit14})}]
+            subprocess.run(["git", "commit", "-qm", "feat14"], cwd=projA, check=True, env=clean14)
+            ev14.append(after("c1"))
+            subprocess.run(cmd_other14, shell=True, check=True, cwd=projA, env=clean14)
+            ev14.append({"ts": ts14, "cwd": projA, "event": "tool_before", "tool": "Bash", "id": "c2",
+                         "input": json.dumps({"command": cmd_other14})})
+            ev14.append(after("c2"))
+
+            # the entry landed in B's vault, but it settles nothing in A
+            r14a = entry_landed(cmd_other14, ev14[2], ts14)
+            r14b = r1_rules.missing_log(ev14, exempt, landed=entry_landed)
+            ok14a = r14a is False and r14b == [cmd_commit14]
+
+            # the same entry in A's own vault settles the commit of A
+            subprocess.run(cmd_own14, shell=True, check=True, cwd=projA, env=clean14)
+            ev14.append({"ts": ts14, "cwd": projA, "event": "tool_before", "tool": "Bash", "id": "c3",
+                         "input": json.dumps({"command": cmd_own14})})
+            ev14.append(after("c3"))
+            r14c = entry_landed(cmd_own14, ev14[4], ts14)
+            r14d = r1_rules.missing_log(ev14, exempt, landed=entry_landed)
+            ok14c = r14c is True and r14d == []
+
+            if ok14a and ok14c:
+                results.append(("PASS", "test14 entry in another project's vault settles nothing", "False/pending then True/[]"))
+            else:
+                results.append(("FAIL", "test14 entry in another project's vault settles nothing",
+                                "expected False then pending " + repr(cmd_commit14) + ", then True/[] got "
+                                + str(r14a) + "/" + repr(r14b) + "/" + str(r14c) + "/" + repr(r14d)))
+        finally:
+            shutil.rmtree(t14, ignore_errors=True)
 
     finally:
         for status, expected, got in results:

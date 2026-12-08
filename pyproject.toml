@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sealwiki"
-version = "0.4.1"
+version = "0.4.2"
 description = "Sealed Markdown+Git memory for Claude Code: append-only journal, end-of-turn check, resume at start."
 readme = "README.md"
 license = { text = "MIT" }
@@ -25,7 +25,7 @@ py-modules = [
   "python_shell_calls", "python_write_proof", "quote_mask", "r1_guard", "r1_rules",
   "reading_gate", "restore_rules", "resume_cmd", "safe_vars", "sealwiki", "session_chain",
   "session_event", "session_log", "session_resume", "shell_quotes", "shell_rules",
-  "shell_split", "shell_targets", "shell_tokens", "shell_vars", "subject_rules",
+  "shell_split", "shell_targets", "shell_tokens", "shell_vars", "snap_writes", "subject_rules",
   "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd",
   "seal_cmd", "mcp_server",
   "call_outcome", "close_scope", "dead_links", "entry_scope", "guards_report", "hooks_chain",

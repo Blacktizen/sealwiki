@@ -16,6 +16,11 @@ NOTICE = (
 
 # Fragments, French -> English. Longest first at use time. Only text shown to people; never journal content.
 TABLE = {
+    # 2026-12-08 (lot 6) : le bandeau porte le nom de l'outil — fragments du bandeau neuf.
+    "branché": "on",
+    "mémoire": "memory",
+    "avant de partir": "before you leave",
+    "aucun projet ouvert ici": "no project open here",
     "sealwiki est branché et tient la mémoire de ce projet (vault ": "sealwiki is on and keeps this project's memory (vault ",
     ") : le vault ne se met à jour qu'à la clôture, lance-la avant de partir.": "): the vault is only updated at the close, run it before leaving.",
     "sealwiki est branché et tient la mémoire de tes projets : aucun projet ouvert ici ; ": "sealwiki is on and keeps your projects' memory: no project open here; ",
