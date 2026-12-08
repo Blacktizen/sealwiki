@@ -178,6 +178,38 @@ def mask_quotes(text):
     return scan(text)[0]
 
 
+def quoted_flags(text):
+    """Return one boolean per character of text: True where the shell reads that character as
+    data held by quotes.
+
+    The mask keeps the quote characters, spaces out what they hold, and keeps an escaped pair
+    as it is - so walking the mask from one quote character to the next gives exactly the
+    quoted data, and nothing else (2026-12-08, lot 9: a > between quotes was read as a
+    redirection once shlex had taken the quotes away)."""
+    if not isinstance(text, str):
+        return []
+    mask = mask_quotes(text)
+    flags = [False] * len(mask)
+    n = len(mask)
+    k = 0
+    while k < n:
+        c = mask[k]
+        if c == "\\" and k + 1 < n:
+            k += 2  # an escaped pair is data the shell reads outside quotes
+        elif c in ("'", '"'):
+            j = mask.find(c, k + 1)
+            if j == -1:
+                for m in range(k + 1, n):
+                    flags[m] = True
+                return flags
+            for m in range(k + 1, j):
+                flags[m] = True
+            k = j + 1
+        else:
+            k += 1
+    return flags
+
+
 def quotes_closed(text):
     """Return True if all quotes in the given text are closed."""
     if not isinstance(text, str):

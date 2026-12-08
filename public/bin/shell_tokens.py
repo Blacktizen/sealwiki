@@ -20,28 +20,74 @@ WRITES    nothing: every function returns a new list, tuple or string.
 EXAMPLE   python3 shell_tokens.py --notice
 PITFALLS  2026-09-25 the standard splitter cut ${d}/a.py into five pieces: redirection operators are spaced out first, then words are split.
           A target built at run time ($f, a subshell, a glob) is unknown, never free.
-          2026-09-27 log-$n.txt was unknown although no expansion can change its literal .txt suffix; a{md,py} brace lists are unknown."""
+          2026-09-27 log-$n.txt was unknown although no expansion can change its literal .txt suffix; a{md,py} brace lists are unknown.
+          2026-12-08 lot 9: shlex takes the quotes away, so grep ">" a.txt left a bare > word and was read as a write to a.txt. words() returns the words and, for each, whether the shell read it inside quotes; redirections() never makes an operator out of a quoted word."""
 
 USAGE = "usage: shell_tokens.py --notice | --autotest\n"
 
 
 def tokenize(seg):
+    found = words(seg)
+    return None if found is None else found[0]
+
+
+def words(seg):
+    """Return (tokens, quoted): the words of a segment and, for each word, True when the shell
+    read it inside quotes. shlex takes the quotes away - only this second list can tell a real
+    > from a > held by quotes (2026-12-08, lot 9). None when the segment cannot be cut."""
     if not isinstance(seg, str):
         return None
     masked = shell_quotes.mask_quotes(seg)
-    parts = []
+    data = shell_quotes.quoted_flags(seg)
+    chars = []
+    quoted = []
     last = 0
     for m in OPERATOR.finditer(masked):
         start, end = m.span()
-        parts.append(seg[last:start])
-        parts.append(" " + seg[start:end] + " ")
+        _copy(seg, data, chars, quoted, last, start)
+        chars.append(" ")
+        quoted.append(False)
+        _copy(seg, data, chars, quoted, start, end)
+        chars.append(" ")
+        quoted.append(False)
         last = end
-    parts.append(seg[last:])
-    result = "".join(parts)
-    try:
-        return shlex.split(result)
-    except ValueError:
-        return None
+    _copy(seg, data, chars, quoted, last, len(seg))
+
+    tokens = []
+    flags = []
+    i = 0
+    n = len(chars)
+    while i < n:
+        if chars[i] in " \t\n" and not quoted[i]:
+            i += 1
+            continue
+        j = i
+        while j < n:
+            if chars[j] in " \t\n" and not quoted[j]:
+                break
+            if chars[j] == "\\" and not quoted[j] and j + 1 < n:
+                j += 2  # an escaped character belongs to the same word, space included
+                continue
+            j += 1
+        try:
+            parts = shlex.split("".join(chars[i:j]))
+        except ValueError:
+            return None
+        if parts:
+            tokens.append(parts[0])
+            # A word is quoted data only when the shell read every character of it inside quotes:
+            # <<'EOF' keeps its operator unquoted, ">" holds its operator (2026-12-08, lot 9).
+            body = [k for k in range(i, j) if chars[k] not in ("'", '"')]
+            flags.append(bool(body) and all(quoted[k] for k in body))
+        i = j
+    return (tokens, flags)
+
+
+def _copy(seg, data, chars, quoted, start, end):
+    """Copy seg[start:end] into the words being built, with the quoted flag of each character."""
+    for k in range(start, end):
+        chars.append(seg[k])
+        quoted.append(bool(data[k]) if k < len(data) else False)
 
 
 def strip_prefixes(tokens):
@@ -62,7 +108,7 @@ def classify_target(target, exts):
     return None
 
 
-def redirections(tokens, exts):
+def redirections(tokens, exts, quoted=None):
     targets = []
     unknown = False
     plain = []
@@ -70,6 +116,10 @@ def redirections(tokens, exts):
     n = len(tokens)
     while i < n:
         t = tokens[i]
+        if quoted is not None and i < len(quoted) and quoted[i]:
+            plain.append(t)  # a > or < held by quotes is data, not a redirection (2026-12-08, lot 9)
+            i += 1
+            continue
         op = re.sub(r"^\d+", "", t)
         dest = None
         if op in (">", ">>", ">|", "&>", "&>>"):

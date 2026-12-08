@@ -361,14 +361,20 @@ def _redirection_dests(seg):
     """Return the raw destinations of the > and >> redirections of a segment."""
     import shell_tokens
 
-    toks = shell_tokens.tokenize(seg)
-    if not toks:
+    found = shell_tokens.words(seg)
+    if not found:
         return []
+    toks, quoted = found
     dests = []
     i = 0
     n = len(toks)
     while i < n:
         t = toks[i]
+        if quoted[i]:
+            # a > the shell read inside quotes is a word of the command, not a redirection
+            # (2026-12-08, lot 9): grep ">" a.txt writes nothing.
+            i += 1
+            continue
         op = re.sub(r"^\d+", "", t)
         if op in (">", ">>", ">|", "&>", "&>>"):
             if i + 1 < n:
@@ -655,12 +661,13 @@ def _shell_body_reader(seg):
     any other argument (a script) makes it a script run, not a body reader."""
     import shell_tokens
 
-    toks = shell_tokens.tokenize(seg)
-    if not toks:
+    found = shell_tokens.words(seg)
+    if not found:
         return False
+    toks, quoted = found
     gone = set()
     for k, t in enumerate(toks):
-        if re.match(r"\d*<", t):
+        if re.match(r"\d*<", t) and not quoted[k]:
             gone.add(k)
             if re.fullmatch(r"\d*<(<-?|<<|&)?", t) and k + 1 < len(toks):
                 gone.add(k + 1)

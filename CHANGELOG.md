@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4 — 2026-12-08
+
+- A call refused by a guard never ran: it is not a gesture, and its snapshot is removed (bench case `x`).
+- A `<` or `>` inside quotes (for example in a `grep` pattern) is not a redirection.
+
 ## 0.4.3 — 2026-12-08
 
 - A git gesture is named by the words of its own command, not by what is chained after it (`&& git status`): an entry naming the commit or the branch (`fix/0.4.2` → `0.4.2`) settles it, even with `-C <dir>`, `-F <file>` or variables (bench case `w`).

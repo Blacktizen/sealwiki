@@ -37,14 +37,19 @@ def judge_segment(seg, config):
     exts = list(config.get("code_extensions", []))
     delegates = set(config.get("delegate_tools", []))
 
-    tokens = shell_tokens.tokenize(seg)
-    if tokens is None:
+    found = shell_tokens.words(seg)
+    if found is None:
         return {"verdict": "unknown", "targets": ["<unknown>"], "reason": "unreadable", "head": "", "nested": None}
+    tokens, quoted = found
 
     # input redirections (<f, <<M, <<<x) are not words of the command: sudo -s <<M hid the shell.
-    ops = [k for k, t in enumerate(tokens) if re.match(r"\d*<", t)]
+    # A < the shell read inside quotes is a word of the command, never an input redirection
+    # (2026-12-08, lot 9).
+    ops = [k for k, t in enumerate(tokens) if re.match(r"\d*<", t) and not quoted[k]]
     gone = set(ops) | {k + 1 for k in ops if re.fullmatch(r"\d*<(<-?|<<|&)?", tokens[k])}
-    tokens = [t for k, t in enumerate(tokens) if k not in gone]
+    kept = [k for k in range(len(tokens)) if k not in gone]
+    tokens = [tokens[k] for k in kept]
+    quoted = [quoted[k] for k in kept]
 
     raw = tokens
     tokens, sure = command_head.skip(tokens)
@@ -58,7 +63,7 @@ def judge_segment(seg, config):
     if re.fullmatch(r"python3?(\.\d+)?", head):
         head = "python3"
 
-    targets, unknown, plain = shell_tokens.redirections(tokens, exts)
+    targets, unknown, plain = shell_tokens.redirections(tokens, exts, quoted)
     reason = "redirection" if (targets or unknown) else ""
 
     args = plain[1:]

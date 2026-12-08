@@ -25,6 +25,10 @@ def mask_quotes(text):
 def quotes_closed(text):
     return quote_mask.quotes_closed(text)
 
+def quoted_flags(text):
+    # one boolean per character: True where the shell reads it as data held by quotes (quote_mask.py).
+    return quote_mask.quoted_flags(text)
+
 def strip_comments(text):
     if not isinstance(text, str):
         return ""

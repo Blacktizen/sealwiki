@@ -426,6 +426,30 @@ if run("w"):
     s = stop("sw", p)
     report("w", "a merge is settled by an entry naming its branch's last part", not blocked(s), s[:300])
 
+# x — a call refused at PreToolUse is not a gesture; a < or > held by quotes is not a redirection
+if run("x"):
+    p, v = mkproj("refused")
+    open(os.path.join(p, "a.txt"), "w").write("a\n<unknown>\n")
+    ready("sx", p, v)
+    st = tool("sx", p, "Bash", {"command": "sed -i 's/# log/log/' " + os.path.join(v, "overview.md")})
+    report("x", "the guard really refuses the write on vault/overview.md", st == "deny", st)
+    s = stop("sx", p)
+    report("x", "the refused call does not block the turn", not blocked(s), s[:300])
+    snaps = glob.glob(os.path.join(p, ".sealwiki", "instantanes", "*"))
+    report("x", "the refused call leaves no snapshot behind", snaps == [], snaps)
+    c, o = sw("close", "--check", "--project", p)
+    report("x", "close --check passes with only the refused call in the session", c == 0, o[-300:])
+    for sid, cmd, what, refused in (("sx2", "grep -v 'x\\|^<unknown>' a.txt", "a < inside quotes is not a write", False),
+                                    ("sx3", 'grep ">" a.txt', 'a > inside double quotes is not a write', False),
+                                    ("sx4", "grep '>' a.txt", "a > inside single quotes is not a write", False),
+                                    ("sx5", 'grep -c ">" vault/overview.md', 'a > inside quotes is not refused', True)):
+        ready(sid, p, v)
+        st = tool(sid, p, "Bash", {"command": cmd})
+        if refused:
+            report("x", what, st != "deny", st)
+        s = stop(sid, p)
+        report("x", what + ", and the turn is not blocked", not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

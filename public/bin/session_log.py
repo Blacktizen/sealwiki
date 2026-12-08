@@ -163,7 +163,32 @@ def run_hook(text):
     now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     entry = session_event.build(payload, now, find_vault(payload.get("cwd", "")), transcript_lines)
     frame_snapshots(entry, payload)
-    return append(session, entry)
+    line = append(session, entry)
+    if payload.get("hook_event_name") == "Stop":
+        end_of_turn(payload.get("cwd") or "", session)
+    return line
+
+
+def end_of_turn(cwd, session):
+    """The turn is over: a Bash call that never came back never acted (it was refused at
+    PreToolUse, or the session died with it). Its before-snapshot is not the trace of a gesture
+    - erase it (2026-12-08, lot 9). Never blocks the turn."""
+    try:
+        import snap_writes
+        entries = []
+        for raw in read_lines(log_path(session)):
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if isinstance(obj, dict):
+                entries.append(obj)
+        snap_writes.drop_unreturned(cwd, entries)
+    except Exception:
+        pass
 
 
 def frame_snapshots(entry, payload):

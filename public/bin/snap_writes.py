@@ -7,7 +7,8 @@ READS
     git status --porcelain -uall -z, lance dans la racine du projet
 
 WRITES
-    <racine du projet>/.sealwiki/instantanes/<tool_use_id>.json : l'instantane d'avant, efface a la fin de l'appel
+    <racine du projet>/.sealwiki/instantanes/<tool_use_id>.json : l'instantane d'avant, efface a la fin
+    de l'appel, ou a la fin du tour quand l'appel n'a jamais rendu (drop_unreturned)
 
 PITFALLS
     2026-12-08 0.4.2 lot 3 : terminal_writes lit la commande, pas ses effets. "python3 scripts/upd.py"
@@ -18,6 +19,9 @@ PITFALLS
     2026-12-08 0.4.2 lot 4 : finish rendait [] aussi bien pour "pas d'instantane" que pour "aucun
       changement" ; finish_framed rend (chemins, encadre) pour que l'appel qui n'a rien change se
       distingue de l'appel jamais encadre.
+    2026-12-08 lot 9 : l'appel refuse au PreToolUse n'a jamais de second instantane ; son premier
+      restait sur le disque un jour entier (_prune ne voit qu'un fichier ancien). drop_unreturned
+      le retire a la fin du tour, pour les appels de cette session qui n'ont jamais rendu.
     Un fichier que git ignore (build/, *.pyc) ne parait pas dans le status : il reste invisible ici.
 """
 
@@ -257,6 +261,49 @@ def finish_framed(cwd, call_id):
 def finish(cwd, call_id):
     """PostToolUse of the same call: the new snapshot, the difference, and the snapshot file erased."""
     return finish_framed(cwd, call_id)[0]
+
+
+def drop_unreturned(cwd, entries):
+    """Erase the before-snapshots of the calls of this session that never came back.
+
+    A call refused at PreToolUse has a before-snapshot and no after-snapshot at all: it never
+    ran, so its snapshot is not the trace of a gesture and would sit on the disk for a day
+    (_prune drops only a snapshot older than STALE). Called at the end of the turn, when no
+    call of this session is still in flight: an id this session never returned is a call that
+    never acted (2026-12-08, lot 9). Never raises."""
+    try:
+        root, vault = _project(cwd)
+        if not root:
+            return []
+        folder = _snap_folder(root)
+        if not os.path.isdir(folder):
+            return []
+        returned = set()
+        started = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            call_id = entry.get("id")
+            event = entry.get("event")
+            if call_id is None:
+                continue
+            if event == "tool_after":
+                returned.add(call_id)
+            elif event == "tool_before":
+                started.append(call_id)
+        gone = []
+        for call_id in started:
+            if call_id in returned:
+                continue
+            path = os.path.join(folder, _snap_name(call_id))
+            try:
+                os.remove(path)
+                gone.append(path)
+            except OSError:
+                pass
+        return gone
+    except Exception:
+        return []
 
 
 def _autotest():

@@ -384,11 +384,12 @@ def _copy_dir_dest(seg, config, resolved_seg=None):
         exts = list(config.get("code_extensions", []))
 
         def words(text):
-            toks = shell_tokens.tokenize(text)
-            if toks is None:
+            found = shell_tokens.words(text)
+            if found is None:
                 return None
+            toks, quoted = found
             try:
-                _t, _u, plain = shell_tokens.redirections(toks, exts)
+                _t, _u, plain = shell_tokens.redirections(toks, exts, quoted)
             except Exception:
                 return None
             toks2, sure = command_head.skip(plain)
