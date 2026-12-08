@@ -49,7 +49,9 @@ def resolve(folder):
             if vault == current and vault_of(os.path.dirname(current)) == current:
                 return (os.path.dirname(current), vault)
             return (current, vault)
-        if os.path.isdir(os.path.join(current, ".git")):
+        if os.path.exists(os.path.join(current, ".git")):
+            # 2026-12-08 lot 5 : un .git FICHIER (worktree git, submodule) est une frontiere
+            # comme un dossier .git : le projet attache ne remonte pas au vault du parent.
             return ("", "")
         if under_home and current == home:
             return ("", "")
@@ -193,6 +195,25 @@ def _autotest():
         print(f"PASS test7: {exp7}")
     else:
         print(f"FAIL test7: expected {exp7} got {got7} exit{rc7}")
+        all_pass = False
+
+    # Epreuve 8 : un .git FICHIER (worktree git, submodule) est une frontiere, comme un dossier .git
+    os.makedirs(os.path.join(T, "outer8", "vault"), exist_ok=True)
+    with open(os.path.join(T, "outer8", "vault", "log.md"), "w", encoding="utf-8") as f:
+        f.write("x\n")
+    with open(os.path.join(T, "outer8", ".memoire"), "w", encoding="utf-8") as f:
+        f.write("vault\n")
+    os.makedirs(os.path.join(T, "outer8", "repo8"), exist_ok=True)
+    with open(os.path.join(T, "outer8", "repo8", ".git"), "w", encoding="utf-8") as f:
+        f.write("gitdir: ../.git/modules/repo8\n")
+    os.makedirs(os.path.join(T, "outer8", "repo8", "sub8"), exist_ok=True)
+    exp8 = repr(("", ""))
+    got8, rc8 = run(os.path.join(T, "outer8", "repo8", "sub8"))
+    ok = (got8 == exp8 and rc8 == 0)
+    if ok:
+        print(f"PASS test8: {exp8}")
+    else:
+        print(f"FAIL test8: expected {exp8} got {got8} exit{rc8}")
         all_pass = False
 
     return 0 if all_pass else 1

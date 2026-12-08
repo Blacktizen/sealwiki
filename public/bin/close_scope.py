@@ -20,6 +20,11 @@ PITFALLS
     ignorait le vault (commits cités, index) et close --seal ne jugeait aucune session.
     2026-12-04 cinq décisions MySQL journalisées, overview restée sur SQLite, clôture VERTE :
     des décisions depuis le dernier sceau sans mouvement de l'overview bloquent désormais.
+    2026-12-08 lot 5 : close --check sans --session ne jugeait QUE la session la plus récente
+    (le geste d'une autre session du projet passait) ; une exception dans le contrôle levait
+    avant que 'lignes' existe (UnboundLocalError) ; la dernière clôture se cherchait au titre
+    exactement 'clôture' alors que verrou.py écrit 'clôture scellée'.
+    Autotest : python3 close_scope.py --autotest.
 """
 
 import os
@@ -28,6 +33,7 @@ import json
 import re
 import glob
 import hashlib
+import datetime
 import subprocess
 
 # Permet d'importer les modules frères (session_log, r1_rules, vault_locate, close_check)
@@ -96,6 +102,98 @@ def session_for_project(project: str) -> str | None:
     if name.endswith(".jsonl"):
         name = name[:-6]
     return name
+
+
+# Un titre de cloture commence par l'un de ces prefix(es) : seal_cmd.py ecrit
+# "cl\u00f4ture", verrou.py ecrit "cl\u00f4ture scellee", un sceau anglais "closing".
+# Les litteraux du code restent non accentues : l'accent vient de l'echappement.
+CLOSING_PREFIXES = ("cl\u00f4ture", "closing")
+CONCLUSION_PREFIXES = ("CL\u00d4TURE FAITE", "CL\u00d4TURE INCOMPL\u00c8TE")
+
+
+def last_closing_time(log_path: str) -> datetime.datetime | None:
+    """Minute de la dernière entrée dont le titre commence par un préfixe de clôture,
+    None si le journal n'en contient aucune."""
+    when = None
+    for minute, text in close_check.log_entries(log_path):
+        title = text.split("\n", 1)[0].strip()
+        if title.startswith(CLOSING_PREFIXES):
+            when = minute
+    return when
+
+
+def sessions_for_project(project: str) -> list[str]:
+    """Toutes les sessions qui concernent le projet (mêmes critères que session_for_project),
+    de la plus récente à la plus ancienne.
+
+    Seules celles modifiées après la dernière clôture scellée du vault restent : ce qui a été
+    clos avant n'a plus à être jugé. Toutes quand le vault n'a encore aucune clôture.
+    """
+    root = r1_rules.project_root(project)
+    if root is None:
+        return []
+    root = os.path.abspath(root)
+
+    vault_tuple = vault_locate.resolve(project)
+    vault = os.path.abspath(vault_tuple[1])
+
+    sessions_root = session_log.sessions_root()
+    pattern = os.path.join(sessions_root, "*", "*.jsonl")
+    candidates = glob.glob(pattern)
+
+    relevant = []
+    for filepath in candidates:
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+
+                    # Critères d'appartenance (identiques à session_for_project)
+                    if obj.get("vault") and os.path.abspath(obj["vault"]) == vault:
+                        relevant.append(filepath)
+                        break
+                    cwd = obj.get("cwd")
+                    if cwd:
+                        cwd_abs = os.path.abspath(cwd)
+                        if cwd_abs == root or cwd_abs.startswith(root + os.sep):
+                            relevant.append(filepath)
+                            break
+                    inp = obj.get("input")
+                    if isinstance(inp, str) and vault in inp:
+                        relevant.append(filepath)
+                        break
+        except OSError:
+            continue
+
+    if not relevant:
+        return []
+
+    cutoff = last_closing_time(os.path.join(vault, "log.md"))
+    if cutoff is not None:
+        kept = []
+        for filepath in relevant:
+            try:
+                modified = datetime.datetime.fromtimestamp(os.path.getmtime(filepath))
+            except OSError:
+                continue
+            if modified > cutoff:
+                kept.append(filepath)
+        relevant = kept
+
+    relevant.sort(key=os.path.getmtime, reverse=True)
+    names = []
+    for filepath in relevant:
+        name = os.path.basename(filepath)
+        if name.endswith(".jsonl"):
+            name = name[:-6]
+        names.append(name)
+    return names
 
 
 def manques_illisibles(project: str) -> list[str]:
@@ -169,11 +267,11 @@ def overview_decision_problem(root: str, vault: str) -> list[str]:
         return []
     ents = chain_rules.entries(text)
 
-    # index de la dernière entrée dont le titre est exactement clôture (le sceau)
+    # index de la dernière entrée dont le titre commence par un prefix de cloture (le sceau)
     last_seal = -1
     for i, ent in enumerate(ents):
         m = HEAD.match(ent["body"].split("\n", 1)[0])
-        if m and m.group(1) == "clôture":
+        if m and m.group(1).startswith(CLOSING_PREFIXES):
             last_seal = i
 
     n = 0
@@ -193,21 +291,41 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
     """
     Vérification stricte de clôture : close_check + manques illisibles + vault_check.
     Retourne (code, lignes) où code 0 = propre, 1 = incomplet, 3 = pas de vault.
+    Sans session explicite, toutes les sessions du projet depuis la derniere cloture scellee
+    sont jugees : le code retenu est le pire (3 > 1 > 0), les lignes fusionnees sans doublon.
     """
-    if session is None:
-        session = session_for_project(project)
-
+    lignes: list[str] = []  # existe avant le try : une exception ne lit pas une variable absente
     try:
-        code, lignes = close_check.check(project, session)
+        if session is not None:
+            code, lignes = close_check.check(project, session)
+            checked_label = session
+        else:
+            sessions = sessions_for_project(project)
+            if sessions:
+                codes = []
+                merged = []
+                seen = set()
+                for name in sessions:
+                    sub_code, sub_lines = close_check.check(project, name)
+                    codes.append(sub_code)
+                    for line in sub_lines:
+                        if line.startswith(CONCLUSION_PREFIXES):
+                            continue  # la conclusion d'une session ne conclut pas la cloture
+                        if line not in seen:
+                            seen.add(line)
+                            merged.append(line)
+                lignes = merged
+                code = 3 if 3 in codes else (1 if 1 in codes else 0)
+                checked_label = str(len(sessions)) + " session(s)"
+            else:
+                code, lignes = close_check.check(project, None)
+                checked_label = "aucune"
+
         if code == 3:
             return (3, lignes)
 
-        # Retirer la dernière ligne de conclusion si présente
-        if lignes and (
-            lignes[-1].startswith("CLÔTURE FAITE")
-            or lignes[-1].startswith("CLÔTURE INCOMPLÈTE")
-        ):
-            lignes = lignes[:-1]
+        # Retirer les lignes de conclusion des controles juges
+        lignes = [l for l in lignes if not l.startswith(CONCLUSION_PREFIXES)]
 
         # Ajouter manques illisibles
         lignes.extend(manques_illisibles(project))
@@ -256,7 +374,7 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
         problemes = [l for l in lignes if l.startswith(problem_prefixes)]
 
         if not problemes:
-            session_label = session if session else "aucune"
+            session_label = checked_label
             lignes.append(f"CLÔTURE FAITE : contrôle complet (session {session_label})")
             return (0, lignes)
         else:
@@ -264,6 +382,128 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
             return (1, lignes)
 
     except Exception as e:
-        # En cas d'erreur inattendue, on renvoie ce qu'on a + message
-        err_line = f"CLÔTURE INCOMPLÈTE : erreur interne {type(e).__name__}"
-        return (1, lignes + [err_line])
+        # 2026-12-08 lot 5 : 'lignes' existe toujours. Une erreur inattendue devient une ligne
+        # et un code 1 ; avant, 'lignes' pouvait ne pas exister (UnboundLocalError).
+        lignes.append("CLOSE CHECK ERROR: " + type(e).__name__)
+        return (1, lignes)
+
+
+def _run_autotest() -> int:
+    """Epreuves de la portee de la cloture : toutes les sessions du projet sont jugees,
+    une exception ne fait plus planter le controle, la derniere cloture se reconnait par
+    son debut de titre."""
+    import tempfile
+    import time
+
+    tmp = tempfile.mkdtemp()
+    env = dict(os.environ)
+    for k in list(env):
+        if k.startswith("GIT_"):
+            del env[k]
+    env["SEALWIKI_SESSIONS"] = os.path.join(tmp, "sessions")
+    env["SEALWIKI_HOME"] = os.path.join(tmp, "home")
+    env["PYTHONPYCACHEPREFIX"] = os.path.join(tmp, "pycache")
+    # le controle se deroule dans ce processus : les memes chemins lui sont donnes
+    os.environ["SEALWIKI_SESSIONS"] = env["SEALWIKI_SESSIONS"]
+    os.environ["SEALWIKI_HOME"] = env["SEALWIKI_HOME"]
+
+    import vault_new
+    proj = os.path.join(tmp, "proj")
+    os.makedirs(proj)
+    vault_new.create(proj, "demo", "2026-12-08")
+    vault = os.path.join(proj, "vault")
+    journal = os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py")
+
+    sdir = os.path.join(tmp, "sessions", "2026-12-08")
+    os.makedirs(sdir, exist_ok=True)
+    now = time.time()
+
+    def session_file(name, lines, mtime):
+        path = os.path.join(sdir, name + ".jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.utime(path, (mtime, mtime))
+        return path
+
+    # s_old : une ecriture (Write) sans entree de journal
+    w_before = json.dumps({"ts": "2026-12-08T10:00:00+01:00", "cwd": proj,
+                           "event": "tool_before", "tool": "Write", "id": "w1",
+                           "input": json.dumps({"file_path": os.path.join(proj, "notes.md"),
+                                                "content": "x"})})
+    w_after = json.dumps({"ts": "2026-12-08T10:00:01+01:00", "event": "tool_after",
+                          "tool": "Write", "id": "w1"})
+    session_file("s_old", [w_before, w_after], now - 3600)
+
+    # s_new : une simple relecture, rien a solder
+    r_before = json.dumps({"ts": "2026-12-08T11:00:00+01:00", "cwd": proj,
+                           "event": "tool_before", "tool": "Read", "id": "r1",
+                           "input": json.dumps({"file_path": os.path.join(vault, "overview.md")})})
+    r_after = json.dumps({"ts": "2026-12-08T11:00:01+01:00", "event": "tool_after",
+                          "tool": "Read", "id": "r1"})
+    session_file("s_new", [r_before, r_after], now)
+
+    results = []
+
+    # Epreuve 1 : les deux sessions du projet sont listees, la plus recente d'abord
+    got1 = sessions_for_project(proj)
+    ok1 = got1 == ["s_new", "s_old"]
+    results.append("PASS 1: 2 sessions listees (recente d'abord)" if ok1
+                   else "FAIL 1: attendu ['s_new', 's_old'] obtenu " + repr(got1))
+
+    # Epreuve 2 : le geste de l'autre session est vu, le code n'est pas 0, la ligne nomme le fichier
+    code2, lignes2 = strict_check(proj)
+    ok2 = code2 != 0 and any("notes.md" in l for l in lignes2)
+    results.append("PASS 2: close --check voit la session l'autre (notes.md)" if ok2
+                   else "FAIL 2: attendu code!=0 + notes.md obtenu code=" + str(code2)
+                        + " lignes=" + repr(lignes2))
+
+    # Epreuve 3 : session_for_project garde son comportement (autres appelants)
+    got3 = session_for_project(proj)
+    ok3 = got3 == "s_new"
+    results.append("PASS 3: session_for_project inchangee" if ok3
+                   else "FAIL 3: attendu 's_new' obtenu " + repr(got3))
+
+    # Epreuve 4 : une exception devient une ligne CLOSE CHECK ERROR, code 1, jamais un plantage
+    original_check = close_check.check
+
+    def boom(project, session):
+        raise RuntimeError("banc")
+
+    close_check.check = boom
+    try:
+        code4, lignes4 = strict_check(proj)
+    except Exception as exc:  # le filet doit manquer : ici il doit agir
+        code4, lignes4 = -1, [type(exc).__name__]
+    finally:
+        close_check.check = original_check
+    ok4 = code4 == 1 and any(l.startswith("CLOSE CHECK ERROR: ") and "RuntimeError" in l
+                             for l in lignes4)
+    results.append("PASS 4: exception -> CLOSE CHECK ERROR, code 1" if ok4
+                   else "FAIL 4: attendu code=1 + CLOSE CHECK ERROR obtenu code=" + str(code4)
+                        + " lignes=" + repr(lignes4))
+
+    # Epreuve 5 : apres une cloture scellee, seules les sessions modifiees apres restent jugees
+    subprocess.run([sys.executable, "-I", journal, "--vault", vault,
+                    "--title", "cl\u00f4ture scell\u00e9e", "--field", "Decision=sceau du banc"],
+                   capture_output=True, text=True, env=env)
+    os.utime(os.path.join(sdir, "s_new.jsonl"), (now + 120, now + 120))
+    os.utime(os.path.join(sdir, "s_old.jsonl"), (now - 3600, now - 3600))
+    got5 = sessions_for_project(proj)
+    code5, lignes5 = strict_check(proj)
+    ok5 = got5 == ["s_new"] and code5 == 0
+    results.append("PASS 5: la cloture scellee arrete les sessions plus anciennes" if ok5
+                   else "FAIL 5: attendu ['s_new'] + code=0 obtenu " + repr(got5)
+                        + " code=" + str(code5) + " lignes=" + repr(lignes5))
+
+    for r in results:
+        print(r)
+    return 0 if all(r.startswith("PASS") for r in results) else 1
+
+
+_USAGE = "usage: close_scope.py --autotest"
+
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(_run_autotest())
+    print(_USAGE, file=sys.stderr)
+    sys.exit(2)

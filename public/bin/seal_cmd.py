@@ -92,7 +92,8 @@ def manifest(project):
 
 
 def _last_entry_manifest(project):
-    """Return the Manifeste field of the last journal entry when its title is clôture, else None."""
+    """Return the Manifeste field of the last journal entry when its title starts with
+    the closing title (clôture, clôture scellée, closing), else None."""
     _vault, text = _vault_and_log(project)
     if text is None:
         return None
@@ -101,7 +102,7 @@ def _last_entry_manifest(project):
         return None
     lines = ents[-1]["body"].split("\n")
     m = HEAD.match(lines[0])
-    if not m or m.group(1) != TITLE:
+    if not m or not m.group(1).startswith((TITLE, "closing")):
         return None
     for line in lines[1:]:
         if line.startswith("Manifeste: "):

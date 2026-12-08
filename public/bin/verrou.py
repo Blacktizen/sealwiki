@@ -342,7 +342,7 @@ def _cmd_close(args):
                     if m:
                         date_str, title = m.group(1), m.group(2)
                         entry_dt = datetime.datetime.strptime(date_str, "%Y-%m-%d %H:%M")
-                        if entry_dt >= ts_min and not title.startswith("clôture scellée"):
+                        if entry_dt >= ts_min and not title.startswith(("cl\u00f4ture", "closing")):
                             compte += 1
         except FileNotFoundError:
             pass

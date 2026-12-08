@@ -34,6 +34,27 @@ def _git_env():
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
+def _ensure_gitignore(project):
+    """List .sealwiki/ in the project's .gitignore: create the file if missing, never twice.
+
+    sealwiki's own local state (chained git hooks, gaps) must never reach git (lot 5, 2026-12-08).
+    """
+    path = os.path.join(project, ".gitignore")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        lines = []
+    if any(line.strip() == ".sealwiki/" for line in lines):
+        return
+    text = "\n".join(lines)
+    if text and not text.endswith("\n"):
+        text += "\n"
+    text += ".sealwiki/\n"
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def init(project, name):
     """Mount a vault in project. Return (code, lines)."""
     project = os.path.abspath(project)
@@ -51,6 +72,7 @@ def init(project, name):
         return (3, ["REFUS : vault déjà présent : " + vault])
     with open(os.path.join(project, ".memoire"), "w", encoding="utf-8") as handle:
         handle.write("vault\n")
+    _ensure_gitignore(project)  # .sealwiki/ (hooks chaines, manques) reste hors de git (lot 5)
     import hooks_chain  # existing git hooks are chained, git errors reported (2026-12-03)
     own = "python3 \"" + os.path.join(BIN, "sealwiki.py") + "\" check --project \"" + project + "\""
     code, lines = hooks_chain.install(project, own, env)

@@ -267,7 +267,7 @@ def _check_close(directory):
             for ln in handle:
                 if ln.startswith("## ["):
                     n_entries += 1
-                if ln.startswith("## [") and "] " in ln and ln.split("] ", 1)[1].startswith("clôture"):
+                if ln.startswith("## [") and "] " in ln and ln.split("] ", 1)[1].startswith(("cl\u00f4ture", "closing")):
                     ts = ln[4:ln.index("]")]
     except OSError:
         ts = None
@@ -560,7 +560,7 @@ def main(argv=None):
 
 
 def _run_autotest():
-    """Sixteen proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
+    """Seventeen proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
     SETTINGS_PLUGIN = '{"enabledPlugins": {"sealwiki@sealwiki": true}}'
     # installed from this very source folder, so the install_check line is VERT (2026-12-03)
     INSTALLED_PLUGINS = json.dumps({"version": 2, "plugins": {"sealwiki@sealwiki": [
@@ -791,6 +791,23 @@ def _run_autotest():
         report(16, ok16, "repair code 0 'REPAIRED' ; check code 0 ; un repair-*.txt contenant 'half writ'",
                "repair=" + str(r.returncode) + " check=" + str(r2.returncode)
                + " saved=" + str(saved16) + " torn=" + repr(torn16))
+
+        # 17: init lists .sealwiki/ in .gitignore, exactly once, even after a second init.
+        proj17 = os.path.join(tmp, "PROJ17")
+        os.makedirs(proj17)
+        r17a = run(["init", "--project", proj17, "--name", "demo17"])
+        r17b = run(["init", "--project", proj17, "--name", "demo17"])
+        gi17 = ""
+        try:
+            with open(os.path.join(proj17, ".gitignore"), "r", encoding="utf-8") as handle:
+                gi17 = handle.read()
+        except OSError:
+            pass
+        n17 = sum(1 for ln in gi17.splitlines() if ln.strip() == ".sealwiki/")
+        ok17 = r17a.returncode == 0 and r17b.returncode == 3 and n17 == 1
+        report(17, ok17, "init code 0 ; 2e init code 3 ; '.sealwiki/' une seule fois dans .gitignore",
+               "init=" + str(r17a.returncode) + " 2e init=" + str(r17b.returncode)
+               + " lignes .sealwiki/=" + str(n17))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return 0 if failures == 0 else 1
