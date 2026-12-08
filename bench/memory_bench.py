@@ -265,6 +265,18 @@ if run("l"):
     s = stop("sl2", p)
     report("l", "the app's own tools (ccd_*, Claude_*) are not write gestures", not blocked(s), s[:300])
 
+# m — only a sealed close (close --seal, with its Manifeste field) moves the close window
+if run("m"):
+    p, v = mkproj("lightclose")
+    ready("smA", p, v)
+    tool("smA", p, "Write", {"file_path": os.path.join(p, "app.py"), "content": "x"})
+    old = time.time() - 180  # session A ended three minutes before the light close
+    for f in glob.glob(os.path.join(HOME, ".sealwiki", "sessions", "*", "smA.jsonl")):
+        os.utime(f, (old, old))
+    subprocess.run(jadd(v, "clôture scellée", "Décision=closing without the strict check"), shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p)
+    report("m", "a close entry without a manifest does not hide an earlier session's gesture", c != 0 and "app.py" in o, o[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
