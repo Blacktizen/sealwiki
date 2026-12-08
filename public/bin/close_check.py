@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import r1_rules  # noqa: E402
 import r1_guard  # noqa: E402
 import session_log  # noqa: E402
+import entry_scope  # noqa: E402
 
 
 def latest_session():
@@ -40,19 +41,48 @@ def last_entry_time(log_path):
     return last
 
 
+def log_entries(log_path):
+    """Entries of a log.md as (minute, text): the title plus the field lines up to the
+    next '## [YYYY-MM-DD HH:MM]' header. [] when the file is missing or unreadable."""
+    if not log_path or not os.path.isfile(log_path):
+        return []
+    pattern = re.compile(r"^## \[(\d{4}-\d\d-\d\d \d\d:\d\d)\]\s*(.*)$")
+    entries = []
+    current = None
+    try:
+        with open(log_path, "r", encoding="utf-8") as f:
+            for line in f:
+                m = pattern.match(line)
+                if m:
+                    if current is not None:
+                        entries.append(current)
+                    try:
+                        minute = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M")
+                    except ValueError:
+                        current = None
+                        continue
+                    current = [minute, m.group(2)]
+                elif current is not None:
+                    current[1] += "\n" + line
+        if current is not None:
+            entries.append(current)
+    except OSError:
+        return []
+    return entries
+
+
 def open_gaps(root, since, log_path=None):
-    """Gaps noted after the last log entry. Entries are stamped to the minute: within the
-    minute of the last entry, the log file's modification time decides (2026-12-04: a gap
-    noted seconds after an entry of the same minute was taken as settled)."""
+    """Gaps noted in .sealwiki/manques.jsonl that no journal entry has settled.
+
+    Since 2026-12-08 a gap is settled only when an entry dated at the minute of the gap
+    or after names its gesture (entry_scope.names_gesture on the title and fields of the
+    entry). `since` is kept for the callers; settling no longer depends on the last entry.
+    A JSON line that is not an object is ignored. A gap without a readable date stays open.
+    """
     path = os.path.join(root, ".sealwiki", "manques.jsonl")
     if not os.path.isfile(path):
         return []
-    precise = None
-    if log_path:
-        try:
-            precise = datetime.fromtimestamp(int(os.path.getmtime(log_path)))
-        except OSError:
-            precise = None
+    entries = log_entries(log_path)
     gaps = []
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -64,17 +94,25 @@ def open_gaps(root, since, log_path=None):
                     obj = json.loads(line)
                 except (json.JSONDecodeError, ValueError):
                     continue
+                if not isinstance(obj, dict):
+                    continue
                 ts_str = obj.get("ts")
-                if ts_str is None:
+                minute = None
+                if ts_str is not None:
+                    try:
+                        ts = datetime.fromisoformat(ts_str).replace(tzinfo=None)
+                        minute = ts.replace(second=0, microsecond=0)
+                    except (ValueError, TypeError):
+                        minute = None
+                if minute is None:
+                    gaps.append(obj)  # no date to settle against: the gap stays open
                     continue
-                try:
-                    ts = datetime.fromisoformat(ts_str).replace(tzinfo=None)
-                except (ValueError, TypeError):
-                    continue
-                minute = ts.replace(second=0, microsecond=0)
-                if since is None or minute > since:
-                    gaps.append(obj)
-                elif minute == since and precise is not None and ts.replace(microsecond=0) >= precise:
+                settled = False
+                for entry_minute, text in entries:
+                    if entry_minute >= minute and entry_scope.names_gesture(str(obj.get("geste", "")), text):
+                        settled = True
+                        break
+                if not settled:
                     gaps.append(obj)
     except OSError:
         return []
@@ -103,9 +141,10 @@ def check(project, session):
     for g in gestes:
         lignes.append("GESTE SANS ENTRÉE : " + g)
     for m in manques:
-        lignes.append(
-            "MANQUE : " + m["geste"] + " (" + m["ts"] + ")"
-        )
+        text = "MANQUE : " + str(m.get("geste", m))
+        if m.get("ts"):
+            text += " (" + str(m["ts"]) + ")"
+        lignes.append(text)
 
     if not gestes and not manques:
         lignes.append(
@@ -226,9 +265,9 @@ def _run_autotest():
         else f"FAIL 4a: attendu code=1 MANQUE obtenu code={code} lignes={lines}"
     )
 
-    # Épreuve 4b : modifier log.md pour rattraper
+    # Épreuve 4b : modifier log.md pour rattraper (l'entrée nomme le geste du manque)
     subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py"),
-                    "--vault", vault, "--title", "rattrapage", "--field", "Decision=b"],
+                    "--vault", vault, "--title", "commit rattrapage", "--field", "Decision=b"],
                    capture_output=True, text=True, env=env)
     code, stdout, stderr = run(["--project", proj])
     lines = stdout.strip().split("\n") if stdout.strip() else []
@@ -258,6 +297,39 @@ def _run_autotest():
         f"PASS 5b: attendu code=2 obtenu code={code}"
         if ok
         else f"FAIL 5b: attendu code=2 obtenu code={code}"
+    )
+
+    journal = os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py")
+
+    # Épreuve 6a (2026-12-08) : un manque "git push" reste ouvert après une entrée "note"
+    now = datetime.now().replace(microsecond=0).isoformat()
+    with open(manque_path, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": now, "session": "s0", "geste": "git push"}) + "\n")
+    subprocess.run([sys.executable, "-I", journal,
+                    "--vault", vault, "--title", "note", "--field", "Decision=n"],
+                   capture_output=True, text=True, env=env)
+    code, stdout, stderr = run(["--project", proj])
+    lines = stdout.strip().split("\n") if stdout.strip() else []
+    has_m6 = any(l.startswith("MANQUE : git push") for l in lines)
+    ok = code == 1 and stdout.strip() != "" and has_m6
+    results.append(
+        f"PASS 6a: attendu code=1 MANQUE git push obtenu code={code} lignes={lines}"
+        if ok
+        else f"FAIL 6a: attendu code=1 MANQUE git push obtenu code={code} lignes={lines}"
+    )
+
+    # Épreuve 6b : l'entrée "pushed to origin" nomme le geste et solde le manque
+    subprocess.run([sys.executable, "-I", journal,
+                    "--vault", vault, "--title", "pushed to origin", "--field", "Decision=git push done"],
+                   capture_output=True, text=True, env=env)
+    code, stdout, stderr = run(["--project", proj])
+    lines = stdout.strip().split("\n") if stdout.strip() else []
+    last_line = lines[-1] if lines else ""
+    ok = code == 0 and stdout.strip() != "" and last_line.startswith(expected_cl)
+    results.append(
+        f"PASS 6b: attendu code=0 CLÔTURE FAITE obtenu code={code} lignes={lines}"
+        if ok
+        else f"FAIL 6b: attendu code=0 CLÔTURE FAITE obtenu code={code} lignes={lines}"
     )
 
     for r in results:

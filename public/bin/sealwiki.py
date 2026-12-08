@@ -242,18 +242,15 @@ def _check_manques(directory):
     if not has_log:
         return ("ROUGE", "manques", "pas de vault", _vault_fix(directory))
     path = os.path.join(root, ".sealwiki", "manques.jsonl")
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            lines = [ln for ln in handle.read().splitlines() if ln.strip()]
-    except FileNotFoundError:
-        lines = []
-    if not lines:
+    # 2026-12-08: same source as close --check — a gap counts only if no journal entry
+    # dated at its minute or after names its gesture (close_check.open_gaps).
+    import close_check
+    log_path = os.path.join(vault, "log.md")
+    gaps = close_check.open_gaps(root, close_check.last_entry_time(log_path), log_path=log_path)
+    if not gaps:
         return ("VERT", "manques", "aucun manque", "")
-    try:
-        first = str(json.loads(lines[0]).get("geste", lines[0]))
-    except (ValueError, AttributeError):
-        first = lines[0]
-    return ("ROUGE", "manques", str(len(lines)) + " manque(s), le plus ancien : " + first,
+    first = str(gaps[0].get("geste", gaps[0]))
+    return ("ROUGE", "manques", str(len(gaps)) + " manque(s), le plus ancien : " + first,
             "écrire l'entrée avec python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + vault
             + ", puis retirer la ligne de " + path)
 

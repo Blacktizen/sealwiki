@@ -239,7 +239,9 @@ def missing_log(entries, exempt=None, landed=None):
     """Return list of gesture commands still waiting for a log entry.
 
     For each journal_add call when gestures are pending, calls landed(command, entry, since)
-    where since is the ts of the FIRST pending gesture. If landed returns True, clears the wait list.
+    where since is the ts of the FIRST pending gesture. If landed returns True, the entry
+    settles only what it names: the writes it names (entry_scope.settle) and the git gestures
+    it names (entry_scope.names_gesture, 2026-12-08); every other gesture stays pending.
     Without landed, nothing is cleared.
     """
     # Build a map from tool_after id to response
@@ -250,42 +252,43 @@ def missing_log(entries, exempt=None, landed=None):
             if after_id:
                 after_responses[after_id] = entry.get("response", "")
 
-    result = []
+    pending = []  # in log order: ("git", gesture) or ("write", "") for the single write line
     pending_since = None  # ts of the first pending gesture
-    write_names = []
     write_paths = []
-    write_slot = None  # index in result of the single "write: ..." gesture
     for entry, kind, command in executed_calls(entries):
         if kind == "write":
             if command not in write_paths:
                 write_paths.append(command)
-            name = write_display(command)
-            if name not in write_names:
-                write_names.append(name)
-            text = "write: " + ", ".join(write_names)
-            if write_slot is None:
-                write_slot = len(result)
-                result.append(text)
-            else:
-                result[write_slot] = text
+            if not any(item[0] == "write" for item in pending):
+                pending.append(("write", ""))
             if pending_since is None:
                 pending_since = entry.get("ts")
             continue
         if gesture_in(command) != "" and (exempt is None or exempt(command, entry) is False):
-            result.append(" ".join(command.split())[:120])
+            pending.append(("git", " ".join(command.split())[:120]))
             if pending_since is None:
                 pending_since = entry.get("ts")
         if is_log_call(command):
-            entry_id = entry.get("id")
-            response = after_responses.get(entry_id, "")
             if pending_since is not None and landed is not None:
                 if landed(command, entry, pending_since):
-                    import entry_scope  # an entry settles only the writes it names (2026-12-03)
+                    import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
                     write_paths = entry_scope.settle(write_paths, command)
-                    write_names = list(dict.fromkeys(write_display(p) for p in write_paths))
-                    result = ["write: " + ", ".join(write_names)] if write_names else []
-                    write_slot = 0 if write_names else None
-                    pending_since = pending_since if write_names else None
+                    pending = [item for item in pending
+                               if item[0] == "write"
+                               or not entry_scope.names_gesture(item[1], command)]
+                    if not write_paths:
+                        pending = [item for item in pending if item[0] != "write"]
+                    pending_since = pending_since if pending else None
+    result = []
+    write_line_done = False
+    for kind, text in pending:
+        if kind == "write":
+            if write_paths and not write_line_done:
+                names = list(dict.fromkeys(write_display(p) for p in write_paths))
+                result.append("write: " + ", ".join(names))
+                write_line_done = True
+        else:
+            result.append(text)
     return result
 
 
@@ -328,7 +331,8 @@ def _autotest():
 
     import datetime
 
-    LOG = "python3 public/bin/journal_add.py --vault /w/vault --title t --field Decision=d"
+    # the entry names the commit: since 2026-12-08 an entry settles only the gestures it names
+    LOG = 'python3 public/bin/journal_add.py --vault /w/vault --title "commit fix" --field Decision=d'
     LOG_SUCCESS = 'APPENDED entry 1 to log.md'
     LOG_FAIL = 'missing page: log.md'
     RUN_GESTURE = [{"event": "prompt"}, before("a1", "git commit -m fix"), after("a1")]

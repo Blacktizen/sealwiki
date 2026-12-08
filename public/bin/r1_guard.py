@@ -404,12 +404,12 @@ def autotest():
             # Run REAL journal_add.py to the valid vault and capture its output
             journal_add_path = os.path.join(os.path.dirname(__file__), "journal_add.py")
             proc_journal = subprocess.run(
-                [sys.executable, journal_add_path, "--vault", os.path.join(valid_vault, "vault"), "--title", "t1", "--field", "Decision=d"],
+                [sys.executable, journal_add_path, "--vault", os.path.join(valid_vault, "vault"), "--title", "push t1", "--field", "Decision=d"],
                 capture_output=True, text=True, env=env
             )
             journal_output = proc_journal.stdout.strip()
 
-            session_log.append("s1", before("b2", "python3 " + journal_add_path + " --vault " + os.path.join(valid_vault, "vault") + " --title t1 --field Decision=d", base))
+            session_log.append("s1", before("b2", "python3 " + journal_add_path + " --vault " + os.path.join(valid_vault, "vault") + " --title \"push t1\" --field Decision=d", base))
             session_log.append("s1", after("b2", journal_output))
 
             proc_4b = subprocess.run([sys.executable, __file__, "--session", "s1"], capture_output=True, text=True, env=env)
@@ -594,7 +594,7 @@ def autotest():
                            check=True, env=clean11)
             vault11 = os.path.join(vault_root, "vault")
             subprocess.run([sys.executable, journal_add_path, "--vault", vault11,
-                            "--title", "geste un", "--field", "Decision=d"], check=True, env=clean11)
+                            "--title", "commit un", "--field", "Decision=d"], check=True, env=clean11)
             subprocess.run([sys.executable, journal_add_path, "--vault", vault11,
                             "--title", "autre session 1", "--field", "Decision=d"], check=True, env=clean11)
 
@@ -605,14 +605,14 @@ def autotest():
                 log11 = handle.read()
             minute11 = ""
             for sealed11 in chain_rules.entries(log11):
-                head11 = re.match(r"^## \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] geste un$",
+                head11 = re.match(r"^## \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] commit un$",
                                   sealed11["body"].split("\n")[0])
                 if head11:
                     minute11 = head11.group(1)
             ts11 = datetime.datetime.strptime(minute11, "%Y-%m-%d %H:%M").isoformat(timespec="seconds")
 
             cmd_commit11 = "git commit -qm un"
-            cmd_un11 = "python3 " + journal_add_path + " --vault " + vault11 + " --title \"geste un\" --field Decision=d"
+            cmd_un11 = "python3 " + journal_add_path + " --vault " + vault11 + " --title \"commit un\" --field Decision=d"
 
             ev11 = [{"ts": ts11, "cwd": repoA, "event": "tool_before", "tool": "Bash", "id": "g1",
                      "input": json.dumps({"command": cmd_commit11})}]
