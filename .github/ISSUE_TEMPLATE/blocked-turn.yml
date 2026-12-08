@@ -1,0 +1,29 @@
+name: A block got in my way
+description: sealwiki blocked a turn, a write or the close when it should not have.
+labels: ["false block"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks! False blocks matter as much as missed ones; each report becomes a bench case.
+  - type: textarea
+    id: what
+    attributes:
+      label: What was blocked
+      description: The message sealwiki printed, and the command or tool call behind it (remove anything private).
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it should not block
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of /sealwiki:doctor
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: sealwiki version
+    validations:
+      required: true

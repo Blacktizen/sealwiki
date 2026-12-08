@@ -1,0 +1,32 @@
+name: Something was not recorded
+description: A change or a decision reached no journal entry, and sealwiki did not stop the turn.
+labels: ["missed gesture"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks! Every report becomes a case of `bench/memory_bench.py`, so it never comes back.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command, tool call or sentence that was not recorded (remove anything private).
+      placeholder: "e.g. make deploy changed files, and the turn ended without an entry"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      placeholder: "the end of the turn is blocked until an entry names it"
+  - type: input
+    id: version
+    attributes:
+      label: sealwiki version
+      description: "`sealwiki.py version` or the first line of `/sealwiki:doctor`"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and Python
+      placeholder: "macOS 15, Python 3.12"

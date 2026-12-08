@@ -351,6 +351,74 @@ def gesture_pieces(command):
         return []
 
 
+# A decision said in the conversation (2026-12-08): the user's own words that settle a choice.
+# Accents are written as escapes so the source stays ASCII; both spellings match.
+# Apostrophes are ASCII 39 and may also be a space or nothing ("j'ai", "j ai", "jai").
+DECISION_MARKERS = [
+    r"je valide",
+    "j[' ]?ai d[e\\u00e9]cid[e\\u00e9]",
+    "c[' ]?est d[e\\u00e9]cid[e\\u00e9]",
+    "on d[e\\u00e9]cid[e\\u00e9]",
+    "je d[e\\u00e9]cid[e\\u00e9]",
+    r"on part sur",
+    r"on garde",
+    r"on abandonne",
+    r"on retient",
+    "d[e\\u00e9]sormais",
+    "dor[e\\u00e9]navant",
+    "[a\\u00e0] partir de maintenant",
+    r"je veux que",
+    r"ne plus jamais",
+    r"ne jamais",
+    r"we decided",
+    r"we decide",
+    r"let[' ]?s go with",
+    r"we go with",
+    r"from now on",
+    r"never again",
+    r"always use",
+]
+DECISION_RE = re.compile(r"(?<!\w)(?:" + "|".join(DECISION_MARKERS) + r")(?![\w-])", re.IGNORECASE)  # whole words: "son garde-fou" is not "on garde"
+
+
+def said_decision(text):
+    """A decision said in the conversation: a 60-character excerpt around the first decision
+    marker in the user's own words, "" if none. A pasted instruction (first non-empty line
+    starts with NATURE:) returns ""; quoted lines (starting with >) are ignored."""
+    if not isinstance(text, str) or not text:
+        return ""
+    for line in text.splitlines():
+        if line.strip():
+            if line.strip().startswith("NATURE:"):
+                return ""
+            break
+    kept = [line for line in text.splitlines() if not line.strip().startswith(">")]
+    body = " ".join(" ".join(kept).split())
+    match = DECISION_RE.search(body)
+    if not match:
+        return ""
+    start = max(0, match.start() - 30)
+    return body[start:start + 60]
+
+
+def log_order_calls(entries):
+    """executed_calls() in log order, with the decisions said in prompts interleaved:
+    (entry, "said", excerpt) for a prompt event whose text says a decision (2026-12-08)."""
+    calls = iter(executed_calls(entries))
+    nxt = next(calls, None)
+    for entry in entries:
+        while nxt is not None and nxt[0] is entry:
+            yield nxt
+            nxt = next(calls, None)
+        if entry.get("event") == "prompt":
+            excerpt = said_decision(entry.get("text", ""))
+            if excerpt:
+                yield entry, "said", excerpt
+    while nxt is not None:
+        yield nxt
+        nxt = next(calls, None)
+
+
 def missing_log(entries, exempt=None, landed=None):
     """Return list of gesture commands still waiting for a log entry.
 
@@ -360,6 +428,8 @@ def missing_log(entries, exempt=None, landed=None):
     it names (entry_scope.names_gesture, 2026-12-08); every other gesture stays pending.
     What the entry names is its own text -- title and field values -- never the command that
     carried the call (2026-12-08). A finished MCP call that writes counts like a commit.
+    A decision said in a prompt event (said_decision) is a pending gesture too: the first
+    accepted entry that lands after it settles it, whatever that entry says (2026-12-08).
     Without landed, nothing is cleared.
     """
     # Build a map from tool_after id to response
@@ -378,10 +448,15 @@ def missing_log(entries, exempt=None, landed=None):
             if text:
                 mcp_texts.add(text)
 
-    pending = []  # in log order: ("git", gesture) or ("write", "") for the single write line
+    pending = []  # in log order: ("git", gesture), ("write", "") for the single write line, ("said", excerpt)
     pending_since = None  # ts of the first pending gesture
     write_paths = []
-    for entry, kind, command in executed_calls(entries):
+    for entry, kind, command in log_order_calls(entries):
+        if kind == "said":
+            pending.append(("said", command))
+            if pending_since is None:
+                pending_since = entry.get("ts")
+            continue
         if kind == "write":
             if command not in write_paths:
                 write_paths.append(command)
@@ -411,9 +486,11 @@ def missing_log(entries, exempt=None, landed=None):
                     import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
                     named = entry_text(command)
                     write_paths = entry_scope.settle(write_paths, named)
+                    # a decision said in the conversation is settled by the first accepted
+                    # entry that lands after it, whatever that entry says (2026-12-08)
                     pending = [item for item in pending
                                if item[0] == "write"
-                               or not entry_scope.names_gesture(item[1], named)]
+                               or (item[0] == "git" and not entry_scope.names_gesture(item[1], named))]
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                     pending_since = pending_since if pending else None
@@ -425,6 +502,8 @@ def missing_log(entries, exempt=None, landed=None):
                 names = list(dict.fromkeys(write_display(p) for p in write_paths))
                 result.append("write: " + ", ".join(names))
                 write_line_done = True
+        elif kind == "said":
+            result.append("decision said: " + text)
         else:
             result.append(text)
     return result
@@ -455,6 +534,7 @@ NOTICE = (
     "          2026-12-04 a write to a target built from a variable showed only \"<cible inconnue>\": the message now names the folder the entry must cite.\n"
     "          2026-12-04 --vault $PWD/vault stayed text and settled nothing: $PWD now equals the folder the command runs in (the hook cwd, moved by the cd that precede it).\n"
     "          2026-12-08 a commit hidden in sh -c, bash -c, eval or an echo piped to sh was invisible, an MCP tool that writes was never a gesture, and a journal call sitting in a longer command settled everything around it: wrapped_payloads() reads the wrapped text, mcp_gesture() names the MCP write, and an entry settles only its own text (entry_text).\n"
+    "          2026-12-08 a decision said in the conversation (\"we decided\", \"on garde\") waited for no entry at all: said_decision() reads the prompt events, and the first accepted entry after it settles it.\n"
 )
 
 
@@ -753,6 +833,40 @@ def _autotest():
         print("PASS 13 mcp_gesture app tools: expected " + repr(expected13) + " got " + repr(got13))
     else:
         print("FAIL 13 mcp_gesture app tools: expected " + repr(expected13) + " got " + repr(got13))
+        failures += 1
+
+    # Test 14: said_decision reads a decision said in the conversation (2026-12-08)
+    long_text = "voila un tres long preambule qui depasse largement la taille attendue " \
+                "et l on decide de garder SQLite pour toute la suite du projet"
+    expected14 = [True, "", True, "", "", True, True, True, True]
+    got14 = [
+        said_decision("OK, we decided: we go with SQLite") != "",
+        said_decision("Can you show me app.py?"),
+        said_decision("je valide ce changement") != "",
+        said_decision("NATURE: retouche\nje valide"),
+        said_decision("> on garde SQLite"),
+        said_decision("j'ai d" + chr(233) + "cid" + chr(233) + " de garder SQLite") != "",  # accents via chr(): the source stays ASCII
+        said_decision("c'est decide : on part sur SQLite") != "",
+        said_decision("desormais on ne touche plus au schema") != "",
+        0 < len(said_decision(long_text)) <= 60,
+    ]
+    if got14 == expected14:
+        print("PASS 14 said_decision: expected " + repr(expected14) + " got " + repr(got14))
+    else:
+        print("FAIL 14 said_decision: expected " + repr(expected14) + " got " + repr(got14))
+        failures += 1
+
+    # Test 15: a decision said in a prompt is a pending gesture, settled by the first accepted entry after it
+    now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    PROMPT_SAID = [{"ts": now, "event": "prompt", "text": "on garde SQLite"}]
+    SAID_THEN_LOG = PROMPT_SAID + [before("s1", LOG), after("s1", LOG_SUCCESS)]
+    got15a = missing_log(PROMPT_SAID)
+    got15b = missing_log(SAID_THEN_LOG, landed=landed_true)
+    if (len(got15a) == 1 and got15a[0].startswith("decision said: ") and "on garde SQLite" in got15a[0]
+            and got15b == []):
+        print("PASS 15 missing_log decision said: expected 1 said gesture then [] got " + repr(got15a) + " / " + repr(got15b))
+    else:
+        print("FAIL 15 missing_log decision said: expected ['decision said: ...'] then [] got " + repr(got15a) + " / " + repr(got15b))
         failures += 1
 
     return 0 if failures == 0 else 1

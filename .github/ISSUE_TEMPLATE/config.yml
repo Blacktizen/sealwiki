@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/Blacktizen/sealwiki/discussions
+    about: Ask, share how you use sealwiki, suggest an improvement.
+  - name: Security issue
+    url: https://github.com/Blacktizen/sealwiki/security/advisories/new
+    about: Report it privately; it is fixed before it is made public.

@@ -41,8 +41,10 @@ is hashed as one text (every line followed by `\n`), and that hash is the `prev`
 
 ## Closes
 
-`close --seal` adds an ordinary entry titled `clôture scellée` (a closing), whose fields list the sha256 of every
-vault page at that moment; `doctor` reports the date of the last one.
+`close --seal` writes `<project>/.sealwiki/manifest.json` (sha256 of `log.md`, entry count, sha256 of
+`overview.md` and of every file under `vault/raw/`), then adds an ordinary entry titled `clôture` with
+`Décision: clôture scellée` and `Manifeste: <sha256 of manifest.json>`. Any entry whose title starts with `clôture`
+or `closing` counts as a close; `doctor` reports the date of the last one.
 
 ## What the chain proves, and what it does not
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 — 2026-12-08
+
+Memory that forgets nothing: every case of `bench/memory_bench.py` (new) is caught.
+
+- **Decisions said in the conversation are kept**: a decision stated in a prompt ("we go with…", "from now on…") must reach the journal before the turn ends.
+- **An entry settles only what it names**: git gestures and open gaps are settled by an entry that names them, never by any later entry; `doctor` and `close --check` agree on gaps.
+- **More gestures seen**: commands inside `sh -c`, `bash -c`, `zsh -c`, `eval` and `echo … | sh`; MCP tools that write; writes in the same command as a journal call.
+- **Every session of the project** since the last seal is checked at the close.
+- **Crash-safe journals**: the session log sets aside a line cut by a crash and resumes its chain; entries are verified before being written and synced to disk; dates cannot go to the future or backwards; new `sealwiki.py repair` removes a torn last entry (a copy is kept in `.sealwiki/`).
+- The gap lock fails closed on an unreadable gaps file; a `.git` file (submodule, worktree) is a project boundary; `init` adds `.sealwiki/` to `.gitignore`; any entry titled "clôture…" counts as a close.
+- No false gestures: a `chmod`/`chown` mode is not a file; the Claude app's own UI tools are not writes.
+- GitHub: issue forms (missed gesture, blocked turn, bug), Discussions, private security reports.
+
 ## 0.3.1 — 2026-12-07
 
 - A brand-new vault (only its creation entry) no longer shows a red "no close recorded" at the first start: doctor says "new vault, nothing to close yet" (found by the fresh-install bench).

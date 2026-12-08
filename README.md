@@ -5,7 +5,7 @@
 **A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.3.1-blue)
+![version](https://img.shields.io/badge/version-0.4.0-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![network](https://img.shields.io/badge/network-none-brightgreen)
@@ -13,7 +13,7 @@
 
 Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero network · zero AI calls
 
-[Quick start](#-quick-start) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [Guarantees](#-what-it-guarantees-and-what-it-does-not) · [Français](#-en-français)
+[Quick start](#-quick-start) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [How it keeps memory complete](#-how-it-keeps-your-memory-complete) · [Report a problem](#-young-and-improving-with-every-release) · [Français](#-en-français)
 
 </div>
 
@@ -88,12 +88,19 @@ vault/
 
 Use sealwiki when the memory must be **reliable**: decisions you will be held to, long projects, several sessions or several assistants on the same code.
 
-## 🛡️ What it guarantees, and what it does not
+## 🛡️ How it keeps your memory complete
 
-- **Guaranteed:** a forgotten entry is seen. A gesture (commit, push, write by a tool or by the terminal, failed call, session killed mid-call) without an entry blocks the end of the turn, then further writes, then the close. An internal error of a guard refuses rather than lets through.
-- **Protected:** its settings, session logs and own code are protected from the assistant (`write_guard.py`).
-- **Not guaranteed:** that an entry tells the truth — sealwiki checks it exists and names what it settles.
-- **Not resistant to** someone with full rights on the account outside Claude Code: the hashes are not signed. Push the vault's repository to a remote: the pushed history is the anchor.
+- **Every gesture is seen:** commits, pushes, tags, files written by a tool, by the terminal, inside `sh -c` / `bash -c` / `eval`, or by an MCP tool; failed calls and sessions killed mid-call too. Without its entry, the end of the turn is blocked, then further writes, then the close.
+- **Every decision is kept:** when you state a decision in the conversation ("we go with SQLite", "from now on…"), the turn does not end until it is in the journal.
+- **An entry settles only what it names:** one vague note cannot clear several gestures at once.
+- **Every session of the project is checked** at the close, not only the last one.
+- **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` removes a torn last entry and keeps a copy.
+- **Fails closed:** an internal error of a guard refuses rather than lets through.
+- Push the vault's repository to a remote: the pushed history is your off-site copy.
+
+## 🌱 Young, and improving with every release
+
+sealwiki is a young project that gets better with each version, and your reports drive it. Found something it missed, or a block that got in your way? [Open an issue](https://github.com/Blacktizen/sealwiki/issues/new/choose) — every report becomes a bench case so it never comes back. Questions and ideas: [Discussions](https://github.com/Blacktizen/sealwiki/discussions). Security: [report privately](https://github.com/Blacktizen/sealwiki/security/advisories/new).
 
 ## 🧪 Tested — and you can rerun every test
 
@@ -103,11 +110,12 @@ Every push runs on Linux and macOS × Python 3.10 and 3.12 ([CI](https://github.
 |---|---|---|
 | Self-tests | every module checks itself (`--autotest`) | `python3 public/bin/<module>.py --autotest` |
 | [Hook bench](bench/hooks_bench.py) | the plugin's **real** hooks, fed realistic Claude Code events: gestures blocked, entries accepted, crashes, catch-up | `python3 bench/hooks_bench.py` |
+| [Memory bench](bench/memory_bench.py) | every way a change or a decision could be forgotten — crash mid-write, vague entries, hidden commands, MCP tools, parallel sessions, decisions said in chat — is caught | `python3 bench/memory_bench.py` |
 | [Journal bench](bench/journal_bench.py) | 10,000 entries checked in well under a second; 6 kinds of tampering (edit, delete, insert, swap, unseal, last entry) refused by **two independent verifiers** | `python3 bench/journal_bench.py` |
 | pip install | `pip install .` then `init` and `close --check` work | see CI |
 | English output | the default language prints no French | see CI |
 
-Run outside CI, because they drive real Claude Code sessions: an **endurance bench** (new project, contradictions, long loops, context compaction) and a **fresh-install bench** (empty home and Claude config, install from GitHub, a real session creates a project; `doctor` and the close must be green — 8/8 on 0.2.15).
+Run outside CI, because they drive real Claude Code sessions: an **endurance bench** (new project, contradictions, long loops, context compaction) and a **fresh-install bench** (empty home and Claude config, install from GitHub, a real session creates a project; `doctor` and the close must be green — 9/9).
 
 ## 🔍 Verify it yourself
 
@@ -126,6 +134,7 @@ sealwiki.py doctor              # one OK/FAIL line per component, with the fix
 sealwiki.py check               # is the journal chain intact?
 sealwiki.py close --check       # is the session complete?
 sealwiki.py close --seal        # same check, then seal
+sealwiki.py repair              # remove a torn last entry after a crash (a copy is kept)
 sealwiki.py init --name NAME    # create a vault by hand
 journal_add.py --vault V --title T --field "Décision=..."   # add an entry (also an MCP tool)
 ```
@@ -146,6 +155,8 @@ sealwiki est une mémoire de projet pour Claude Code, en Markdown + Git : un jou
 **OVERVIEW À REVOIR** : si des décisions sont journalisées depuis le dernier sceau et que `overview.md` n'a pas bougé, la clôture refuse ; il faut relire l'overview et la mettre d'accord avec les décisions.
 
 **Projets connus** : chaque projet ouvert une fois est inscrit dans `~/.sealwiki/projets.json`. Hors projet, le démarrage liste les projets connus, et un message qui nomme l'un d'eux fait proposer d'y travailler ; un projet dont le dossier n'existe plus est oublié.
+
+**Un problème, une idée ?** Ouvrez une *issue* sur GitHub : chaque signalement devient un cas du banc, pour qu'il ne revienne jamais. Les décisions dites dans la conversation sont, elles aussi, gardées au journal.
 
 **Débrancher** : `claude plugin disable sealwiki@sealwiki` ; rebrancher : `claude plugin enable sealwiki@sealwiki`.
 

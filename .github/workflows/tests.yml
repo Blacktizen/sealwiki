@@ -48,6 +48,8 @@ jobs:
         run: python3 bench/hooks_bench.py
       - name: journal bench (10000 entries, six kinds of tampering, two verifiers)
         run: python3 bench/journal_bench.py
+      - name: memory bench (every way a change or a decision could be forgotten)
+        run: python3 bench/memory_bench.py
       - name: English output (default outside a French system)
         shell: bash
         env:
