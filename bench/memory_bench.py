@@ -250,6 +250,21 @@ if run("k"):
     s = stop("sk", p)
     report("k", "an ordinary question does not block", not blocked(s), s[:300])
 
+# l — no false gesture: a chmod mode is not a file, the app's own UI tools are not writes
+if run("l"):
+    p, v = mkproj("nofalse")
+    open(os.path.join(p, "run.sh"), "w").write("echo\n")
+    ready("sl", p, v)
+    tool("sl", p, "Bash", {"command": "chmod +x run.sh"})
+    s = stop("sl", p)
+    report("l", "chmod +x names run.sh, never a file called +x", blocked(s) and "run.sh" in s and "+x" not in s, s[:300])
+    subprocess.run(jadd(v, "run.sh made executable", "Decision=chmod run.sh"), shell=True, env=ENV, cwd=p, capture_output=True)
+    ready("sl2", p, v)
+    tool("sl2", p, "mcp__ccd_turn__update_plan", {"steps": ["a"]})
+    tool("sl2", p, "mcp__Claude_Browser__computer", {"action": "left_click"})
+    s = stop("sl2", p)
+    report("l", "the app's own tools (ccd_*, Claude_*) are not write gestures", not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
