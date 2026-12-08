@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3 — 2026-12-08
+
+- A git gesture is named by the words of its own command, not by what is chained after it (`&& git status`): an entry naming the commit or the branch (`fix/0.4.2` → `0.4.2`) settles it, even with `-C <dir>`, `-F <file>` or variables (bench case `w`).
+- A write whose target is unknown is settled by naming its folder, as the message says.
+
 ## 0.4.2 — 2026-12-08
 
 Every settlement is exact, and fewer turns are stopped for nothing (bench cases `o` to `v`).

@@ -16,10 +16,25 @@ PITFALLS
     2026-12-08 lot 1: le verbe seul soldait un geste qu'une entree ne nommait pas
     ("commit feat-alpha" soldait "git commit -qm feat-beta"), et le nom du dossier
     parent tenait un chemin pour nomme ("src/alpha.py" soldait src/beta.py).
+    2026-12-08 lot 7 : les mots distinctifs pris dans TOUTE la commande ne soldaient
+    plus un commit -F ni un merge -C : "status" et "$D/m81.txt" devenaient distinctifs
+    de "git -C $W commit -q -F $D/m81.txt && git -C $W status --short", et le chemin
+    entier tenait "origin/fix/0.4.2" pour nomme. Les distinctifs viennent desormais du
+    seul morceau qui court le geste.
+    2026-12-08 lot 8 : une ecriture a cible inconnue ne se soldait plus en nommant son
+    dossier : son nom de fichier est "<cible inconnue>", et le message de blocage dit
+    "nomme le dossier <dossier> dans l entree". Un tel chemin est nomme quand la
+    commande contient le nom de son dossier parent ; les autres chemins gardent la
+    regle du lot 1 (nom de fichier seulement).
 """
 
 import os
+import re
 from typing import List, Any
+
+# r1_rules.UNKNOWN_TARGET : l'écriture dont la cible vient d'une variable (2026-12-04).
+# Le littéral est repris ici : entry_scope reste sans dépendance (r1_rules l'importe déjà).
+UNKNOWN_TARGET = "<cible inconnue>"
 
 
 def settle(write_paths: List[str], command: str) -> List[str]:
@@ -29,6 +44,11 @@ def settle(write_paths: List[str], command: str) -> List[str]:
     Un chemin est "nommé" si `command` contient (sous-chaîne, sensible à la casse)
     son nom de fichier (os.path.basename). Le nom du dossier parent ne nomme plus
     le chemin : une entrée "src/alpha.py" ne solde pas src/beta.py (2026-12-08, lot 1).
+
+    Exception (2026-12-08, lot 8) : une écriture à cible inconnue se solde en nommant
+    son dossier — son nom de fichier est exactement "<cible inconnue>", et le message
+    de blocage demande justement de nommer ce dossier. Le chemin est nommé quand
+    `command` contient os.path.basename(os.path.dirname(path)).
 
     Si `command` n'est pas une str, retourne une copie de `write_paths`.
     Ne lève jamais d'exception.
@@ -40,7 +60,11 @@ def settle(write_paths: List[str], command: str) -> List[str]:
     for path in write_paths:
         try:
             basename = os.path.basename(path)
-            if not (basename and basename in command):
+            if basename == UNKNOWN_TARGET:
+                folder = os.path.basename(os.path.dirname(path))
+                if not (folder and folder in command):
+                    result.append(path)
+            elif not (basename and basename in command):
                 result.append(path)
         except Exception:
             # En cas de chemin bizarre, on le considère comme non nommé (conservatif)
@@ -136,16 +160,66 @@ def _names_a_target(text: str, verb: str) -> bool:
     return False
 
 
+PIECE_SEPARATORS = re.compile(r"&&|\|\||;|\||\n")
+# options dont la valeur n'est pas un mot distinctif du geste (2026-12-08, lot 7)
+GIT_VALUE_OPTIONS = frozenset(("-F", "--file", "-C", "-c", "--git-dir", "--work-tree"))
+
+
+def _gesture_piece(tokens: List[str], gesture: str, verb: str) -> List[str]:
+    """Le morceau de commande qui court le geste : coupe sur &&, ||, ;, | et saut de
+    ligne ; le morceau ou "git" est suivi du verbe. Sans tel morceau, toute la commande
+    compte (2026-12-08, lot 7)."""
+    try:
+        for piece in PIECE_SEPARATORS.split(gesture):
+            ptoks = piece.split()
+            if ptoks and "git" in ptoks and _gesture_verb(ptoks) == verb:
+                return ptoks
+    except Exception:
+        pass
+    return tokens
+
+
+def _distinctive_words(tokens: List[str], verb: str) -> List[str]:
+    """Les mots distinctifs du geste, dans SON morceau seulement (2026-12-08, lot 7) :
+    la valeur qui suit -F, --file, -C, -c, --git-dir, --work-tree est ignoree, comme
+    tout mot contenant "$". Un mot contenant "/" ne compte que par sa derniere partie
+    apres le dernier "/" (au moins 4 caracteres, sinon le mot est ignore). Le reste de
+    la regle du lot 1 ne change pas (au moins 4 caracteres, pas une option, pas git,
+    pas le verbe ; un mot en snake_case est une action, pas une cible)."""
+    words: List[str] = []
+    skip_value = False
+    for tok in tokens:
+        if skip_value:
+            skip_value = False
+            continue
+        if tok in GIT_VALUE_OPTIONS:
+            skip_value = True
+            continue
+        word = _plain_word(tok, verb)
+        if not word or "_" in word or "$" in word:
+            continue
+        if "/" in word:
+            word = word.rsplit("/", 1)[-1]
+            if len(word) < 4:
+                continue
+        words.append(word)
+    return words
+
+
 def names_gesture(gesture: str, text: str) -> bool:
     """
     Rend True si `text` nomme le geste.
 
     Le verbe du geste est rendu par _gesture_verb.
 
-    Les mots distinctifs du geste sont ses mots d'au moins 4 caracteres qui ne sont ni
-    "git", ni le verbe, ni une option (commence par un tiret), guillemets retires
-    ("feat-beta", "origin", "main"...). Un mot en snake_case ("write_file", "execute_sql")
-    est une action, pas une cible : il compte comme le verbe, pas comme distinctif.
+    Les mots distinctifs du geste viennent du seul morceau de commande qui court le
+    geste (coupe sur &&, ||, ;, | et saut de ligne ; 2026-12-08, lot 7) : des mots d'au
+    moins 4 caracteres qui ne sont ni "git", ni le verbe, ni une option (commence par un
+    tiret), guillemets retires ("feat-beta", "origin", "main"...). La valeur qui suit
+    -F, --file, -C, -c, --git-dir, --work-tree est ignoree, comme tout mot contenant "$".
+    Un mot contenant "/" ne compte que par sa derniere partie ("origin/fix/0.4.2" est
+    nomme par "0.4.2"). Un mot en snake_case ("write_file", "execute_sql") est une
+    action, pas une cible : il compte comme le verbe, pas comme distinctif.
 
     2026-12-08 lot 1 : si le geste a au moins un mot distinctif, text doit en contenir
     un (minuscules). Le verbe seul ne solde plus un geste dont l'entree nomme une autre
@@ -165,12 +239,7 @@ def names_gesture(gesture: str, text: str) -> bool:
         verb = _gesture_verb(tokens)
         low = text.lower()
 
-        distinctive = []
-        for tok in tokens:
-            word = _plain_word(tok, verb)
-            if not word or "_" in word:
-                continue
-            distinctive.append(word)
+        distinctive = _distinctive_words(_gesture_piece(tokens, gesture, verb), verb)
 
         if not distinctive:
             return bool(verb and verb in low)
@@ -196,6 +265,17 @@ if __name__ == "__main__":
             (names_gesture("git commit -qm feat-beta", "commit feat-alpha"), False),
             (names_gesture("git commit -qm feat-beta", "commit feat-beta"), True),
             (names_gesture("git tag v1", "tagged v1"), True),
+            # 2026-12-08 lot 7 : les distinctifs viennent du morceau qui court le geste
+            (names_gesture("git -C $W commit -q -F $D/m81.txt && git -C $W log --oneline -1 && git -C $W status --short",
+                           "commit 0.4.1 : gesture_text"), True),
+            (names_gesture("git -C /a/b/sealwiki-public merge --ff-only origin/fix/0.4.2",
+                           "git merge --ff-only de fix/0.4.2 dans main"), True),
+            (names_gesture("git commit -qm feat-beta", "commit feat-alpha"), False),
+            (settle(["/p/src/a.py", "/p/src/b.py"], "src/a.py"), ["/p/src/b.py"]),
+            # 2026-12-08 lot 8 : une cible inconnue se solde en nommant son dossier
+            (settle(["/p/proj/<cible inconnue>"], "commandes de banc dans proj"), []),
+            (settle(["/p/proj/<cible inconnue>"], "commandes de banc ailleurs"),
+             ["/p/proj/<cible inconnue>"]),
             (settle(["/p/src/a.py", "/p/src/b.py"], "src/a.py"), ["/p/src/b.py"]),
         ]
         failures = 0

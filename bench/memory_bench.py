@@ -407,6 +407,25 @@ if run("v"):
     s = stop("sv", p)
     report("v", "and does not block the turn", not blocked(s), s[:300])
 
+# w — a commit whose message comes from a file, or run with -C and variables, is settled by naming the commit
+if run("w"):
+    p, v = mkproj("msgfile")
+    open(os.path.join(p, "a.txt"), "w").write("a\n")
+    open(os.path.join(BANC, "m1.txt"), "w").write("feat: lot one\n")
+    ready("sw", p, v)
+    tool("sw", p, "Bash", {"command": "W=" + p + "; git -C $W add a.txt && git -C $W commit -q -F " + os.path.join(BANC, "m1.txt") + " && git -C $W log --oneline -1 && git -C $W status --short"})
+    tool("sw", p, "Bash", {"command": jadd(v, "lot one committed", "Decision=git commit of lot one")})
+    s = stop("sw", p)
+    report("w", "a commit -F is settled by an entry naming the commit", not blocked(s), s[:300])
+    c, o = sw("close", "--check", "--project", p)
+    report("w", "and the close agrees", c == 0, o[-300:])
+    open(os.path.join(p, "b.txt"), "w").write("b\n")
+    subprocess.run("git checkout -qb fix/9.9.9 && git add b.txt && git commit -qm b && git checkout -q -", shell=True, cwd=p, env=ENV, capture_output=True)
+    tool("sw", p, "Bash", {"command": "git -C " + p + " merge --ff-only fix/9.9.9"})
+    tool("sw", p, "Bash", {"command": jadd(v, "merged", "Decision=git merge --ff-only of 9.9.9 into main")})
+    s = stop("sw", p)
+    report("w", "a merge is settled by an entry naming its branch's last part", not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
