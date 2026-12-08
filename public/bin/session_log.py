@@ -198,6 +198,9 @@ def frame_snapshots(entry, payload):
     cwd = payload.get("cwd") or ""
     if not cwd or entry.get("tool") != "Bash":
         return
+    # the line says the snapshot was ATTEMPTED here: a session recorded before this marker
+    # never attempted one, and its commands are not opaque (2026-12-08, 0.4.6 lot 17)
+    entry["snap_tried"] = True
     try:
         import snap_writes
         if entry.get("event") == "tool_before":
@@ -224,6 +227,7 @@ _NOTICE = (
     "          A failing hook exits 1 and writes errors.log: it never fails in silence.\n"
     "          2026-12-08 what a Bash call really changed comes from two snapshots (snap_writes), not from reading the command: the difference lands in the tool_after line as snap_writes; an empty snap_writes means the snapshots saw no change, a missing field means the call was never framed (0.4.2 lot 4).\n"
     "          2026-12-08 the same instantane reads HEAD and the refs: a commit, a moved ref or a tag made by a script run by its name lands in the tool_after line as snap_refs (lot 11).\n"
+    "          2026-12-08 a Bash line records snap_tried true when the snapshot was attempted: a session recorded before this marker has no such line, and its commands are NOT opaque (0.4.6 lot 17).\n"
 )
 
 _USAGE = "usage: session_log.py [--check SESSION] | --notice | --autotest   (no argument: hook mode, reads the hook payload on stdin)"

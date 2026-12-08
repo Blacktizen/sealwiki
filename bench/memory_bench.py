@@ -698,6 +698,117 @@ if run("ad"):
     report("ad", "(c) a script writing build/x.o (ignored, outside the root and config/) does not block the turn",
            not blocked(s), s[:300])
 
+# ae — a gesture made in a nested project (its own vault) by a session whose cwd is the
+# parent: the entry written in the nested project's vault settles it; the same writes with
+# no entry anywhere are still claimed by the parent's close
+if run("ae"):
+    p, v = mkproj("closeparent")
+    c = os.path.join(p, "sous")
+    cv = os.path.join(c, "vault")
+    os.makedirs(c)
+    subprocess.run(["git", "init", "-q", c], env=ENV)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "init", "--name", "sous"],
+                   cwd=c, env=ENV, capture_output=True)
+    ready("sae1", p, v)
+    tool("sae1", p, "Write", {"file_path": os.path.join(c, "SKILL.md"), "content": "x"})
+    tool("sae1", p, "Write", {"file_path": os.path.join(cv, "overview.md"), "content": "y"})
+    s = stop("sae1", p)
+    report("ae", "(a) writes to sous/SKILL.md and sous/vault/overview.md block the turn",
+           blocked(s) and "SKILL.md" in s, s[:300])
+    tool("sae1", p, "Bash", {"command": jadd(cv, "sous SKILL.md and overview.md written",
+                                            "Files=sous/SKILL.md sous/vault/overview.md")})
+    s = stop("sae1", p)
+    report("ae", "(a) the entry in the nested project's vault unblocks the turn",
+           not blocked(s), s[:300])
+    c1, o1 = sw("close", "--check", "--project", p)
+    report("ae", "(a) close --check of the parent passes with the nested project's gestures settled in its vault",
+           c1 == 0, o1[-300:])
+    # witness: the same writes with no entry anywhere are still claimed by the parent's close
+    ready("sae2", p, v)
+    tool("sae2", p, "Write", {"file_path": os.path.join(c, "SKILL.md"), "content": "z"})
+    tool("sae2", p, "Write", {"file_path": os.path.join(cv, "overview.md"), "content": "w"})
+    c2, o2 = sw("close", "--check", "--project", p)
+    report("ae", "(b) the same writes with no entry anywhere are still claimed by the parent's close",
+           c2 != 0 and "SKILL.md" in o2, o2[-300:])
+
+# af — a session from before the snapshot marker: its Bash calls were never framed by an
+# instantane and never attempted one. Such a command is not opaque. The two lines of the call
+# are written directly into the session log, the way an old session wrote them: same format as
+# session_log, chain included, via its functions, with no snapshot trace and no marker.
+if run("af"):
+    p, v = mkproj("oldschool")
+    open(os.path.join(p, "gen.sh"), "w").write("echo made > out.txt\n")
+    ready("saf", p, v)
+    subprocess.run("bash gen.sh", shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+    sys.path.insert(0, BIN)
+    import datetime
+    import session_event
+    import session_log
+    saved = {k: os.environ.get(k) for k in ("SEALWIKI_HOME", "SEALWIKI_SESSIONS", "SEALWIKI_ANCHORS")}
+    os.environ["SEALWIKI_HOME"] = ENV["SEALWIKI_HOME"]
+    os.environ.pop("SEALWIKI_SESSIONS", None)
+    os.environ.pop("SEALWIKI_ANCHORS", None)
+    try:
+        now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        session_log.append("saf", session_event.build(
+            {"session_id": "saf", "cwd": p, "hook_event_name": "PreToolUse",
+             "tool_name": "Bash", "tool_use_id": "told", "tool_input": {"command": "bash gen.sh"}},
+            now, v, []))
+        session_log.append("saf", session_event.build(
+            {"session_id": "saf", "cwd": p, "hook_event_name": "PostToolUse",
+             "tool_name": "Bash", "tool_use_id": "told",
+             "tool_response": {"stdout": "made\n", "stderr": "", "exit": 0}},
+            now, v, []))
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    c, o = sw("close", "--check", "--project", p)
+    report("af", "a command of a session without the snapshot marker: close --check passes",
+           c == 0, o[-300:])
+
+# ag — a repeated identical gesture is one gesture: one entry naming it settles every copy,
+# even when its distinctive word is shared with another pending gesture (the real session:
+# git merge --ff-only fix/0.4.0 run twice, one entry naming fix/0.4.0). And a long prompt is
+# read at its two ends (1500 characters each), never in the middle.
+if run("ag"):
+    p, v = mkproj("repeat")
+    ready("sag1", p, v)
+    tool("sag1", p, "Bash", {"command": "git commit -q --allow-empty -m same"})
+    tool("sag1", p, "Bash", {"command": "git commit -q --allow-empty -m same"})
+    s = stop("sag1", p)
+    report("ag", "(a) two identical commits block the turn", blocked(s), s[:300])
+    tool("sag1", p, "Bash", {"command": jadd(v, "commit same", "Decision=commit same settled")})
+    s = stop("sag1", p)
+    report("ag", "(a) one entry naming the repeated commit settles both copies", not blocked(s), s[:300])
+    # the real session shape: the repeated gesture's word is shared with another pending gesture
+    tool("sag1", p, "Bash", {"command": "git commit -q --allow-empty -m same"})
+    tool("sag1", p, "Bash", {"command": 'git commit -q --allow-empty -m "same branch"'})
+    s = stop("sag1", p)
+    report("ag", "(a) the repeated commit, shared with another gesture, blocks the turn",
+           blocked(s), s[:300])
+    tool("sag1", p, "Bash", {"command": jadd(v, "commit same settled again", "Decision=commit same settled")})
+    s = stop("sag1", p)
+    report("ag", "(a) the entry naming the repeated commit settles every copy of it",
+           blocked(s) and "same branch" in s and "allow-empty -m same" not in s, s[:300])
+    tool("sag1", p, "Bash", {"command": jadd(v, "commit same branch", "Decision=commit same branch")})
+    s = stop("sag1", p)
+    report("ag", "(a) naming the other commit settles it too", not blocked(s), s[:300])
+    p2, v2 = mkproj("longmiddle")
+    ready("sag2", p2, v2)
+    neutral = "This paragraph describes routine work on the project. " * 60
+    prompt("sag2", p2, neutral + "on valide le plan D." + neutral)
+    s = stop("sag2", p2)
+    report("ag", "(b) a decision buried in the middle of a long prompt does not block",
+           not blocked(s), s[:300])
+    p3, v3 = mkproj("longend")
+    ready("sag3", p3, v3)
+    prompt("sag3", p3, neutral + "on valide le plan E.")
+    s = stop("sag3", p3)
+    report("ag", "(c) a decision said at the end of a long prompt still blocks", blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

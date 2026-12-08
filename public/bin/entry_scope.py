@@ -31,6 +31,11 @@ PITFALLS
     sous-chaine. Un nom de fichier est desormais nomme par sa borne de mot (pas une
     sous-chaine) ; un mot partage par plusieurs gestes en attente ne solde aucun d'eux
     a lui seul (names_gesture recoit shared/extra).
+    2026-12-08 lot 18 : la meme commande git merge --ff-only fix/0.4.0 lancee deux fois
+    n'etait soldee par l'entree qui nommait fix/0.4.0 (le mot etait partage avec un autre
+    geste en attente). Deux gestes au texte IDENTIQUE sont le meme geste repete : une
+    entree qui nomme le geste entier — tous ses mots distinctifs et son verbe — les solde
+    tous ; un geste dont l'entree ne nomme pas tous les mots distinctifs reste en attente.
 """
 
 import os
@@ -260,6 +265,12 @@ def names_gesture(gesture: str, text: str, shared=None, extra=None) -> bool:
     que des mots partages, le geste reste en attente, meme si le verbe y apparait.
     shared=None (appelant sans gestes multiples) garde le comportement d'avant.
 
+    2026-12-08 lot 18 (geste repete) : quand seuls des mots partages rencontrent text, le
+    geste se solde neanmoins si text nomme le geste entier — chacun de ses mots distinctifs
+    et son verbe. Deux gestes au texte IDENTIQUE sont le meme geste repete : une entree qui
+    le nomme les solde tous. Un geste dont text ne nomme pas tous les mots distinctifs
+    reste en attente (lot 10 preserve).
+
     Ne leve jamais d'exception (text non str : False).
     """
     if not isinstance(gesture, str) or not isinstance(text, str):
@@ -285,6 +296,15 @@ def names_gesture(gesture: str, text: str, shared=None, extra=None) -> bool:
         if shared and any(word in low for word in distinctive):
             # 2026-12-08 lot 10 : seuls des mots communs a plusieurs gestes ont rencontre
             # l'entree — aucun geste ne se solde la-dessus, le verbe ne rattrape pas.
+            # 2026-12-08 lot 18 : sauf si l'entree nomme le geste entier — chacun de ses
+            # mots distinctifs et son verbe. Deux gestes au texte IDENTIQUE sont le meme
+            # geste repete : une entree qui le nomme les solde tous ("commit same settled"
+            # solde les deux "git commit -q --allow-empty -m same", meme quand "same" porte
+            # aussi un autre geste en attente). Un geste dont l'entree ne nomme pas tous les
+            # mots distinctifs reste en attente : "auth alpha committed" ne solde toujours
+            # pas "git commit -qm auth beta" (le mot "beta" manque).
+            if all(word in low for word in distinctive) and verb and verb in low:
+                return True
             return False
         if not (verb and verb in low):
             return False

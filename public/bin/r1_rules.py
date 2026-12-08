@@ -553,9 +553,13 @@ def opaque_call(entry, command, snap):
     names no write and carries no journal entry, the folder it ran in belongs to a project that has a
     vault AND holds a git repository (a folder without git has no instantane to miss: it stays a
     silence, as before), and the existing rules do not read the command as read-only.
-    Such a command is opaque: it is noted by its own name, never by a silence."""
+    Such a command is opaque: it is noted by its own name, never by a silence.
+    A session recorded before the snap_tried marker (2026-12-08, 0.4.6 lot 17) never attempted a
+    snapshot: its commands carry no marker and are not opaque -- they stay what they were."""
     if not isinstance(command, str) or not command.strip():
         return False
+    if not entry.get("snap_tried"):
+        return False  # no snapshot was ever attempted for this call: an old session, not opaque
     if entry.get("id") in snap:
         return False  # the two snapshots ran: they saw what the call changed
     if is_log_call(command):
@@ -683,6 +687,9 @@ QUOTE_SPANS = re.compile(chr(171) + "[^" + chr(187) + "]*" + chr(187) + "|\"[^\"
                          + "|" + chr(8216) + "[^" + chr(8217) + "]*" + chr(8217)
                          + "|" + chr(8220) + "[^" + chr(8221) + "]*" + chr(8221))
 SENTENCE_BREAKS = ".!?"
+# a long prompt is read at its two ends, never in the middle (2026-12-08, lot 18)
+LONG_PROMPT_WINDOW = 1500
+LONG_PROMPT_HEAD = 300  # 0.4.4 read the first 300 characters of pasted text: kept
 
 # Words that never settle a said decision: the words making up the markers and common words
 # (2026-12-08, lot 2). Accents built with chr(): the source stays ASCII.
@@ -745,7 +752,8 @@ def said_decision(text):
     longer), "" if none (2026-12-08, lot 2). A pasted instruction (first non-empty line starts
     with NATURE:) returns ""; quoted lines (starting with >) are ignored; what sits between
     angle quotes, "...", backticks or typographic quotes is cited, not said; a long prompt is
-    read whole (2026-12-08, lot 14), but a sentence reporting what someone else wrote
+    read at its two ends -- 1500 characters each -- never in the middle (2026-12-08, lot 14,
+    bounded by lot 18), but a sentence reporting what someone else wrote
     ("l'utilisateur ecrit", "il a ecrit", "the user writes"...) is reported speech, not a
     decision said by the user; a sentence starting with "si "/"if " is a conditional and a
     sentence containing "je veux que tu"/"i want you to" is a request: neither is a decision."""
@@ -759,6 +767,12 @@ def said_decision(text):
     kept = [line for line in text.splitlines() if not line.strip().startswith(">")]
     body = " ".join(" ".join(kept).split())
     body = " ".join(QUOTE_SPANS.sub(" ", body).split())
+    if len(body) > LONG_PROMPT_WINDOW + LONG_PROMPT_HEAD:
+        # 2026-12-08 lot 18 : un long prompt est lu a ses deux bouts (1500 caracteres
+        # chacun), jamais au milieu : une phrase perdue dans un rapport colle de 26 000
+        # caracteres n'est pas une decision dite. Sous 3000 caracteres les deux fenetres
+        # se recouvrent, le texte est lu entier.
+        body = body[:LONG_PROMPT_HEAD] + ". " + body[-LONG_PROMPT_WINDOW:]
     for match in DECISION_RE.finditer(body):
         lo, hi = _sentence_bounds(body, match.start())
         sentence = body[lo:hi].strip()
@@ -811,7 +825,10 @@ def missing_log(entries, exempt=None, landed=None):
     settles only what it names: the writes it names (entry_scope.settle) and the git gestures
     it names (entry_scope.names_gesture, 2026-12-08); every other gesture stays pending.
     A distinctive word shared by two distinct pending gestures settles neither alone, and an
-    MCP call is named by its full target -- query included (2026-12-08, lot 10).
+    MCP call is named by its full target -- query included (2026-12-08, lot 10). An entry
+    naming a gesture in full -- every distinctive word and the verb -- settles it even when
+    its words are shared: identical pending texts are one repeated gesture, settled for all
+    its copies (2026-12-08, lot 18).
     What the entry names is its own text -- title and field values -- never the command that
     carried the call (2026-12-08). A finished MCP call that writes counts like a commit.
     A finished Bash call whose text names no git gesture but whose two snapshots saw HEAD or a
@@ -995,6 +1012,8 @@ NOTICE = (
     "          2026-12-08 lot 11: bash ci.sh committing or tagging held no gesture at all - the command text holds no git word and the commit empties git status without changing a byte: snapshot_refs() reads what the two snapshots saw HEAD and the refs do (snap_refs on the tool_after line) and missing_log injects it only when the command text names no git gesture, so a text gesture is never doubled.\n"
     "          2026-12-08 lot 12: a call whose two instantanes never ran (delay over, project too big, snapshot file gone or unreadable) looked like \"nothing changed\": opaque_call() notes such a command by its own name. reads_only() keeps the commands the existing rules read as read-only (ls, cat, grep, git status, ...) a silence, and a folder without git - which has no instantane to miss - stays untouched.\n"
     "          2026-12-08 lot 14: \"faisons-le\", \"c'est parti\", \"allons-y\", \"on valide\" went unseen as decisions, a decision cited between backticks or typographic quotes blocked the turn, and a decision said after 1500 characters of prompt was cut away with the rest of the text: DECISION_MARKERS names those phrasings, QUOTE_SPANS covers backticks and typographic quotes, a long prompt is read whole, and REPORTED_SPEECH skips a sentence reporting what someone else wrote.\n"
+    "          2026-12-08 lot 17: every command of a session recorded before the snapshot framing (no instantane was ever attempted there) was claimed opaque - a real close went from 3 problems to 202: opaque_call() now claims a command only when the line carries the snap_tried marker session_log writes when a snapshot is attempted; without the marker the command stays what the old rules saw.\n"
+    "          2026-12-08 lot 18: a sentence sitting in the middle of a 26 000-character pasted report was taken for a decision, and the same git merge --ff-only fix/0.4.0 run twice was settled by no entry naming it (its word was shared with another pending gesture): said_decision() reads a long prompt at its two ends (1500 characters each), never in the middle, and an entry naming a repeated gesture in full - every distinctive word and the verb - settles every copy of it (entry_scope, lot 18).\n"
 )
 
 

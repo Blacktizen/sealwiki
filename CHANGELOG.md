@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.6 — 2026-12-08
+
+- A gesture made in a nested project is looked for in that project's own vault (bench case `ae`).
+- Commands from sessions recorded before 0.4.5 are judged as before (case `af`).
+- The same gesture repeated is settled by one entry naming it; a long pasted text is read at its start and end only (case `ag`).
+
 ## 0.4.5 — 2026-12-08
 
 - Each gesture is settled only by its own name: a commit by its full message or SHA, a file by its exact name, an MCP call by its arguments; a word shared by two gestures settles neither (bench case `y`).

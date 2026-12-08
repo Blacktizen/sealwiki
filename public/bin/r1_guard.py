@@ -33,7 +33,9 @@ def entry_landed(command, entry, since):
     - any exception returns False
     When the session runs inside a project (a vault resolved from its cwd), only the vault
     of THAT project is considered: an entry written in another project's vault settles
-    nothing here (2026-12-08, 0.4.2 lot 5). Outside a project, every vault named counts.
+    nothing here (2026-12-08, 0.4.2 lot 5) -- except the vault of a project nested under
+    that project's root, which settles the gestures made in the nested project
+    (2026-12-08, 0.4.6 lot 16). Outside a project, every vault named counts.
     The response output is NEVER read. The mtime is not used.
     """
     try:
@@ -61,11 +63,33 @@ def entry_landed(command, entry, since):
         # Inside a project (a vault resolved from the session cwd), only the vault of that
         # project counts -- a call to another project's vault stays an ordinary call and
         # settles nothing here. Outside a project, every vault the call names counts as before.
+        # 2026-12-08, 0.4.6 lot 16: a gesture whose target sits in a project NESTED inside
+        # this one (a folder under the project root holding its own vault) belongs to that
+        # nested project: its entry is looked for in the nested project's vault too. A vault
+        # that is not this project's own, nor the vault of a project nested under its root,
+        # still settles nothing (a sibling project stays out).
         import vault_locate
-        project_vault = vault_locate.resolve(cwd)[1]
+        project_root_dir, project_vault = vault_locate.resolve(cwd)
         if project_vault:
             wanted = os.path.realpath(project_vault)
-            vaults = [v for v in vaults if os.path.realpath(os.path.join(cwd, v)) == wanted]
+            root_abs = os.path.realpath(project_root_dir) if project_root_dir else ""
+
+            def counts(vault_path):
+                if vault_path == wanted:
+                    return True
+                if not root_abs or not vault_path.startswith(root_abs + os.sep):
+                    return False
+                # the vault of a project nested in this one: this vault folder, or the folder
+                # holding it, resolves to a project whose own vault is exactly this vault
+                for probe in (vault_path, os.path.dirname(vault_path)):
+                    nested_root, nested_vault = vault_locate.resolve(probe)
+                    if (nested_vault
+                            and os.path.realpath(nested_vault) == vault_path
+                            and os.path.realpath(nested_root).startswith(root_abs + os.sep)):
+                        return True
+                return False
+
+            vaults = [v for v in vaults if counts(os.path.realpath(os.path.join(cwd, v)))]
             if not vaults:
                 return False
 
@@ -146,6 +170,7 @@ NOTICE = (
     "          2026-11-14 observe blocks nothing; a missing preferences.json means active, never off.\n"
     "          2026-12-03 a folder without a vault used to block nothing: R1 now applies everywhere, as the old guard did."
     "          2026-12-08 lot 5: an entry written in another project's vault settled this project's gestures: inside a project, an entry counts only in the vault of that project (real path); outside one, every vault named counts."
+    "          2026-12-08 lot 16: a gesture made in a nested project (a folder under the project root with its own vault) was claimed by the parent's close, though its entry sat in the nested vault: the vault of a project nested under the root counts for it; a sibling vault still settles nothing."
 )
 
 
