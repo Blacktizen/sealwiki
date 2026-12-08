@@ -2,6 +2,7 @@ import os
 import sys
 import re
 import json
+import shlex
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,12 +45,55 @@ def effective_command(command):
     return shell_quotes.strip_comments(shell_quotes.mask_quotes(text))
 
 
-def gesture_in(command):
+WRAP_SHELLS = ("sh", "bash", "zsh")
+SHELL_SEPARATORS = ("|", ";", "&&", "||", "&")
+
+
+def wrapped_payloads(command):
+    """Text a wrapper hides from the command itself: the argument of each sh -c, bash -c,
+    zsh -c or eval, outer quotes dropped, and the text of an echo piped into sh or bash.
+    [] when shlex cannot read the command; never raises."""
+    if not isinstance(command, str) or not command:
+        return []
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return []
+    payloads = []
+    for i, token in enumerate(tokens):
+        name = token.rsplit("/", 1)[-1]
+        if name in WRAP_SHELLS and i + 2 < len(tokens) and tokens[i + 1] == "-c":
+            payloads.append(tokens[i + 2])
+        elif name == "eval" and i + 1 < len(tokens):
+            payloads.append(tokens[i + 1])
+    for i, token in enumerate(tokens):
+        # echo <text> | sh : the shell runs the text the echo carries
+        if token != "|" or i + 1 >= len(tokens) or tokens[i + 1].rsplit("/", 1)[-1] not in WRAP_SHELLS:
+            continue
+        start = i - 1
+        while start >= 0 and tokens[start] not in SHELL_SEPARATORS:
+            start -= 1
+        segment = tokens[start + 1:i]
+        if len(segment) > 1 and segment[0].rsplit("/", 1)[-1] == "echo":
+            payloads.append(" ".join(segment[1:]))
+    return payloads
+
+
+def gesture_in(command, depth=3):
+    """The gesture a command really runs, "" if none. A gesture hidden in the quoted text of
+    sh -c, bash -c, zsh -c, eval or an echo piped into sh is read in the wrapped text
+    (2026-12-08), three wrappings deep at most."""
     effective = effective_command(command)
     for pattern in GESTURES:
         match = re.search(pattern, effective)
         if match:
             return match.group(0)
+    if depth <= 0:
+        return ""
+    for payload in wrapped_payloads(command):
+        found = gesture_in(payload, depth - 1)
+        if found:
+            return found
     return ""
 
 
@@ -84,6 +128,30 @@ def title_of(command):
         if match.group(4) is not None:
             return match.group(4)
     return ""
+
+
+FIELD_ARG = re.compile(r'--(?:field|champ)\s+("([^"]*)"|\'([^\']*)\'|(\S+))')
+
+
+def entry_text(command):
+    """What a journal_add call actually writes as an entry: its title and its field values.
+    An entry settles only what THIS text names: when a journal call sits in a longer command,
+    the other pieces of that command are not named by the entry (2026-12-08)."""
+    if not isinstance(command, str):
+        return ""
+    parts = []
+    title = title_of(command)
+    if title:
+        parts.append(title)
+    import entry_scope  # the shell drops the backslash of \$ inside "..." (2026-12-03)
+    for match in FIELD_ARG.finditer(command):
+        if match.group(2) is not None:
+            parts.append(entry_scope.unescape_double_quoted(match.group(2)))
+        elif match.group(3) is not None:
+            parts.append(match.group(3))
+        elif match.group(4) is not None:
+            parts.append(match.group(4))
+    return " ".join(parts)
 
 
 def log_vaults(command, cwd=""):
@@ -169,6 +237,29 @@ def executed_commands(entries):
 WRITE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 PATH_RE = re.compile(r'"(file_path|notebook_path)"\s*:\s*"((?:[^"\\]|\\.)*)"')
 
+MCP_WRITE_WORDS = ("write", "edit", "create", "delete", "remove", "move", "rename", "push",
+                   "commit", "merge", "update", "upload", "publish", "apply", "insert", "patch")
+
+
+def mcp_gesture(tool):
+    """Gesture text of an MCP call that writes: "<server> <action>" read out of
+    mcp__<server>__<action> (e.g. "filesystem write_file"). "" for a tool that only reads,
+    for a sealwiki tool (its journal_add settles itself), and for a name that is not MCP."""
+    if not isinstance(tool, str) or not tool.startswith("mcp__") or "sealwiki" in tool:
+        return ""
+    rest = tool[len("mcp__"):]
+    if "__" not in rest:
+        return ""
+    server = rest[:rest.rindex("__")]
+    action = rest[rest.rindex("__") + 2:]
+    if not server or not action:
+        return ""
+    lowered = action.lower()
+    for word in MCP_WRITE_WORDS:
+        if word in lowered:
+            return server + " " + action
+    return ""
+
 
 def write_path(raw):
     """Path an Edit/Write call targets, read from the (possibly truncated) JSON input; "" if none."""
@@ -218,21 +309,43 @@ def write_display(path):
 
 
 def executed_calls(entries):
-    """In log order: (entry, "bash", command) and (entry, "write", absolute path) for finished calls."""
+    """In log order: (entry, "bash", command) and (entry, "write", absolute path) for finished calls.
+
+    A write made by a Bash command is reported BEFORE the command itself, so that a journal
+    entry written in that same command can settle a write it names (2026-12-08).
+    A finished MCP call that writes is a gesture too: ("bash", "<server> <action>")."""
     import call_outcome
     done = call_outcome.finished_ids(entries)
-    bash ={id(entry): command for entry, command in executed_commands(entries)}
+    bash = {id(entry): command for entry, command in executed_commands(entries)}
     for entry in entries:
         if id(entry) in bash:
-            yield entry, "bash", bash[id(entry)]
+            command = bash[id(entry)]
             import shell_writes  # a write made through the terminal is a write too (2026-12-03)
-            for path in shell_writes.terminal_writes(bash[id(entry)], entry.get("cwd", "")):
+            for path in shell_writes.terminal_writes(command, entry.get("cwd", "")):
                 yield entry, "write", path
-        elif entry.get("event") == "tool_before" and entry.get("tool") in WRITE_TOOLS and entry.get("id") in done:
-            cwd = entry.get("cwd", "")
-            path = write_path(entry.get("input", ""))
-            if counts_as_write(path, cwd):
-                yield entry, "write", os.path.normpath(os.path.join(cwd or "", path))
+            yield entry, "bash", command
+        elif entry.get("event") == "tool_before" and entry.get("id") in done:
+            tool = str(entry.get("tool", ""))
+            gesture = mcp_gesture(tool)
+            if gesture:
+                yield entry, "bash", gesture
+            elif tool in WRITE_TOOLS:
+                cwd = entry.get("cwd", "")
+                path = write_path(entry.get("input", ""))
+                if counts_as_write(path, cwd):
+                    yield entry, "write", os.path.normpath(os.path.join(cwd or "", path))
+
+
+def gesture_pieces(command):
+    """The pieces of a command that are not journal calls (cut on ; && || and newline).
+    [] when the command cannot be cut: the caller then judges the whole command."""
+    if not isinstance(command, str) or not command:
+        return []
+    try:
+        import shell_split
+        return [piece for piece in shell_split.split_segments(command) if not is_log_call(piece)]
+    except Exception:
+        return []
 
 
 def missing_log(entries, exempt=None, landed=None):
@@ -242,6 +355,8 @@ def missing_log(entries, exempt=None, landed=None):
     where since is the ts of the FIRST pending gesture. If landed returns True, the entry
     settles only what it names: the writes it names (entry_scope.settle) and the git gestures
     it names (entry_scope.names_gesture, 2026-12-08); every other gesture stays pending.
+    What the entry names is its own text -- title and field values -- never the command that
+    carried the call (2026-12-08). A finished MCP call that writes counts like a commit.
     Without landed, nothing is cleared.
     """
     # Build a map from tool_after id to response
@@ -251,6 +366,14 @@ def missing_log(entries, exempt=None, landed=None):
             after_id = entry.get("id")
             if after_id:
                 after_responses[after_id] = entry.get("response", "")
+
+    # the gesture texts the MCP write tools of this session produced (2026-12-08)
+    mcp_texts = set()
+    for entry in entries:
+        if entry.get("event") == "tool_before":
+            text = mcp_gesture(str(entry.get("tool", "")))
+            if text:
+                mcp_texts.add(text)
 
     pending = []  # in log order: ("git", gesture) or ("write", "") for the single write line
     pending_since = None  # ts of the first pending gesture
@@ -264,18 +387,30 @@ def missing_log(entries, exempt=None, landed=None):
             if pending_since is None:
                 pending_since = entry.get("ts")
             continue
-        if gesture_in(command) != "" and (exempt is None or exempt(command, entry) is False):
-            pending.append(("git", " ".join(command.split())[:120]))
+        gesture = gesture_in(command)
+        if gesture == "" and command in mcp_texts:
+            gesture = command  # an MCP tool that writes is a gesture, like a commit
+        if gesture != "" and (exempt is None or exempt(command, entry) is False):
+            # a command that carries a journal entry is judged on the piece that runs the gesture:
+            # the entry it carries never names that gesture by itself (2026-12-08)
+            text = command
+            if is_log_call(command):
+                for piece in gesture_pieces(command):
+                    if gesture_in(piece) != "":
+                        text = piece
+                        break
+            pending.append(("git", " ".join(text.split())[:120]))
             if pending_since is None:
                 pending_since = entry.get("ts")
         if is_log_call(command):
             if pending_since is not None and landed is not None:
                 if landed(command, entry, pending_since):
                     import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
-                    write_paths = entry_scope.settle(write_paths, command)
+                    named = entry_text(command)
+                    write_paths = entry_scope.settle(write_paths, named)
                     pending = [item for item in pending
                                if item[0] == "write"
-                               or not entry_scope.names_gesture(item[1], command)]
+                               or not entry_scope.names_gesture(item[1], named)]
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                     pending_since = pending_since if pending else None
@@ -316,6 +451,7 @@ NOTICE = (
     "          2026-09-19 a grep that named the log tool disarmed the guard: only a real call counts, never a mention.\n"
     "          2026-12-04 a write to a target built from a variable showed only \"<cible inconnue>\": the message now names the folder the entry must cite.\n"
     "          2026-12-04 --vault $PWD/vault stayed text and settled nothing: $PWD now equals the folder the command runs in (the hook cwd, moved by the cd that precede it).\n"
+    "          2026-12-08 a commit hidden in sh -c, bash -c, eval or an echo piped to sh was invisible, an MCP tool that writes was never a gesture, and a journal call sitting in a longer command settled everything around it: wrapped_payloads() reads the wrapped text, mcp_gesture() names the MCP write, and an entry settles only its own text (entry_text).\n"
 )
 
 
@@ -512,6 +648,95 @@ def _autotest():
         print("PASS 8 gesture_in git globals: expected " + repr(expected8) + " got " + repr(got8))
     else:
         print("FAIL 8 gesture_in git globals: expected " + repr(expected8) + " got " + repr(got8))
+        failures += 1
+
+    # Test 9: a gesture hidden in a wrapper is seen (2026-12-08)
+    expected9 = ["git commit", "git tag", "git commit", "", "", "git push"]
+    got9 = [
+        gesture_in("sh -c 'git commit -m x'"),
+        gesture_in("eval 'git tag v9'"),
+        gesture_in("echo 'git commit' | sh"),
+        gesture_in("echo 'git commit is fine'"),
+        gesture_in("bash -c 'ls'"),
+        gesture_in('sh -c \'bash -c "git push origin main"\''),
+    ]
+    if got9 == expected9:
+        print("PASS 9 gesture_in wrappers: expected " + repr(expected9) + " got " + repr(got9))
+    else:
+        print("FAIL 9 gesture_in wrappers: expected " + repr(expected9) + " got " + repr(got9))
+        failures += 1
+
+    # Test 9b: wrapped_payloads reads the wrapped text, and never raises on an unreadable command
+    expected9b = [["git commit -m x"], ["git commit"], [], ["echo secret > b.txt"], []]
+    got9b = [
+        wrapped_payloads("sh -c 'git commit -m x'"),
+        wrapped_payloads("echo 'git commit' | sh"),
+        wrapped_payloads("echo 'unterminated"),
+        wrapped_payloads("bash -c 'echo secret > b.txt'"),
+        wrapped_payloads(None),
+    ]
+    if got9b == expected9b:
+        print("PASS 9b wrapped_payloads: expected " + repr(expected9b) + " got " + repr(got9b))
+    else:
+        print("FAIL 9b wrapped_payloads: expected " + repr(expected9b) + " got " + repr(got9b))
+        failures += 1
+
+    # Test 10: entry_text is what the entry itself says: title and field values
+    expected10 = ["commit fix Decision=d", "t", "", "a b Decision=x=y"]
+    got10 = [
+        entry_text('python3 journal_add.py --vault /w/vault --title "commit fix" --field Decision=d'),
+        entry_text("python3 journal_add.py --title t"),
+        entry_text("ls -la"),
+        entry_text("python3 journal_add.py --title 'a b' --field 'Decision=x=y'"),
+    ]
+    if got10 == expected10:
+        print("PASS 10 entry_text: expected " + repr(expected10) + " got " + repr(got10))
+    else:
+        print("FAIL 10 entry_text: expected " + repr(expected10) + " got " + repr(got10))
+        failures += 1
+
+    # Test 11: a finished MCP call that writes is a gesture; a read tool or a sealwiki tool is not
+    def mcp_before(ident, tool, args):
+        return {"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "event": "tool_before", "tool": tool, "id": ident, "input": json.dumps(args)}
+
+    def mcp_after(ident):
+        return {"event": "tool_after", "tool": "mcp__filesystem__write_file", "id": ident}
+
+    WRITE_MCP = [mcp_before("m1", "mcp__filesystem__write_file", {"path": "/w/c.txt", "content": "c"}), mcp_after("m1")]
+    READ_MCP = [mcp_before("m2", "mcp__filesystem__read_file", {"path": "/w/c.txt"}), mcp_after("m2")]
+    SEALWIKI_MCP = [mcp_before("m3", "mcp__sealwiki__journal_add", {"vault": "/w/vault", "title": "t"}), mcp_after("m3")]
+    expected11 = [["filesystem write_file"], [], []]
+    got11 = [missing_log(WRITE_MCP), missing_log(READ_MCP), missing_log(SEALWIKI_MCP)]
+    if got11 == expected11:
+        print("PASS 11 missing_log MCP write tool: expected " + repr(expected11) + " got " + repr(got11))
+    else:
+        print("FAIL 11 missing_log MCP write tool: expected " + repr(expected11) + " got " + repr(got11))
+        failures += 1
+
+    # an entry naming the server settles the MCP gesture it names
+    LOG_MCP = 'python3 public/bin/journal_add.py --vault /w/vault --title "filesystem write settled" --field Decision=d'
+    MCP_THEN_LOG = WRITE_MCP + [before("m4", LOG_MCP), after("m4", LOG_SUCCESS)]
+    expected11b = []
+    got11b = missing_log(MCP_THEN_LOG, landed=landed_true)
+    if got11b == expected11b:
+        print("PASS 11b missing_log MCP settled: expected " + repr(expected11b) + " got " + repr(got11b))
+    else:
+        print("FAIL 11b missing_log MCP settled: expected " + repr(expected11b) + " got " + repr(got11b))
+        failures += 1
+
+    # Test 12: a journal call inside a longer command settles only what its entry names (2026-12-08)
+    MIXED_UNNAMED = 'git commit -m a; python3 public/bin/journal_add.py --vault /w/vault --title "note" --field Decision=nothing'
+    MIXED_NAMED = 'git commit -m a; python3 public/bin/journal_add.py --vault /w/vault --title "commit a" --field Decision=d'
+    expected12 = [["git commit -m a"], []]
+    got12 = [
+        missing_log([before("n1", MIXED_UNNAMED), after("n1", LOG_SUCCESS)], landed=landed_true),
+        missing_log([before("n2", MIXED_NAMED), after("n2", LOG_SUCCESS)], landed=landed_true),
+    ]
+    if got12 == expected12:
+        print("PASS 12 missing_log journal call inside a command: expected " + repr(expected12) + " got " + repr(got12))
+    else:
+        print("FAIL 12 missing_log journal call inside a command: expected " + repr(expected12) + " got " + repr(got12))
         failures += 1
 
     return 0 if failures == 0 else 1
