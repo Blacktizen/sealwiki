@@ -18,10 +18,12 @@ USAGE = 'usage: journal_add.py --vault DIR --title TITLE --field KEY=VALUE [--fi
 NOTICE = (
     "NAME      journal_add.py - appends one sealed entry to a vault's append-only log, after checking the existing chain.\n"
     "READS     --vault; the vault's log.md, found by name anywhere in the vault.\n"
-    "WRITES    one entry at the end of log.md; a broken chain is refused, nothing written; a subject that is already active, or a --remplace that names no entry, is refused on stderr, nothing written. Exit 0 appended, 2 usage, 3 no log.md, 4 chain broken, 5 subject refused.\n"
+    "WRITES    one entry at the end of log.md; a broken chain is refused, nothing written; a --when in the future or before the last entry is refused, nothing written; a subject that is already active, or a --remplace that names no entry, is refused on stderr, nothing written. Exit 0 appended, 2 usage, 3 no log.md, 4 chain broken, 5 subject refused, 6 date refused.\n"
     "EXAMPLE   python3 journal_add.py --vault ~/projects/demo/vault --title \"Parser fixed\" --field \"Decision=resolve pages by name\" --field \"Why=a moved page bricked the gate\"\n"
     "PITFALLS  2026-09-06 55 minutes and 5 commits went by without one log entry, then 8 entries were dumped in 3 minutes.\n"
-    "          An entry is one command, written right after the gesture; the chain shows when an older one was touched."
+    "          An entry is one command, written right after the gesture; the chain shows when an older one was touched.\n"
+    "          2026-12-08 an entry was written before the chain was checked, so a bad entry bricked the log.\n"
+    "          The full text (log + entry) is now verified before writing, and the write is synced to disk."
 )
 
 
@@ -37,13 +39,53 @@ def vault_files(vault):
     return sorted(files)
 
 
-def append_locked(vault, *args, **kwargs):
-    """append() with one writer at a time per vault: two concurrent appends forked the chain (2026-12-03)."""
+DATE_FORMAT = "%Y-%m-%d %H:%M"
+
+
+def vault_lock(vault):
+    """One writer at a time per vault: two concurrent appends forked the chain (2026-12-03).
+    Returns the locked file handle; the caller closes it."""
     import fcntl, hashlib
     name = "sealwiki-" + hashlib.sha256(os.path.realpath(vault).encode("utf-8")).hexdigest()[:16] + ".lock"
-    with open(os.path.join(tempfile.gettempdir(), name), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    lock = open(os.path.join(tempfile.gettempdir(), name), "a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
+def append_locked(vault, *args, **kwargs):
+    """append() with one writer at a time per vault: two concurrent appends forked the chain (2026-12-03)."""
+    lock = vault_lock(vault)
+    try:
         return append(vault, *args, **kwargs)
+    finally:
+        lock.close()
+
+
+def _last_entry_time(text):
+    """datetime of the last entry's stamp in a log text; None if there is none or it does not parse."""
+    last = None
+    for line in text.split("\n"):
+        if line.startswith("## [") and "] " in line:
+            try:
+                last = datetime.datetime.strptime(line[4:line.index("]")], DATE_FORMAT)
+            except ValueError:
+                last = None
+    return last
+
+
+def _check_date(when, text):
+    """--when must be a real date, at most 5 minutes in the future, and not before the last entry.
+    Returns (0, "") or (6, message)."""
+    try:
+        when_dt = datetime.datetime.strptime(when, DATE_FORMAT)
+    except ValueError:
+        return (6, "REFUSED date not in the format YYYY-MM-DD HH:MM: " + when + ": nothing written")
+    if when_dt > datetime.datetime.now() + datetime.timedelta(minutes=5):
+        return (6, "REFUSED date in the future: " + when + ": nothing written")
+    last = _last_entry_time(text)
+    if last is not None and when_dt < last:
+        return (6, "REFUSED date before the last entry: " + when + ": nothing written")
+    return (0, "")
 
 
 def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
@@ -57,6 +99,9 @@ def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
     ok, n, bad, reason = chain_rules.verify(text)
     if not ok:
         return (4, "REFUSED log chain broken: " + reason + ": nothing written")
+    code, msg = _check_date(when, text)
+    if code != 0:
+        return (code, msg)
     if remplace is not None and remplace not in subject_rules.titles(text):
         return (5, "REFUS : --remplace introuvable : " + remplace)
     if sujet is not None:
@@ -69,13 +114,15 @@ def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
             fields.append((key, value))
     entry = chain_rules.render(chain_rules.last_hash(text), when, title, fields)
     sep = "\n" if text.endswith("\n") else "\n\n"
+    # 2026-12-08: the whole text (log + new entry) is verified BEFORE writing —
+    # an entry that would break the chain is refused and nothing is written.
+    ok2, _, _, reason2 = chain_rules.verify(text + sep + entry)
+    if not ok2:
+        return (4, "REFUSED entry would break the chain: " + reason2 + ": nothing written")
     with open(path, "a", encoding="utf-8") as f:
         f.write(sep + entry)
-    with open(path, "r", encoding="utf-8") as f:
-        new_text = f.read()
-    ok2, _, _, reason2 = chain_rules.verify(new_text)
-    if not ok2:
-        return (4, "REFUSED log chain broken after append: " + reason2)
+        f.flush()
+        os.fsync(f.fileno())
     return (0, "APPENDED entry " + str(n) + " to " + rel)
 
 
@@ -277,6 +324,42 @@ def _autotest():
         exp7 = (p7a.returncode == 0 and p7b.returncode == 5 and before7 == after7
                 and "REFUS : sujet déjà actif : port (port) ; ajoute --remplace" in p7b.stderr)
         results.append((7, exp7, (p7a.returncode, p7b.returncode, before7 == after7, p7b.stderr.strip())))
+
+        # --- Proof 8 --- an entry holding a fake seal line is refused, log byte-identical
+        V8 = os.path.join(tmp, "v8")
+        os.makedirs(V8, exist_ok=True)
+        make(V8)
+        with open(os.path.join(V8, "log.md"), "rb") as f:
+            before8 = f.read()
+        r8 = append(V8, "2026-09-26 14:00", "t", [("Decision", "a\n<!-- chain seq=7 prev=x hash=y -->")])
+        with open(os.path.join(V8, "log.md"), "rb") as f:
+            after8 = f.read()
+        exp8 = (r8[0] == 4 and before8 == after8 and "REFUSED entry would break the chain" in r8[1])
+        results.append((8, exp8, (r8, before8 == after8)))
+
+        # --- Proof 9 --- --when in the future is refused, nothing written
+        V9 = os.path.join(tmp, "v9")
+        os.makedirs(V9, exist_ok=True)
+        make(V9)
+        r9 = append(V9, "2099-01-01 00:00", "t", [("Decision", "a")])
+        with open(os.path.join(V9, "log.md"), "r", encoding="utf-8") as f:
+            c9 = f.read()
+        exp9 = (r9 == (6, "REFUSED date in the future: 2099-01-01 00:00: nothing written")
+                and "2099-01-01 00:00" not in c9)
+        results.append((9, exp9, (r9, "2099-01-01 00:00" not in c9)))
+
+        # --- Proof 10 --- --when before the last entry is refused, nothing written
+        V10 = os.path.join(tmp, "v10")
+        os.makedirs(V10, exist_ok=True)
+        make(V10)
+        r10a = append(V10, "2026-09-26 10:00", "fix", [("Decision", "a")])
+        r10b = append(V10, "2026-09-26 09:00", "back", [("Decision", "b")])
+        with open(os.path.join(V10, "log.md"), "r", encoding="utf-8") as f:
+            c10 = f.read()
+        exp10 = (r10a[0] == 0
+                 and r10b == (6, "REFUSED date before the last entry: 2026-09-26 09:00: nothing written")
+                 and "back" not in c10)
+        results.append((10, exp10, (r10a, r10b, "back" not in c10)))
     finally:
         shutil.rmtree(tmp)
 

@@ -12,6 +12,9 @@ import history_seal
 
 GENESIS = "0" * 64
 SEAL = re.compile(r"^<!-- chain prev=([0-9a-f]{64}) hash=([0-9a-f]{64}) -->$")
+# 2026-12-08: a line that starts like a seal but is not one (a field value holding
+# "<!-- chain seq=7 prev=x hash=y -->") must break the chain, not pass as body.
+FAKE = re.compile(r"^<!-- chain ")
 
 
 def entry_hash(prev, body):
@@ -62,6 +65,15 @@ def verify(text):
         return (False, 0, 0, err)
     ents = entries(tail)
     n = len(ents)
+    # a line imitating a seal breaks the log even when every hash still matches
+    k = -1
+    for line in tail.split("\n"):
+        if line.startswith("## ["):
+            k += 1
+        elif FAKE.match(line) and not SEAL.fullmatch(line):
+            if k >= 0:
+                return (False, n, k, "entry " + str(k) + " holds a fake seal line")
+            return (False, n, 0, "the log holds a fake seal line")
     expected = genesis
     for i, e in enumerate(ents):
         if e["hash"] is None:

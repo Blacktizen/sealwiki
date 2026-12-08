@@ -20,13 +20,13 @@ HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 VERSION = "0.3.1"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
-CORE_NAMES = ("doctor", "init", "check", "close", "seal-history", "version", "modules")
+CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
 
 NO_PROJECT = ("sealwiki : le dossier %s n'appartient à aucun projet connu (aucun vault trouvé). "
               "Avant tout autre geste, demande à l'utilisateur : « nouveau projet ou existant ? ». "
               "Nouveau : python3 %s --root %s --name <nom>. "
               "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] | version | modules | --notice | --autotest"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] | version | modules | --notice | --autotest"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints six VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture, garde-fous.\n"
@@ -408,6 +408,52 @@ def _parse_project_name(argv):
     return project, name
 
 
+def _repair(project):
+    """Remove the torn end of a log.md (a crash mid-write), saved to .sealwiki/repair-*.txt.
+    The kept text is verified before anything is written; a break deeper in the chain is refused."""
+    import chain_rules, history_seal, datetime, journal_add
+    root, vault, has_log = _locate(project)
+    if not has_log:
+        sys.stderr.write("REPAIR REFUSED: no log.md in the project vault\n")
+        return 3
+    log_path = os.path.join(vault, "log.md")
+    lock = journal_add.vault_lock(vault)  # one writer at a time per vault, like journal_add
+    try:
+        with open(log_path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+        if chain_rules.verify(text)[0]:
+            print("REPAIR: nothing to repair")
+            return 0
+        lines = text.split("\n")
+        cut, kept = None, None
+        for i in range(len(lines) - 1, -1, -1):
+            if chain_rules.SEAL.fullmatch(lines[i]) or history_seal.MARKER.fullmatch(lines[i]):
+                candidate = "\n".join(lines[:i + 1]) + "\n"
+                if chain_rules.verify(candidate)[0]:
+                    cut, kept = i, candidate
+                    break
+        if cut is None:
+            sys.stderr.write("REPAIR REFUSED: the chain is broken before the last entry\n")
+            return 4
+        torn = "\n".join(lines[cut + 1:])
+        repair_dir = os.path.join(root, ".sealwiki")
+        os.makedirs(repair_dir, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        repair_path = os.path.join(repair_dir, "repair-" + stamp + ".txt")
+        with open(repair_path, "w", encoding="utf-8") as handle:
+            handle.write(torn)
+            handle.flush()
+            os.fsync(handle.fileno())
+        with open(log_path, "w", encoding="utf-8") as handle:
+            handle.write(kept)
+            handle.flush()
+            os.fsync(handle.fileno())
+        print("REPAIRED: torn end removed, saved to " + repair_path)
+        return 0
+    finally:
+        lock.close()
+
+
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
@@ -450,6 +496,16 @@ def main(argv=None):
         code, lines = init_cmd.check(project)
         print("\n".join(lines))
         return code
+    if argv and argv[0] == "repair":
+        rest = argv[1:]
+        if rest == []:
+            project = os.path.abspath(os.getcwd())
+        elif len(rest) == 2 and rest[0] == "--project":
+            project = os.path.abspath(rest[1])
+        else:
+            sys.stderr.write(USAGE_MSG + "\n")
+            return 2
+        return _repair(project)
     if len(argv) == 2 and argv[0] == "seal-history":
         import history_seal
         code, msg = history_seal.seal_file(argv[1])
@@ -504,7 +560,7 @@ def main(argv=None):
 
 
 def _run_autotest():
-    """Fifteen proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
+    """Sixteen proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
     SETTINGS_PLUGIN = '{"enabledPlugins": {"sealwiki@sealwiki": true}}'
     # installed from this very source folder, so the install_check line is VERT (2026-12-03)
     INSTALLED_PLUGINS = json.dumps({"version": 2, "plugins": {"sealwiki@sealwiki": [
@@ -715,6 +771,26 @@ def _run_autotest():
         ok15 = r.returncode == 3 and "aucun vault" in r.stdout
         report(15, ok15, "code 3 avec 'aucun vault'",
                "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
+
+        # 16: a torn last entry is removed by repair, saved to .sealwiki/repair-*.txt, check passes after.
+        import glob
+        proj16 = os.path.join(tmp, "PROJ16")
+        subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj16, "--name", "demo16"],
+                       capture_output=True, text=True, env=env, cwd=tmp)
+        with open(os.path.join(proj16, "vault", "log.md"), "a", encoding="utf-8") as handle:
+            handle.write("\n## [2026-12-08 01:00] half writ")
+        r = run(["repair", "--project", proj16])
+        r2 = run(["check", "--project", proj16])
+        saved16 = glob.glob(os.path.join(proj16, ".sealwiki", "repair-*.txt"))
+        torn16 = ""
+        if len(saved16) == 1:
+            with open(saved16[0], "r", encoding="utf-8") as handle:
+                torn16 = handle.read()
+        ok16 = (r.returncode == 0 and "REPAIRED" in r.stdout and r2.returncode == 0
+                and len(saved16) == 1 and "half writ" in torn16)
+        report(16, ok16, "repair code 0 'REPAIRED' ; check code 0 ; un repair-*.txt contenant 'half writ'",
+               "repair=" + str(r.returncode) + " check=" + str(r2.returncode)
+               + " saved=" + str(saved16) + " torn=" + repr(torn16))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return 0 if failures == 0 else 1
