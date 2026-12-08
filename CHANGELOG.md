@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.5 — 2026-12-08
+
+- Each gesture is settled only by its own name: a commit by its full message or SHA, a file by its exact name, an MCP call by its arguments; a word shared by two gestures settles neither (bench case `y`).
+- Commits, tags and merges made by a script are seen: HEAD and refs are compared around each command (case `z`).
+- A missing or expired snapshot makes the command one to note, never a silent pass (case `aa`).
+- Fewer false stops: read-only SQL, tool names such as `compute`, a nested project with its own vault (case `ab`).
+- More natural decisions are kept ("let's do it" in French forms); quotes in backticks are citations; the end of a long prompt is read (case `ac`).
+- Files ignored by git are watched at the root and in `config/` (case `ad`).
+
 ## 0.4.4 — 2026-12-08
 
 - A call refused by a guard never ran: it is not a gesture, and its snapshot is removed (bench case `x`).

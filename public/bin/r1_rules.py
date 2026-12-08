@@ -276,12 +276,30 @@ MCP_WRITE_WORDS = ("write", "edit", "create", "delete", "remove", "move", "renam
 MCP_READ_PREFIXES = ("get", "list", "read", "search", "find", "fetch", "query", "describe",
                      "show", "view")
 
+# 2026-12-08 lot 13: a mutating verb is read as a WHOLE WORD of the action name -- words are
+# cut on "_", "-" and a case change -- never as a substring: "compute_stats" holds "put"
+# inside "compute" and is not a gesture.
+MCP_WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+")
 
-MCP_TARGET_KEYS = ("path", "file_path", "file", "name", "id")
+# A SQL call that only reads is not a gesture (2026-12-08, lot 13). The statement is judged
+# after quoted text and comments are removed: its first word must be a read head and no whole
+# word of it may be a SQL write verb.
+SQL_READ_HEADS = ("select", "with", "explain", "show", "values", "describe", "desc")
+SQL_WRITE_WORDS = ("insert", "update", "delete", "drop", "create", "alter", "truncate",
+                   "merge", "upsert", "grant", "revoke", "replace", "vacuum", "refresh",
+                   "copy", "call", "execute", "exec", "commit", "rollback", "savepoint",
+                   "begin", "set", "lock", "into", "load", "restore", "attach", "detach")
+# The action words that mean "run this SQL": only such a call is judged by its statement.
+SQL_EXEC_WORDS = ("sql", "query", "statement", "execute", "exec", "run")
+
+
+# 2026-12-08 lot 10 : the query of an MCP call is its target too — two execute_sql calls
+# with two different queries are two gestures, each settled by its own arguments.
+MCP_TARGET_KEYS = ("path", "file_path", "file", "name", "id", "query")
 
 
 def mcp_target(entry):
-    """Target an MCP call names: the value of its path/file_path/file/name/id key,
+    """Target an MCP call names: the value of its path/file_path/file/name/id/query key,
     the basename for a path. "" when the entry has none or is not a dict."""
     if not isinstance(entry, dict):
         return ""
@@ -302,38 +320,103 @@ def mcp_target(entry):
     return ""
 
 
+def _mcp_action_words(tool):
+    """(server, action, whole lowercased words of the action) for a tool named
+    mcp__<server>__<action>; None for a name that is not an MCP tool, is a sealwiki tool, or
+    belongs to one of the app's own servers (2026-12-08)."""
+    if not isinstance(tool, str) or not tool.startswith("mcp__") or "sealwiki" in tool:
+        return None
+    rest = tool[len("mcp__"):]
+    if "__" not in rest:
+        return None
+    server = rest[:rest.rindex("__")]
+    action = rest[rest.rindex("__") + 2:]
+    if not server or not action:
+        return None
+    if server.startswith("ccd_") or server.startswith("Claude_"):
+        # the app's own tools (turn, plan, browser UI) are not writes (2026-12-08)
+        return None
+    return server, action, [w.lower() for w in MCP_WORD_RE.findall(action)]
+
+
+def sql_read_only(text):
+    """True when a SQL statement only reads (2026-12-08, lot 13): after quoted text and
+    comments are removed, its first word is a read head (select, with...select, explain,
+    show, values, describe) and no whole word of it is a SQL write verb."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    cleaned = re.sub(r"'(?:[^']|'')*'", " ", text)
+    cleaned = re.sub(r'"(?:[^"]|"")*"', " ", cleaned)
+    cleaned = re.sub(r"`[^`]*`", " ", cleaned)
+    cleaned = re.sub(r"/\*.*?\*/", " ", cleaned, flags=re.S)
+    cleaned = re.sub(r"--[^\n]*", " ", cleaned)
+    words = re.findall(r"[a-z_]+", cleaned.lower())
+    if not words or words[0] not in SQL_READ_HEADS:
+        return False
+    return not any(word in SQL_WRITE_WORDS for word in words)
+
+
+def mcp_read_only(entry):
+    """True when an MCP call's payload names a SQL statement that only reads: the value of its
+    query/sql/statement key is read-only SQL (2026-12-08, lot 13)."""
+    if not isinstance(entry, dict):
+        return False
+    try:
+        payload = json.loads(entry.get("input", ""))
+    except (json.JSONDecodeError, TypeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    for key in ("query", "sql", "statement"):
+        value = payload.get(key)
+        if isinstance(value, str) and sql_read_only(value):
+            return True
+    return False
+
+
+def mcp_read_only_call(entry):
+    """True when a finished MCP call only reads: its action name is a SQL executor (one whole
+    word is sql, query, statement, execute, exec or run) and its payload is a read-only SQL
+    statement (2026-12-08, lot 13). Such a call is not a gesture."""
+    if not isinstance(entry, dict):
+        return False
+    parts = _mcp_action_words(str(entry.get("tool", "")))
+    if parts is None:
+        return False
+    if not any(word in SQL_EXEC_WORDS for word in parts[2]):
+        return False
+    return mcp_read_only(entry)
+
+
 def mcp_gesture(tool, entry=None):
     """Gesture text of an MCP call that writes: "<server> <action>" read out of
     mcp__<server>__<action> (e.g. "filesystem write_file"). "" for a tool that only reads,
     for a sealwiki tool (its journal_add settles itself), and for a name that is not MCP.
     With `entry`, the call's target joins the text ("filesystem write_file two.txt",
     2026-12-08 lot 1): two write_file calls on different files are two gestures.
-    An action that starts with a read word ("get_settings", "list_runs") is not a gesture,
-    even when a write word sits inside it (2026-12-08, 0.4.2 lot 4)."""
-    if not isinstance(tool, str) or not tool.startswith("mcp__") or "sealwiki" in tool:
+    A mutating verb counts as a whole word of the action name -- cut on "_", "-" and a case
+    change -- never as a substring: "compute_stats" holds "put" inside "compute" and is not a
+    gesture (2026-12-08, lot 13). An action whose first whole word only reads ("get_settings",
+    "list_runs") is not a gesture either (2026-12-08, 0.4.2 lot 4), and neither is a SQL call
+    whose statement only reads (2026-12-08, lot 13)."""
+    parts = _mcp_action_words(tool)
+    if parts is None:
         return ""
-    rest = tool[len("mcp__"):]
-    if "__" not in rest:
+    server, action, words = parts
+    if words and words[0] in MCP_READ_PREFIXES:
+        # an action whose first whole word only reads is not a gesture (2026-12-08, lot 4)
         return ""
-    server = rest[:rest.rindex("__")]
-    action = rest[rest.rindex("__") + 2:]
-    if not server or not action:
+    if not any(word in MCP_WRITE_WORDS for word in words):
+        # no whole word of the action is a mutating verb: not a gesture (2026-12-08, lot 13)
         return ""
-    if server.startswith("ccd_") or server.startswith("Claude_"):
-        # the app's own tools (turn, plan, browser UI) are not writes (2026-12-08)
+    if entry is not None and mcp_read_only_call(entry):
+        # a SQL call whose statement only reads is not a gesture (2026-12-08, lot 13)
         return ""
-    lowered = action.lower()
-    if lowered.startswith(MCP_READ_PREFIXES):
-        # an action that only reads is not a gesture (2026-12-08, 0.4.2 lot 4)
-        return ""
-    for word in MCP_WRITE_WORDS:
-        if word in lowered:
-            gesture = server + " " + action
-            target = mcp_target(entry) if entry is not None else ""
-            if target:
-                gesture += " " + target
-            return gesture
-    return ""
+    gesture = server + " " + action
+    target = mcp_target(entry) if entry is not None else ""
+    if target:
+        gesture += " " + target
+    return gesture
 
 
 def write_path(raw):
@@ -403,6 +486,95 @@ def snapshot_writes(entries):
     return found
 
 
+def snapshot_refs(entries):
+    """{tool_use_id: [gesture texts]}: what HEAD and the refs did inside each finished Bash call
+    (session_log + snap_writes, 2026-12-08, lot 11). A commit, a merge or a tag made by a script
+    run by its name is in none of the command words: only the two snapshots of the call see it."""
+    found = {}
+    for entry in entries:
+        if entry.get("event") != "tool_after":
+            continue
+        call_id = entry.get("id")
+        refs = entry.get("snap_refs")
+        if not call_id or not isinstance(refs, list):
+            continue
+        kept = [text for text in refs if isinstance(text, str) and text]
+        if kept:
+            found[call_id] = kept
+    return found
+
+
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def reads_only(command):
+    """True when every piece of the command is a plain reader under the rules that already exist
+    (journal_guard._strict_reader: ls, cat, grep, sed -n, find without -delete, git status, ...).
+    A command is cut on ; && || and newline (shell_split); a piece that only moves the shell to
+    another folder (cd) is judged on nothing, and a leading assignment (FOO=1 ls) is judged on its
+    reader. A command that cannot be cut is judged whole. A piece that cannot be read as a reader,
+    or a command with no piece at all, is not read-only (2026-12-08, 0.4.2 lot 12)."""
+    if not isinstance(command, str) or not command.strip():
+        return False
+    try:
+        import shell_split
+        pieces = shell_split.split_segments(command)
+    except Exception:
+        pieces = []
+    if not pieces:
+        pieces = [command]
+    judged = False
+    for piece in pieces:
+        try:
+            tokens = shlex.split(piece)
+        except ValueError:
+            tokens = piece.split()
+        while tokens and ASSIGNMENT.match(tokens[0]):
+            tokens = tokens[1:]
+        if not tokens:
+            continue
+        if os.path.basename(tokens[0]) == "cd":
+            continue  # a one-shot shell moves its own folder, nothing else
+        judged = True
+        try:
+            import journal_guard
+            if not journal_guard._strict_reader(os.path.basename(tokens[0]), tokens[1:]):
+                return False
+        except Exception:
+            return False
+    return judged
+
+
+def opaque_call(entry, command, snap):
+    """A finished Bash call that nothing framed and nothing else saw (2026-12-08, 0.4.2 lot 12).
+
+    True when: the call is not a key of snapshot_writes (its two instantanes are missing, unreadable
+    or too late -- the delay is over, the project is too big, the snapshot file is gone), the command
+    names no write and carries no journal entry, the folder it ran in belongs to a project that has a
+    vault AND holds a git repository (a folder without git has no instantane to miss: it stays a
+    silence, as before), and the existing rules do not read the command as read-only.
+    Such a command is opaque: it is noted by its own name, never by a silence."""
+    if not isinstance(command, str) or not command.strip():
+        return False
+    if entry.get("id") in snap:
+        return False  # the two snapshots ran: they saw what the call changed
+    if is_log_call(command):
+        return False  # a call that carries a journal entry is not a gesture
+    cwd = entry.get("cwd", "")
+    root = project_root(cwd)
+    if not root or not os.path.exists(os.path.join(root, ".git")):
+        return False
+    if reads_only(command):
+        return False
+    try:
+        import shell_writes
+        if shell_writes.terminal_writes(command, cwd):
+            return False  # the command text already names what it wrote
+    except Exception:
+        return False
+    return True
+
+
 def executed_calls(entries):
     """In log order: (entry, "bash", command) and (entry, "write", absolute path) for finished calls.
 
@@ -436,7 +608,7 @@ def executed_calls(entries):
             yield entry, "bash", command
         elif entry.get("event") == "tool_before" and entry.get("id") in done:
             tool = str(entry.get("tool", ""))
-            gesture = mcp_gesture(tool)
+            gesture = "" if mcp_read_only_call(entry) else mcp_gesture(tool)
             if gesture:
                 yield entry, "bash", gesture
             elif tool in WRITE_TOOLS:
@@ -467,11 +639,15 @@ def gesture_pieces(command):
 # Apostrophes are ASCII 39 and may also be a space or nothing ("j'ai", "j ai", "jai").
 DECISION_MARKERS = [
     r"je valide",
+    r"on valide",
     "j[' ]?ai d[e\\u00e9]cid[e\\u00e9]",
     "c[' ]?est d[e\\u00e9]cid[e\\u00e9]",
+    "c[' ]?est parti",
     "on d[e\\u00e9]cid[e\\u00e9]",
     "je d[e\\u00e9]cid[e\\u00e9]",
     r"on part sur",
+    r"faisons[- ]le",
+    r"allons[- ]y",
     r"on garde",
     r"on abandonne",
     r"on retient",
@@ -498,9 +674,14 @@ DECISION_MARKERS = [
 ]
 DECISION_RE = re.compile(r"(?<!\w)(?:" + "|".join(DECISION_MARKERS) + r")(?![\w-])", re.IGNORECASE)  # whole words: "son garde-fou" is not "on garde"
 
-# What is cited between angle quotes (chr(171)/chr(187)) or straight quotes "..." is not said
-# by the user (2026-12-08, lot 2). The angle quotes are built with chr(): the source stays ASCII.
-QUOTE_SPANS = re.compile(chr(171) + "[^" + chr(187) + "]*" + chr(187) + "|\"[^\"]*\"")
+# What is cited between angle quotes (chr(171)/chr(187)), straight quotes "...", backticks `...`
+# or typographic quotes (chr(8216)/chr(8217), chr(8220)/chr(8221)) is not said by the user
+# (2026-12-08, lot 2; backticks and typographic quotes: lot 14). The quotes are built with chr():
+# the source stays ASCII.
+QUOTE_SPANS = re.compile(chr(171) + "[^" + chr(187) + "]*" + chr(187) + "|\"[^\"]*\""
+                         + "|`[^`]*`"
+                         + "|" + chr(8216) + "[^" + chr(8217) + "]*" + chr(8217)
+                         + "|" + chr(8220) + "[^" + chr(8221) + "]*" + chr(8221))
 SENTENCE_BREAKS = ".!?"
 
 # Words that never settle a said decision: the words making up the markers and common words
@@ -516,7 +697,13 @@ STOP_WORDS = {
     "veux", "jamais", "maintenant", "partir",
     "choisis", "prends", "prend", "prefere", "finalement",
     "pick", "choose", "never", "again", "always",
+    "faisons", "allons", "parti",  # words of the lot 14 markers
 }
+# A sentence reporting what someone else wrote is not a decision said by the user (2026-12-08,
+# lot 14): a long prompt is read whole, its reported sentences are skipped.
+REPORTED_SPEECH = ("l'utilisateur " + ACCENT_E + "crit", "il a " + ACCENT_E + "crit",
+                   "elle a " + ACCENT_E + "crit", "l'auteur " + ACCENT_E + "crit",
+                   "the user writes", "the user wrote", "someone writes", "someone wrote")
 WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 
@@ -556,11 +743,12 @@ def said_decision(text):
     """A decision said in the conversation: the sentence holding the first decision marker in
     the user's own words (a 60-character window, cut on word bounds, when the sentence is
     longer), "" if none (2026-12-08, lot 2). A pasted instruction (first non-empty line starts
-    with NATURE:) returns ""; quoted lines (starting with >) are ignored; a prompt longer than
-    1500 characters is pasted text, only its first 300 characters are read; what sits between
-    angle quotes or "..." is cited, not said; a sentence starting with "si "/"if " is a
-    conditional and a sentence containing "je veux que tu"/"i want you to" is a request:
-    neither is a decision."""
+    with NATURE:) returns ""; quoted lines (starting with >) are ignored; what sits between
+    angle quotes, "...", backticks or typographic quotes is cited, not said; a long prompt is
+    read whole (2026-12-08, lot 14), but a sentence reporting what someone else wrote
+    ("l'utilisateur ecrit", "il a ecrit", "the user writes"...) is reported speech, not a
+    decision said by the user; a sentence starting with "si "/"if " is a conditional and a
+    sentence containing "je veux que tu"/"i want you to" is a request: neither is a decision."""
     if not isinstance(text, str) or not text:
         return ""
     for line in text.splitlines():
@@ -570,8 +758,6 @@ def said_decision(text):
             break
     kept = [line for line in text.splitlines() if not line.strip().startswith(">")]
     body = " ".join(" ".join(kept).split())
-    if len(body) > 1500:
-        body = body[:300]  # pasted text: only its first 300 characters are read
     body = " ".join(QUOTE_SPANS.sub(" ", body).split())
     for match in DECISION_RE.finditer(body):
         lo, hi = _sentence_bounds(body, match.start())
@@ -581,6 +767,8 @@ def said_decision(text):
             continue  # a conditional is not a decision
         if "je veux que tu" in lowered or "i want you to" in lowered:
             continue  # a request addressed to the agent is not a decision
+        if any(phrase in lowered for phrase in REPORTED_SPEECH):
+            continue  # reported speech: someone else wrote it, not a decision said here (lot 14)
         if len(sentence) <= 60:
             return sentence  # the whole sentence, no letter lost
         start = max(lo, match.start() - 30)
@@ -622,8 +810,17 @@ def missing_log(entries, exempt=None, landed=None):
     where since is the ts of the FIRST pending gesture. If landed returns True, the entry
     settles only what it names: the writes it names (entry_scope.settle) and the git gestures
     it names (entry_scope.names_gesture, 2026-12-08); every other gesture stays pending.
+    A distinctive word shared by two distinct pending gestures settles neither alone, and an
+    MCP call is named by its full target -- query included (2026-12-08, lot 10).
     What the entry names is its own text -- title and field values -- never the command that
     carried the call (2026-12-08). A finished MCP call that writes counts like a commit.
+    A finished Bash call whose text names no git gesture but whose two snapshots saw HEAD or a
+    ref move (snapshot_refs, 2026-12-08, lot 11) is a pending git gesture too: a commit, a merge
+    or a tag made by a script run by its name.
+    A finished Bash call that was never framed by its two snapshots and that nothing else saw
+    (opaque_call, 2026-12-08, 0.4.2 lot 12) is a pending git gesture too, named by the command
+    itself -- never a silence. A command the existing rules read as read-only (reads_only: ls,
+    cat, grep, git status, ...) and a folder that holds no git stay untouched.
     A decision said in a prompt event (said_decision) is a pending gesture too: it is settled
     only by an accepted entry that lands after it and whose text names at least one
     distinctive word of the decision sentence (2026-12-08, lot 2).
@@ -646,7 +843,8 @@ def missing_log(entries, exempt=None, landed=None):
     mcp_targeted = {}
     for entry in entries:
         if entry.get("event") == "tool_before":
-            text = mcp_gesture(str(entry.get("tool", "")))
+            # a SQL call whose statement only reads never joins the pending gestures (lot 13)
+            text = "" if mcp_read_only_call(entry) else mcp_gesture(str(entry.get("tool", "")))
             if text:
                 mcp_texts.add(text)
                 mcp_counts[text] = mcp_counts.get(text, 0) + 1
@@ -654,9 +852,18 @@ def missing_log(entries, exempt=None, landed=None):
                 if targeted != text:
                     mcp_targeted[id(entry)] = targeted
 
+    # what the snapshots of each finished Bash call saw HEAD and the refs do (lot 11):
+    # a script run by its name commits, merges or tags without a git word in the command
+    snaprefs = snapshot_refs(entries)
+    # what the snapshots of each finished Bash call saw on the disk (lot 12): membership in this
+    # dict is what says the call WAS framed -- a call that was never framed is judged by its name
+    snap = snapshot_writes(entries)
+
     pending = []  # in log order: ("git", gesture), ("write", "") for the single write line, ("said", excerpt)
     pending_since = None  # ts of the first pending gesture
     write_paths = []
+    pending_extra = {}  # 2026-12-08 lot 10: pending MCP text -> [its full target], the word
+    # that names this call alone (query included) when its other words are shared with another call
     for entry, kind, command in log_order_calls(entries):
         if kind == "said":
             pending.append(("said", command))
@@ -677,9 +884,14 @@ def missing_log(entries, exempt=None, landed=None):
             gesture = command  # an MCP tool that writes is a gesture, like a commit
             if mcp_counts.get(command, 0) > 1:
                 # the same tool+action ran on several targets: the pending text carries
-                # this call's target, so one entry cannot settle them all (lot 1)
+                # this call's target, so one entry cannot settle them all (lot 1).
+                # 2026-12-08 lot 10: the full target (query included) is kept as the extra
+                # word that names this call alone.
                 gesture = mcp_targeted.get(id(entry), command)
                 text = gesture
+                target = mcp_target(entry)
+                if target:
+                    pending_extra[gesture_text(text)] = [target.lower()]
         if gesture != "" and (exempt is None or exempt(command, entry) is False):
             # a command that carries a journal entry is judged on the piece that runs the gesture:
             # the entry it carries never names that gesture by itself (2026-12-08)
@@ -691,18 +903,47 @@ def missing_log(entries, exempt=None, landed=None):
             pending.append(("git", gesture_text(text)))
             if pending_since is None:
                 pending_since = entry.get("ts")
+        if gesture == "" and command not in mcp_texts:
+            # no git word in the command, but the two snapshots of the call saw HEAD or a ref
+            # move: a commit, a merge or a tag made by a script run by its name (2026-12-08, lot 11)
+            ref_texts = snaprefs.get(entry.get("id"), ())
+            for ref_text in ref_texts:
+                pending.append(("git", ref_text))
+                if pending_since is None:
+                    pending_since = entry.get("ts")
+            if not ref_texts and opaque_call(entry, command, snap):
+                # the call was never framed by its two snapshots -- too slow, too big, the instantane
+                # gone or unreadable -- and nothing else saw what it did: the command is opaque and
+                # is noted by its own name, never by a silence (2026-12-08, 0.4.2 lot 12)
+                pending.append(("git", gesture_text(command)))
+                if pending_since is None:
+                    pending_since = entry.get("ts")
         if is_log_call(command):
             if pending_since is not None and landed is not None:
                 if landed(command, entry, pending_since):
                     import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
                     named = entry_text(command)
                     write_paths = entry_scope.settle(write_paths, named)
+                    # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
+                    # pending gestures settles neither of them alone (an entry saying
+                    # "auth alpha committed" must not settle the commit auth beta either).
+                    # Identical pending texts stay settleable by one entry, as before.
+                    distinct_git = list(dict.fromkeys(item[1] for item in pending if item[0] == "git"))
+                    shared = set()
+                    if len(distinct_git) > 1:
+                        word_counts = {}
+                        for t in distinct_git:
+                            for w in set(entry_scope.distinctive_words(t)):
+                                word_counts[w] = word_counts.get(w, 0) + 1
+                        shared = {w for w, c in word_counts.items() if c >= 2}
                     # a decision said in the conversation is settled only by an accepted entry
                     # that lands after it and names a distinctive word of the decision
                     # (2026-12-08, lot 2)
                     pending = [item for item in pending
                                if item[0] == "write"
-                               or (item[0] == "git" and not entry_scope.names_gesture(item[1], named))
+                               or (item[0] == "git" and not entry_scope.names_gesture(
+                                       item[1], named, shared=shared,
+                                       extra=pending_extra.get(item[1])))
                                or (item[0] == "said" and not settles_decision(item[1], named))]
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
@@ -751,6 +992,9 @@ NOTICE = (
     "          2026-12-08 lot 8: a commit sitting after 120 characters of preparation was named by the head of the command (\"echo step00...\"), so no entry naming it could settle it, in the pending list and in manques.jsonl alike: gesture_text() starts the text at the gesture itself, or at the wrapped payload that carries it.\n"
     "          2026-12-08 lot 2: any accepted entry settled a said decision whatever it said, a conditional (\"si on garde...\") and a marker quoted in a report blocked the turn, and \"Je choisis PostgreSQL\" went unseen: said_decision() reads the whole sentence (no letter lost), ignores si/if sentences, requests (\"je veux que tu\"), quoted spans and pasted text over 1500 characters; an entry settles a said decision only by naming one of its distinctive words.\n"
     "          2026-12-08 lot 4: an MCP action that acts under another verb (execute_sql, send_message) passed without an entry, and a Bash call that only read was held a write to an unknown target: MCP_WRITE_WORDS names those verbs, MCP_READ_PREFIXES keeps a read-only action out, and an unknown target framed by two snapshots that saw no change is not a write.\n"
+    "          2026-12-08 lot 11: bash ci.sh committing or tagging held no gesture at all - the command text holds no git word and the commit empties git status without changing a byte: snapshot_refs() reads what the two snapshots saw HEAD and the refs do (snap_refs on the tool_after line) and missing_log injects it only when the command text names no git gesture, so a text gesture is never doubled.\n"
+    "          2026-12-08 lot 12: a call whose two instantanes never ran (delay over, project too big, snapshot file gone or unreadable) looked like \"nothing changed\": opaque_call() notes such a command by its own name. reads_only() keeps the commands the existing rules read as read-only (ls, cat, grep, git status, ...) a silence, and a folder without git - which has no instantane to miss - stays untouched.\n"
+    "          2026-12-08 lot 14: \"faisons-le\", \"c'est parti\", \"allons-y\", \"on valide\" went unseen as decisions, a decision cited between backticks or typographic quotes blocked the turn, and a decision said after 1500 characters of prompt was cut away with the rest of the text: DECISION_MARKERS names those phrasings, QUOTE_SPANS covers backticks and typographic quotes, a long prompt is read whole, and REPORTED_SPEECH skips a sentence reporting what someone else wrote.\n"
 )
 
 

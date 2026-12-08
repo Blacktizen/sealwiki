@@ -26,6 +26,11 @@ PITFALLS
     "nomme le dossier <dossier> dans l entree". Un tel chemin est nomme quand la
     commande contient le nom de son dossier parent ; les autres chemins gardent la
     regle du lot 1 (nom de fichier seulement).
+    2026-12-08 lot 10 : un mot commun a deux gestes soldait les deux ("auth alpha
+    committed" soldait aussi le commit auth beta), et "not_app.py" soldait app.py par
+    sous-chaine. Un nom de fichier est desormais nomme par sa borne de mot (pas une
+    sous-chaine) ; un mot partage par plusieurs gestes en attente ne solde aucun d'eux
+    a lui seul (names_gesture recoit shared/extra).
 """
 
 import os
@@ -41,9 +46,11 @@ def settle(write_paths: List[str], command: str) -> List[str]:
     """
     Retourne les chemins que l'entrée NE NOMME PAS.
 
-    Un chemin est "nommé" si `command` contient (sous-chaîne, sensible à la casse)
-    son nom de fichier (os.path.basename). Le nom du dossier parent ne nomme plus
-    le chemin : une entrée "src/alpha.py" ne solde pas src/beta.py (2026-12-08, lot 1).
+    Un chemin est nomme si `command` contient son nom de fichier (os.path.basename)
+    comme un mot exact — jamais comme une sous-chaine d'un nom plus long (2026-12-08,
+    lot 10) : "not_app.py" ne nomme pas app.py, "myapp.py" ne nomme pas app.py.
+    Le nom du dossier parent ne nomme plus le chemin : une entree "src/alpha.py" ne
+    solde pas src/beta.py (2026-12-08, lot 1). Nommer le chemin complet nomme le fichier.
 
     Exception (2026-12-08, lot 8) : une écriture à cible inconnue se solde en nommant
     son dossier — son nom de fichier est exactement "<cible inconnue>", et le message
@@ -64,7 +71,9 @@ def settle(write_paths: List[str], command: str) -> List[str]:
                 folder = os.path.basename(os.path.dirname(path))
                 if not (folder and folder in command):
                     result.append(path)
-            elif not (basename and basename in command):
+            elif not (basename and re.search(
+                    r"(?<![A-Za-z0-9_])" + re.escape(basename) + r"(?![A-Za-z0-9_])", command)):
+                # 2026-12-08 lot 10 : le nom compte comme un mot, pas comme une sous-chaine
                 result.append(path)
         except Exception:
             # En cas de chemin bizarre, on le considère comme non nommé (conservatif)
@@ -206,7 +215,24 @@ def _distinctive_words(tokens: List[str], verb: str) -> List[str]:
     return words
 
 
-def names_gesture(gesture: str, text: str) -> bool:
+def distinctive_words(gesture: str) -> List[str]:
+    """Les mots distinctifs d'un geste, selon la regle de names_gesture (morceau qui
+    court le geste, options et "$" ignores). Retourne [] si gesture n'est pas une str.
+    Sert a r1_rules pour savoir quels mots sont partages par plusieurs gestes en
+    attente (2026-12-08, lot 10). Ne leve jamais d'exception."""
+    if not isinstance(gesture, str):
+        return []
+    try:
+        tokens = gesture.split()
+        if not tokens:
+            return []
+        verb = _gesture_verb(tokens)
+        return _distinctive_words(_gesture_piece(tokens, gesture, verb), verb)
+    except Exception:
+        return []
+
+
+def names_gesture(gesture: str, text: str, shared=None, extra=None) -> bool:
     """
     Rend True si `text` nomme le geste.
 
@@ -227,6 +253,13 @@ def names_gesture(gesture: str, text: str) -> bool:
     nomme aucune cible. Si le geste n'a aucun distinctif ("git tag v1"), le verbe suffit
     comme avant.
 
+    2026-12-08 lot 10 (identite exacte) : `shared` est l'ensemble des mots distinctifs
+    partages par au moins DEUX gestes distincts en attente ; `extra` ajoute des mots
+    propres a ce geste (la cible complete d'un appel MCP, query comprise). Un mot
+    partage ne solde aucun des gestes qui le portent a lui seul : si text ne rencontre
+    que des mots partages, le geste reste en attente, meme si le verbe y apparait.
+    shared=None (appelant sans gestes multiples) garde le comportement d'avant.
+
     Ne leve jamais d'exception (text non str : False).
     """
     if not isinstance(gesture, str) or not isinstance(text, str):
@@ -240,12 +273,19 @@ def names_gesture(gesture: str, text: str) -> bool:
         low = text.lower()
 
         distinctive = _distinctive_words(_gesture_piece(tokens, gesture, verb), verb)
+        if extra:
+            distinctive = distinctive + [w for w in extra if isinstance(w, str) and w]
 
         if not distinctive:
             return bool(verb and verb in low)
 
-        if any(word in low for word in distinctive):
+        exclusive = [w for w in distinctive if not (shared and w in shared)]
+        if any(word in low for word in exclusive):
             return True
+        if shared and any(word in low for word in distinctive):
+            # 2026-12-08 lot 10 : seuls des mots communs a plusieurs gestes ont rencontre
+            # l'entree — aucun geste ne se solde la-dessus, le verbe ne rattrape pas.
+            return False
         if not (verb and verb in low):
             return False
         return not _names_a_target(text, verb)

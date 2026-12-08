@@ -450,6 +450,254 @@ if run("x"):
         s = stop(sid, p)
         report("x", what + ", and the turn is not blocked", not blocked(s), s[:300])
 
+# z — a commit or a tag made by a script run by its name is a gesture the two snapshots see
+if run("z"):
+    p, v = mkproj("scriptgit")
+    open(os.path.join(p, "a.txt"), "w").write("a\n")
+    open(os.path.join(p, "ci.sh"), "w").write("git add a.txt && git commit -qm 'feat: by script'\n")
+    ready("sz", p, v)
+    tool("sz", p, "Bash", {"command": "bash ci.sh"})
+    s = stop("sz", p)
+    report("z", "a commit made by ci.sh blocks the turn, and names the commit",
+           blocked(s) and "feat: by script" in s, s[:300])
+    tool("sz", p, "Bash", {"command": jadd(v, "commit feat: by script", "Decision=git commit feat: by script")})
+    s = stop("sz", p)
+    report("z", "an entry naming the commit unblocks the turn", not blocked(s), s[:300])
+    open(os.path.join(p, "tag.sh"), "w").write("git tag v9.9.9\n")
+    ready("sz2", p, v)
+    tool("sz2", p, "Bash", {"command": "bash tag.sh"})
+    s = stop("sz2", p)
+    report("z", "a tag made by a script blocks the turn, and names the tag",
+           blocked(s) and "v9.9.9" in s, s[:300])
+    tool("sz2", p, "Bash", {"command": jadd(v, "tag v9.9.9", "Decision=git tag v9.9.9")})
+    s = stop("sz2", p)
+    report("z", "an entry naming the tag unblocks the turn", not blocked(s), s[:300])
+    ready("sz3", p, v)
+    tool("sz3", p, "Bash", {"command": "echo hello"})
+    s = stop("sz3", p)
+    report("z", "a Bash that touches no git does not block the turn", not blocked(s), s[:300])
+
+# y — exact identity of a gesture: a word common to two gestures settles neither
+if run("y"):
+    p, v = mkproj("authpair")
+    open(os.path.join(p, "a.txt"), "w").write("a\n")
+    open(os.path.join(p, "b.txt"), "w").write("b\n")
+    ready("sy", p, v)
+    tool("sy", p, "Bash", {"command": 'git add a.txt && git commit -qm "auth alpha"'})
+    tool("sy", p, "Bash", {"command": 'git add b.txt && git commit -qm "auth beta"'})
+    tool("sy", p, "Bash", {"command": jadd(v, "auth alpha committed", "Decision=auth alpha committed")})
+    s = stop("sy", p)
+    report("y", "the turn stays blocked while auth beta has no entry naming it",
+           blocked(s) and "auth beta" in s, s[:300])
+    tool("sy", p, "Bash", {"command": jadd(v, "commit auth beta", "Decision=commit auth beta")})
+    s = stop("sy", p)
+    report("y", "an entry naming the full message of beta settles it", not blocked(s), s[:300])
+    p2, v2 = mkproj("nearname")
+    ready("sy2", p2, v2)
+    tool("sy2", p2, "Write", {"file_path": os.path.join(p2, "app.py"), "content": "x"})
+    tool("sy2", p2, "Bash", {"command": jadd(v2, "not_app.py note", "Files=not_app.py")})
+    s = stop("sy2", p2)
+    report("y", "an entry naming not_app.py does not settle the write to app.py",
+           blocked(s) and "app.py" in s, s[:300])
+    p3, v3 = mkproj("twoqueries")
+    ready("sy3", p3, v3)
+    tool("sy3", p3, "mcp__postgres__execute_sql", {"query": "INSERT INTO t VALUES (1)"})
+    tool("sy3", p3, "mcp__postgres__execute_sql", {"query": "INSERT INTO t VALUES (2)"})
+    tool("sy3", p3, "Bash", {"command": jadd(v3, "execute_sql INSERT INTO t VALUES (1)",
+                                           "Decision=execute_sql INSERT INTO t VALUES (1)")})
+    s = stop("sy3", p3)
+    report("y", "an entry citing one query leaves the other execute_sql pending",
+           blocked(s) and "(2)" in s, s[:300])
+
+# aa — a snapshot that is missing, unreadable or too late makes the command opaque: it is named by its own name
+if run("aa"):
+    p, v = mkproj("snapgone")
+    open(os.path.join(p, "gen.sh"), "w").write("echo made > out.txt\n")
+    ENV0 = dict(ENV, SEALWIKI_SNAP_LIMIT="0")  # the snapshot delay is already over
+
+    def fire0(event, payload, cwd, env):
+        out = []
+        for cmd in hooks(event):
+            q = subprocess.run(cmd, shell=True, input=json.dumps(payload), capture_output=True, text=True,
+                               env=env, cwd=cwd, timeout=120)
+            out.append(q.stdout + q.stderr)
+        return "\n".join(out)
+
+    def tool0(session, cwd, name, inp, env):
+        n[0] += 1
+        base = {"session_id": session, "cwd": cwd, "transcript_path": "", "tool_name": name,
+                "tool_use_id": "t%d" % n[0], "tool_input": inp}
+        pre = fire0("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd, env)
+        if '"deny"' in pre:
+            return "deny", base
+        resp = {}
+        if name == "Bash":
+            r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=env, cwd=cwd)
+            resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
+        elif name == "Read":
+            resp = {"content": open(inp["file_path"]).read() if os.path.exists(inp["file_path"]) else ""}
+        fire0("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd, env)
+        return "ok", base
+
+    def ready0(session, cwd, vault, env):
+        fire0("SessionStart", {"session_id": session, "cwd": cwd, "hook_event_name": "SessionStart",
+                               "source": "startup", "transcript_path": ""}, cwd, env)
+        tool0(session, cwd, "Read", {"file_path": os.path.join(vault, "overview.md")}, env)
+
+    def stop0(session, cwd):
+        return fire0("Stop", {"session_id": session, "cwd": cwd, "hook_event_name": "Stop",
+                              "stop_hook_active": False, "transcript_path": ""}, cwd, ENV)
+
+    # (a) the snapshot delay is over: no before-snapshot was ever taken
+    ready0("saa1", p, v, ENV0)
+    tool0("saa1", p, "Bash", {"command": "bash gen.sh"}, ENV0)
+    s = stop0("saa1", p)
+    report("aa", "(a) an expired snapshot: bash gen.sh blocks the turn and is named by its command",
+           blocked(s) and "gen.sh" in s, s[:300])
+    tool0("saa1", p, "Bash", {"command": jadd(v, "gen.sh run", "Decision=bash gen.sh ran with no snapshot")}, ENV)
+    s = stop0("saa1", p)
+    report("aa", "(a) an entry naming gen.sh unblocks the turn", not blocked(s), s[:300])
+
+    # (b) the before-snapshot is erased between PreToolUse and PostToolUse
+    ready0("saa2", p, v, ENV)
+    n[0] += 1
+    tid = "t%d" % n[0]
+    inp = {"command": "bash gen.sh"}
+    base = {"session_id": "saa2", "cwd": p, "transcript_path": "", "tool_name": "Bash",
+            "tool_use_id": tid, "tool_input": inp}
+    fire0("PreToolUse", dict(base, hook_event_name="PreToolUse"), p, ENV)
+    snap = os.path.join(p, ".sealwiki", "instantanes", tid + ".json")
+    report("aa", "(b) the before-snapshot really existed before being erased", os.path.isfile(snap), snap)
+    if os.path.isfile(snap):
+        os.remove(snap)
+    r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+    fire0("PostToolUse", dict(base, hook_event_name="PostToolUse",
+                              tool_response={"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}), p, ENV)
+    s = stop0("saa2", p)
+    report("aa", "(b) an erased snapshot: bash gen.sh blocks the turn and is named by its command",
+           blocked(s) and "gen.sh" in s, s[:300])
+    tool0("saa2", p, "Bash", {"command": jadd(v, "gen.sh run again",
+                                              "Decision=bash gen.sh ran with its snapshot erased")}, ENV)
+    s = stop0("saa2", p)
+    report("aa", "(b) an entry naming gen.sh unblocks the turn", not blocked(s), s[:300])
+
+    # (c) a command the existing rules read as read-only stays a silence, even with no snapshot
+    ready0("saa3", p, v, ENV0)
+    tool0("saa3", p, "Bash", {"command": "ls -la && cat gen.sh && grep -c made out.txt"}, ENV0)
+    s = stop0("saa3", p)
+    report("aa", "(c) ls / cat / grep with no snapshot do not block the turn", not blocked(s), s[:300])
+
+# ab — no false blocks: a read-only SQL call is not a gesture, "put" inside "compute" is not
+# a verb, and a nested project (its own vault) stays out of the parent's close
+if run("ab"):
+    # (a) execute_sql: a SELECT / WITH ... SELECT / EXPLAIN reads, an UPDATE writes
+    p, v = mkproj("sql")
+    ready("sab1", p, v)
+    for q in ("select count(*) from t",
+              "with recent as (select id from t) select * from recent",
+              "explain select id from t"):
+        tool("sab1", p, "mcp__postgres__execute_sql", {"query": q})
+    s = stop("sab1", p)
+    report("ab", "(a) execute_sql reading (select / with...select / explain) does not block the turn",
+           not blocked(s), s[:300])
+    tool("sab1", p, "mcp__postgres__execute_sql", {"query": "update t set a=1"})
+    s = stop("sab1", p)
+    # the gesture of a single MCP call is named by its base text ("postgres execute_sql"),
+    # as the existing autotest 11 fixes it; the query joins only repeated calls (lot 1)
+    report("ab", "(a) execute_sql with an UPDATE blocks the turn and names it",
+           blocked(s) and "execute_sql" in s, s[:300])
+
+    # (b) mutating verbs are whole words of the tool name: "put" inside "compute" is not one
+    p2, v2 = mkproj("compute")
+    ready("sab2", p2, v2)
+    tool("sab2", p2, "mcp__x__compute_stats", {"table": "t"})
+    s = stop("sab2", p2)
+    report("ab", "(b) mcp__x__compute_stats does not block the turn", not blocked(s), s[:300])
+    tool("sab2", p2, "mcp__x__put_item", {"name": "k"})
+    s = stop("sab2", p2)
+    report("ab", "(b) mcp__x__put_item blocks the turn and names it",
+           blocked(s) and "put_item" in s, s[:300])
+
+    # (c) a project nested in the parent, with its own vault, stays out of the parent's close
+    p3, v3 = mkproj("nestparent")
+    c = os.path.join(p3, "child")
+    cv = os.path.join(c, "vault")
+    os.makedirs(c)
+    subprocess.run(["git", "init", "-q", c], env=ENV)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "init", "--name", "child"],
+                   cwd=c, env=ENV, capture_output=True)
+    ready("sab3", c, cv)
+    tool("sab3", c, "Write", {"file_path": os.path.join(c, "notes.md"), "content": "x"})
+    tool("sab3", c, "Bash", {"command": jadd(cv, "notes.md written in child", "Files=notes.md")})
+    s = stop("sab3", c)
+    report("ab", "(c) the child's gesture settled in the child's vault does not block the child's turn",
+           not blocked(s), s[:300])
+    ready("sab4", p3, v3)
+    c4, o4 = sw("close", "--check", "--project", p3)
+    report("ab", "(c) close --check of the parent passes with the child's gesture settled in its own vault",
+           c4 == 0, o4[-300:])
+    report("ab", "(c) close --check of the parent does not cite the child's vault",
+           cv not in o4, o4[-300:])
+
+# ac — decisions said naturally: "faisons-le", "c'est parti", "allons-y", "on valide" block the
+# turn; a decision cited between backticks or typographic quotes does not; a decision said after
+# 3000 characters of neutral prompt blocks
+if run("ac"):
+    p, v = mkproj("natural")
+    phrases = (("faisons-le", "ok, faisons-le avec PostgreSQL.", "Decision=PostgreSQL"),
+               ("c'est parti", "c'est parti pour la v2.", "Decision=parti pour la v2"),
+               ("allons-y", "allons-y pour Redis.", "Decision=Redis"),
+               ("on valide", "on valide le plan B.", "Decision=plan B validated"))
+    for i, (name, text, field) in enumerate(phrases):
+        sid = "sac%d" % i
+        ready(sid, p, v)
+        prompt(sid, p, text)
+        s = stop(sid, p)
+        report("ac", "(a) \"" + name + "\" blocks the turn", blocked(s), s[:300])
+        tool(sid, p, "Bash", {"command": jadd(v, "settle " + name, field)})
+        s = stop(sid, p)
+        report("ac", "(a) an entry sharing a distinctive word unblocks \"" + name + "\"",
+               not blocked(s), s[:300])
+    p2, v2 = mkproj("natquoted")
+    ready("sac4", p2, v2)
+    prompt("sac4", p2, "il a \\u00e9crit `on valide le plan B`")
+    s = stop("sac4", p2)
+    report("ac", "(b) a decision cited between backticks does not block", not blocked(s), s[:300])
+    ready("sac5", p2, v2)
+    prompt("sac5", p2, "il a \\u00e9crit \\u2018on valide le plan B\\u2019")
+    s = stop("sac5", p2)
+    report("ac", "(b) a decision cited between typographic quotes does not block",
+           not blocked(s), s[:300])
+    p3, v3 = mkproj("natsaid")
+    ready("sac6", p3, v3)
+    filler = "This paragraph describes routine work on the project. " * 60
+    prompt("sac6", p3, filler + "on valide le plan C.")
+    s = stop("sac6", p3)
+    report("ac", "(c) a decision said after 3000 neutral characters blocks the turn",
+           blocked(s), s[:300])
+
+# ad — files git ignores are seen by the two snapshots: the root (depth 1) and config/ only
+if run("ad"):
+    p, v = mkproj("ignores")
+    open(os.path.join(p, ".gitignore"), "w").write(".sealwiki/\n*.env\nconfig/\nbuild/\n")
+    open(os.path.join(p, "mk1.sh"), "w").write("printf 'secret\\n' > .env\n")
+    ready("sad1", p, v)
+    tool("sad1", p, "Bash", {"command": "bash mk1.sh"})
+    s = stop("sad1", p)
+    report("ad", "(a) a script writing .env at the root (git-ignored) blocks the turn",
+           blocked(s), s[:300])
+    open(os.path.join(p, "mk2.sh"), "w").write("mkdir -p config && printf 'a = 1\\n' > config/app.toml\n")
+    tool("sad1", p, "Bash", {"command": "bash mk2.sh"})
+    s = stop("sad1", p)
+    report("ad", "(b) a script writing config/app.toml (git-ignored) blocks the turn",
+           blocked(s), s[:300])
+    open(os.path.join(p, "mk3.sh"), "w").write("mkdir -p build && printf 'obj\\n' > build/x.o\n")
+    ready("sad2", p, v)
+    tool("sad2", p, "Bash", {"command": "bash mk3.sh"})
+    s = stop("sad2", p)
+    report("ad", "(c) a script writing build/x.o (ignored, outside the root and config/) does not block the turn",
+           not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

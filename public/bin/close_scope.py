@@ -49,6 +49,20 @@ import close_check
 import chain_rules
 
 
+def nested_project(root: str, cwd_abs: str) -> bool:
+    """True when the folder a session ran in belongs to a project NESTED in `root`: a folder
+    strictly under root -- the folder itself or one of its parents down to root -- resolves to
+    its own vault (2026-12-08, lot 13). Such a session is judged by the nested project's
+    close, never by the parent's: the parent's close holds neither its gestures nor its vault."""
+    if cwd_abs == root or not cwd_abs.startswith(root + os.sep):
+        return False
+    resolved = vault_locate.resolve(cwd_abs)
+    proj = os.path.abspath(resolved[0]) if resolved[0] else ""
+    if not proj or proj == root:
+        return False
+    return proj.startswith(root + os.sep)
+
+
 def session_for_project(project: str) -> str | None:
     """
     Retourne le nom (sans .jsonl) du fichier de session le plus récent qui concerne le projet,
@@ -87,8 +101,12 @@ def session_for_project(project: str) -> str | None:
                     if cwd:
                         cwd_abs = os.path.abspath(cwd)
                         if cwd_abs == root or cwd_abs.startswith(root + os.sep):
-                            relevant.append(filepath)
-                            break
+                            if not nested_project(root, cwd_abs):
+                                # a session run inside a nested project (a folder under root
+                                # holding its own vault) is not the parent's to judge
+                                # (2026-12-08, lot 13)
+                                relevant.append(filepath)
+                                break
                     inp = obj.get("input")
                     if isinstance(inp, str) and vault in inp:
                         relevant.append(filepath)
@@ -176,8 +194,12 @@ def sessions_for_project(project: str) -> list[str]:
                     if cwd:
                         cwd_abs = os.path.abspath(cwd)
                         if cwd_abs == root or cwd_abs.startswith(root + os.sep):
-                            relevant.append(filepath)
-                            break
+                            if not nested_project(root, cwd_abs):
+                                # a session run inside a nested project (a folder under root
+                                # holding its own vault) is not the parent's to judge
+                                # (2026-12-08, lot 13)
+                                relevant.append(filepath)
+                                break
                     inp = obj.get("input")
                     if isinstance(inp, str) and vault in inp:
                         relevant.append(filepath)

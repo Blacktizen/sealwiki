@@ -5,10 +5,13 @@ NAME
 READS
     vault_locate.resolve
     git status --porcelain -uall -z, lance dans la racine du projet
+    git ls-files -o -i --exclude-standard -- :(glob)* config/ : les fichiers ignores de la racine
+      (profondeur 1) et de config/ seulement
+    git for-each-ref refs/heads refs/tags + git rev-parse HEAD : l'etat des refs du meme instantane
 
 WRITES
-    <racine du projet>/.sealwiki/instantanes/<tool_use_id>.json : l'instantane d'avant, efface a la fin
-    de l'appel, ou a la fin du tour quand l'appel n'a jamais rendu (drop_unreturned)
+    <racine du projet>/.sealwiki/instantanes/<tool_use_id>.json : l'instantane d'avant (fichiers et
+    refs), efface a la fin de l'appel, ou a la fin du tour quand l'appel n'a jamais rendu (drop_unreturned)
 
 PITFALLS
     2026-12-08 0.4.2 lot 3 : terminal_writes lit la commande, pas ses effets. "python3 scripts/upd.py"
@@ -22,7 +25,20 @@ PITFALLS
     2026-12-08 lot 9 : l'appel refuse au PreToolUse n'a jamais de second instantane ; son premier
       restait sur le disque un jour entier (_prune ne voit qu'un fichier ancien). drop_unreturned
       le retire a la fin du tour, pour les appels de cette session qui n'ont jamais rendu.
-    Un fichier que git ignore (build/, *.pyc) ne parait pas dans le status : il reste invisible ici.
+    2026-12-08 lot 11 : un commit, un merge ou un tag fait PAR UN SCRIPT (bash ci.sh) ne parait
+      dans aucune commande et vide le status sans changer un octet : les fichiers ne le voyaient
+      pas. Le meme instantane lit aussi HEAD et les refs (for-each-ref refs/heads refs/tags) :
+      une ref de branche ou HEAD qui tient un autre commit, ou un tag apparu, est un geste.
+    2026-12-08 lot 12 : SEALWIKI_SNAP_LIMIT (secondes) deplace la date limite de l'instantane ; 0 = le
+      delai est deja depasse, aucun instantane n'est pris. L'appel jamais encadre se nomme par sa
+      commande dans r1_rules (jamais un silence).
+    2026-12-08 lot 15 : un fichier ignore par .gitignore ne parait dans aucun status ; un script qui
+      ecrit .env a la racine ou config/app.toml ne changeait rien aux yeux de l'instantane. Le meme
+      instantane ajoute desormais les ignores de la racine (profondeur 1) et de config/ seulement
+      (git ls-files -o -i --exclude-standard -- :(glob)* config/, le meme sha256) : .env et
+      config/app.toml sont vus ; build/x.o et node_modules/ restent hors du listing. Le reste ignore
+      (build/, *.pyc au fond de l'arbre) reste invisible ici.
+    Une ref creee sur un commit qui existait deja (git branch x main) ne deplace rien : pas un geste.
 """
 
 import os
@@ -48,7 +64,15 @@ class _TooLate(Exception):
 
 
 def _limit():
-    return time.monotonic() + DELAY
+    """The instantane deadline. SEALWIKI_SNAP_LIMIT (seconds) moves DELAY; 0 means the delay is
+    already over, so no snapshot is taken at all (2026-12-08, lot 12). A value that cannot be
+    read as a number keeps DELAY."""
+    delay = DELAY
+    try:
+        delay = float(os.environ.get("SEALWIKI_SNAP_LIMIT", ""))
+    except (TypeError, ValueError):
+        pass
+    return time.monotonic() + delay
 
 
 def _project(cwd):
@@ -89,6 +113,37 @@ def _listed(raw):
     return rels
 
 
+def _ignored(root, limit):
+    """Relative paths of the git-ignored untracked files the instantane must see (2026-12-08, lot 15):
+    the root at depth 1 and config/ only. git ls-files -o -i --exclude-standard lists every ignored
+    file; the pathspecs :(glob)* (never across a /) and config/ keep the rest of the tree out of the
+    listing. None when git fails or the delay is over: the whole instantane is then missing, as for
+    the status listing."""
+    if limit - time.monotonic() <= 0:
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", root, "ls-files", "-o", "-i", "--exclude-standard", "-z",
+             "--", ":(glob)*", "config/"],
+            capture_output=True, timeout=min(4.0, limit - time.monotonic()),
+            env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"))
+        if proc.returncode != 0:
+            return None
+        rels = []
+        for record in proc.stdout.split(b"\0"):
+            if not record:
+                continue
+            try:
+                rel = record.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if "/" not in rel or rel.startswith("config/"):
+                rels.append(rel)
+        return rels
+    except Exception:
+        return None
+
+
 def _sha(path, limit):
     """sha256 of the file bytes, or ABSENT when the disk does not hold it."""
     try:
@@ -109,7 +164,8 @@ def _sha(path, limit):
 
 
 def snapshot(root, limit=None):
-    """{relative path: sha256 or ABSENT} for every file the status lists in root.
+    """{relative path: sha256 or ABSENT} for every file the status lists in root, plus the ignored
+    files of the root (depth 1) and of config/ (2026-12-08, lot 15).
     None when git fails (no git project), or when the delay is over: no snapshot, never a block."""
     if limit is None:
         limit = _limit()
@@ -124,12 +180,102 @@ def snapshot(root, limit=None):
         if proc.returncode != 0:
             return None
         files = _listed(proc.stdout)
+        ignored = _ignored(root, limit)
+        if ignored is None:
+            return None
         result = {}
-        for rel in files:
+        for rel in files + ignored:
             result[rel] = _sha(os.path.join(root, rel), limit)
         return result
     except Exception:
         return None
+
+
+HEAD_REF = "HEAD"  # the checked-out commit, apart from the branch refs
+BRANCHES = "refs/heads/"
+TAGS = "refs/tags/"
+
+
+def refs_state(root, limit=None):
+    """{refname: sha} for refs/heads and refs/tags, plus HEAD.
+    None when git fails or the delay is over: no ref reading, never a block."""
+    if limit is None:
+        limit = _limit()
+    if limit - time.monotonic() <= 0:
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", root, "for-each-ref", "--format=%(refname) %(objectname)",
+             "refs/heads", "refs/tags"],
+            capture_output=True, timeout=min(2.0, limit - time.monotonic()),
+            env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"))
+        if proc.returncode != 0:
+            return None
+        state = {}
+        for line in proc.stdout.decode("utf-8", "replace").splitlines():
+            name, _, sha = line.partition(" ")
+            name, sha = name.strip(), sha.strip()
+            if name and sha:
+                state[name] = sha
+        if limit - time.monotonic() > 0:
+            head = subprocess.run(
+                ["git", "-C", root, "rev-parse", HEAD_REF],
+                capture_output=True, timeout=min(2.0, limit - time.monotonic()),
+                env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"))
+            if head.returncode == 0 and head.stdout.strip():
+                state[HEAD_REF] = head.stdout.decode("ascii", "replace").strip()
+        return state
+    except Exception:
+        return None
+
+
+def _subject(root, sha, limit):
+    """The first line of a commit message, spaces folded, 60 characters at most. "" when unreadable."""
+    try:
+        if limit - time.monotonic() <= 0:
+            return ""
+        proc = subprocess.run(
+            ["git", "-C", root, "log", "-1", "--format=%s", sha],
+            capture_output=True, timeout=min(2.0, limit - time.monotonic()),
+            env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"))
+        if proc.returncode != 0:
+            return ""
+        return " ".join(proc.stdout.decode("utf-8", "replace").split())[:60]
+    except Exception:
+        return ""
+
+
+def ref_gestures(before, after, root, limit=None):
+    """What the refs did between two snapshots, as gestures to name (2026-12-08, lot 11):
+    HEAD or a branch holding another commit than before - a commit, a merge or a reset made by
+    a script - is "git commit <sha> <message>", one gesture per commit even when HEAD and its
+    branch moved together; a tag ref that appeared is "git tag <name>". A branch created on a
+    commit that already existed moves nothing: no gesture."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return []
+    if limit is None:
+        limit = _limit()
+    shas = []
+    tags = []
+    known = set(before.values())  # commits a ref already held: nothing new appeared
+    for name in sorted(after):
+        sha = after[name]
+        if name.startswith(TAGS):
+            if name not in before:
+                tags.append(name)
+        elif name == HEAD_REF or name.startswith(BRANCHES):
+            if before.get(name) != sha and sha not in shas:
+                # a NEW name on a commit a ref already held (git branch x main) moves nothing
+                if name in before or sha not in known:
+                    shas.append(sha)
+    out = []
+    for sha in shas:
+        out.append(("git commit " + sha[:12] + " " + _subject(root, sha, limit)).strip())
+    for name in tags:
+        tag = name[len(TAGS):]
+        if tag:
+            out.append("git tag " + tag)
+    return out
 
 
 def _excluded(rel, root, vault):
@@ -213,27 +359,31 @@ def take(cwd, call_id):
         _prune(folder)
         path = os.path.join(folder, _snap_name(call_id))
         with open(path, "w", encoding="utf-8") as handle:
-            json.dump({"root": root, "vault": vault, "files": files},
+            json.dump({"root": root, "vault": vault, "files": files, "refs": refs_state(root)},
                       handle, ensure_ascii=True, sort_keys=True)
         return path
     except Exception:
         return None
 
 
-def finish_framed(cwd, call_id):
-    """PostToolUse of the same call: (paths written, framed).
+def finish_full(cwd, call_id):
+    """PostToolUse of the same call: (paths written, framed, ref gestures).
 
     framed is True only when the call really was framed by the two snapshots: a before
     snapshot exists, reads back, and the new snapshot succeeded. An empty path list then
     means "no change" - not "no snapshot" (2026-12-08, 0.4.2 lot 4): the caller can tell a
-    call that read only from a call that was never framed."""
+    call that read only from a call that was never framed.
+
+    The ref gestures come from the same instantane as the file snapshot: HEAD and the
+    branch/tag refs read before and after the call (2026-12-08, lot 11). A commit, a merge
+    or a tag made by a script run by its name shows there and nowhere else."""
     try:
         root, vault = _project(cwd)
         if not root:
-            return ([], False)
+            return ([], False, [])
         path = os.path.join(_snap_folder(root), _snap_name(call_id))
         if not os.path.isfile(path):
-            return ([], False)
+            return ([], False, [])
         try:
             with open(path, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -244,18 +394,27 @@ def finish_framed(cwd, call_id):
         except OSError:
             pass
         if not isinstance(data, dict):
-            return ([], False)
+            return ([], False, [])
         before = data.get("files")
         if not isinstance(before, dict):
-            return ([], False)
+            return ([], False, [])
         base = data.get("root") or root
         after = snapshot(base)
         if after is None:
             # the new snapshot failed: say nothing rather than blame the tool, and say nothing framed
-            return ([], False)
-        return (diff(before, after, base, data.get("vault") or vault), True)
+            return ([], False, [])
+        limit = _limit()
+        refs_after = refs_state(base, limit)
+        gestures = ref_gestures(data.get("refs"), refs_after, base, limit)
+        return (diff(before, after, base, data.get("vault") or vault), True, gestures)
     except Exception:
-        return ([], False)
+        return ([], False, [])
+
+
+def finish_framed(cwd, call_id):
+    """PostToolUse of the same call: (paths written, framed). See finish_full."""
+    paths, framed, _gestures = finish_full(cwd, call_id)
+    return (paths, framed)
 
 
 def finish(cwd, call_id):

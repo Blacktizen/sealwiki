@@ -203,11 +203,14 @@ def frame_snapshots(entry, payload):
         if entry.get("event") == "tool_before":
             snap_writes.take(cwd, entry.get("id", ""))
         elif entry.get("event") == "tool_after":
-            found, framed = snap_writes.finish_framed(cwd, entry.get("id", ""))
+            found, framed, gestures = snap_writes.finish_full(cwd, entry.get("id", ""))
             if framed:
                 # an empty list recorded here means "the two snapshots saw no change" -
                 # the absence of the field means "never framed" (2026-12-08, 0.4.2 lot 4)
                 entry["snap_writes"] = found
+                # HEAD and the refs read in the same instantane: a commit, a moved ref or a
+                # tag made by a script shows here and nowhere else (2026-12-08, lot 11)
+                entry["snap_refs"] = gestures
     except Exception:
         pass
 
@@ -220,6 +223,7 @@ _NOTICE = (
     "PITFALLS  2026-09-19 the log is the only proof of what the session did: a line rewritten, removed or cut at the end is reported, never repaired.\n"
     "          A failing hook exits 1 and writes errors.log: it never fails in silence.\n"
     "          2026-12-08 what a Bash call really changed comes from two snapshots (snap_writes), not from reading the command: the difference lands in the tool_after line as snap_writes; an empty snap_writes means the snapshots saw no change, a missing field means the call was never framed (0.4.2 lot 4).\n"
+    "          2026-12-08 the same instantane reads HEAD and the refs: a commit, a moved ref or a tag made by a script run by its name lands in the tool_after line as snap_refs (lot 11).\n"
 )
 
 _USAGE = "usage: session_log.py [--check SESSION] | --notice | --autotest   (no argument: hook mode, reads the hook payload on stdin)"
