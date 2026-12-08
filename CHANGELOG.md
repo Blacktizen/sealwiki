@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 — 2026-12-08
+
+- A gesture is named by its git verb even when the commit comes after 120 characters of command: an entry naming the commit settles it, at the end of the turn and at the close (bench case `n`).
+
 ## 0.4.0 — 2026-12-08
 
 Memory that forgets nothing: every case of `bench/memory_bench.py` (new) is caught.
