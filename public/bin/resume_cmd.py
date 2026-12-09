@@ -205,6 +205,35 @@ def _build_resume_lines(vault_dir, entries_count):
         lines.append("NOTHING FOUND")
 
     lines.append("")
+    lines.append("## All decisions (titles)")
+    if log_text is not None:
+        # 2026-12-10 (0.4.9 lot 38): the recent window alone hides a decision made in an
+        # early entry (measured at the comparative bench compare/v2: sealwiki 0/5, a plain
+        # CLAUDE.md 5/5). Every entry's title is listed, newest first, so the agent finds
+        # the decision there or greps the log. Housekeeping entries are not decisions.
+        housekeeping = ("setup", "cl\u00f4ture", "cl\u00f4ture scell\u00e9e",
+                        "Demandes de la session", "Gestes du tour (auto)")
+        shown_ids = set(id(e) for e in selected)
+        heads = []
+        for entry in reversed(all_entries):
+            if _entry_title(entry) in housekeeping or id(entry) in shown_ids:
+                continue
+            body_lines = entry["body"].splitlines()
+            first = body_lines[0] if body_lines else ""
+            if first.startswith("## "):
+                first = first[3:]
+            heads.append("- " + first)
+        if heads:
+            lines.extend(heads[:40])
+            if len(heads) > 40:
+                lines.append("- ... " + str(len(heads) - 40) + " older entries in "
+                             + os.path.abspath(vault_dir) + "/log.md")
+        else:
+            lines.append("NOTHING FOUND")
+    else:
+        lines.append("NOTHING FOUND")
+
+    lines.append("")
     lines.append("## Read first")
     if schema_text is not None:
         reading_lines = _extract_required_reading(schema_text)
@@ -228,6 +257,13 @@ def _build_resume_lines(vault_dir, entries_count):
     )
     lines.append(
         "- Before you write, restate the key lines of the Read first pages."
+    )
+    # 2026-12-10 (0.4.9 lot 38): the titles above are an index, not the whole memory:
+    # the agent must search the log before claiming it does not know.
+    lines.append(
+        "Before answering a question about the project's past, look in the titles above,"
+        " then search the log: grep -n -i <word> "
+        + os.path.abspath(vault_dir) + "/log.md. Say you do not know only after that."
     )
 
     return lines, chain_ok
@@ -381,17 +417,21 @@ def _run_autotest():
             capture_output=True, text=True)
         out2 = res.stdout
         code2 = res.returncode
+        # 2026-12-10 (lot 38): the resume now lists every entry's title; the window
+        # assertion below concerns Recent decisions only -- check the text before
+        # the titles section.
+        before_titles2 = out2.split("## All decisions")[0]
         t2_ok = (
             out2 != ""
             and code2 == 0
             and "Dropped the cache" in out2
-            and "Picked sqlite" not in out2
+            and "Picked sqlite" not in before_titles2
         )
         if not t2_ok:
             all_pass = False
         print(
             ("PASS" if t2_ok else "FAIL")
-            + " 2: expected 'Dropped the cache' present, 'Picked sqlite' absent;"
+            + " 2: expected 'Dropped the cache' present, 'Picked sqlite' absent from Recent decisions;"
             " got code " + str(code2)
             + (", EMPTY OUTPUT" if out2 == "" else "")
         )
@@ -478,7 +518,7 @@ def _run_autotest():
             and "Conventions session 2" in out5
             and "annotations and 'Kata: <slug>' docstrings" in out5
             and "Final decision" in out5
-            and "Dropped the cache" not in out5
+            and "Dropped the cache" not in out5.split("## All decisions")[0]
             and out5.find("Conventions session 2") < out5.find("Final decision")
         )
         if not t5_ok:

@@ -1532,6 +1532,27 @@ if run("ba"):
         else:
             ENV["SEALWIKI_LANG"] = old_lang
 
+# bb — (lot 38, 10/12) the resume must carry the titles of ALL journal entries, not only the
+# recent ones: measured at the comparative bench (compare/v2), a decision sitting in entry 2 of
+# 21 was invisible at start-up (sealwiki 0/5, a plain CLAUDE.md 5/5). 25 entries written with
+# jadd, the second one being the decision to find, then a closing entry that must not appear
+# as a "- [...]" title line.
+if run("bb"):
+    p, v = mkproj("alltitles")
+    ready("sbb1", p, v)
+    for t in ["Client Durand Logistique, sans cloud"] + ["etape %d" % i for i in range(1, 25)]:
+        subprocess.run(jadd(v, t, "Decision=" + t), shell=True, env=ENV, cwd=p, capture_output=True)
+    subprocess.run(jadd(v, "cl\u00f4ture scell\u00e9e", "Decision=close of the bench session"),
+                   shell=True, env=ENV, cwd=p, capture_output=True)
+    s = start("sbb2", p)
+    report("bb", "(a) the resume carries the title of entry 2, not only the recent entries",
+           "Client Durand Logistique, sans cloud" in s, s[:300])
+    report("bb", "(b) the resume says to search the log before saying it does not know",
+           "grep -n -i" in s, s[:300])
+    report("bb", "(c) the titles section does not list the closing entry",
+           not any(l.startswith("- [") and "] cl\u00f4ture scell\u00e9e" in l for l in s.splitlines()),
+           s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
