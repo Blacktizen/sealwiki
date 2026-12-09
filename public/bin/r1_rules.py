@@ -233,6 +233,26 @@ def entry_text(command):
     return " ".join(parts)
 
 
+def entry_named(entry, command):
+    """What the entry of a journal call actually names (2026-12-09, 0.4.8 lot 24).
+
+    When the end-of-turn guard wrote the entry itself, it recorded the entry on the session log
+    line with its own title and field values (entry_title, entry_fields): those are what the
+    entry names -- the command string is only a rendering of them. For every other journal call
+    the text stays what entry_text reads out of the command (title and field values).
+    Never an exception."""
+    if isinstance(entry, dict):
+        title = entry.get("entry_title")
+        fields = entry.get("entry_fields")
+        if isinstance(title, str) and title.strip() and isinstance(fields, list):
+            parts = [title]
+            for field in fields:
+                if isinstance(field, (list, tuple)) and len(field) == 2 and str(field[1]).strip():
+                    parts.append(str(field[1]))
+            return " ".join(parts)
+    return entry_text(command)
+
+
 def log_vaults(command, cwd=""):
     if not is_log_call(command):
         return []
@@ -1013,7 +1033,11 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
             if pending_since is not None and landed is not None:
                 if landed(command, entry, pending_since):
                     import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
-                    named = entry_text(command)
+                    named = entry_named(entry, command)
+                    # 2026-12-09 (0.4.8 lot 24): the entry the guard wrote itself at the end of the
+                    # turn ("Gestes du tour (auto)") settles the gestures it lists -- never a
+                    # decision said in the conversation.
+                    auto = isinstance(entry, dict) and entry.get("auto_entry") is True
                     write_paths = entry_scope.settle(write_paths, named)
                     # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
                     # pending gestures settles neither of them alone (an entry saying
@@ -1035,7 +1059,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                                or (item[0] == "git" and not entry_scope.names_gesture(
                                        item[1], named, shared=shared,
                                        extra=pending_extra.get(item[1])))
-                               or (item[0] == "said" and not settles_decision(item[1], named))]
+                               or (item[0] == "said"
+                                   and (auto or not settles_decision(item[1], named)))]
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                     pending_since = pending_since if pending else None

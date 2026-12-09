@@ -9,6 +9,7 @@
 - `close --check --session` ends with PARTIAL CHECK instead of a full-close line.
 - The start banner shows the version.
 - `bash -c`, `sh -c`, `zsh -c` and `eval` are read like a direct command by the write guard; the close command is recognized only as the executable; a manifest without a `raw` object is unreadable.
+- A turn that already wrote a journal entry after its last gesture is no longer blocked: the Stop guard adds a "Gestes du tour (auto)" entry naming the remaining gestures exactly. Decisions said in the prompt are never settled this way.
 
 ## 0.4.7 — 2026-12-09
 - A journal entry that names a session id (full, or its first 8 hex characters) settles every gap of that session.

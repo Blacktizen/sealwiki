@@ -2,6 +2,7 @@ import os
 import sys
 import re
 import json
+import shlex
 import tempfile
 import shutil
 import subprocess
@@ -306,6 +307,138 @@ def persist_missing(payload, entries, session, missing):
             handle.write(json.dumps({"ts": stamp, "session": session, "geste": gesture}, ensure_ascii=False) + "\n")
 
 
+AUTO_TITLE = "Gestes du tour (auto)"
+
+
+def turn_start(entries):
+    """Index of the LAST prompt event of the session log, -1 when it holds none.
+
+    The turn R1 judges is the part of the log that follows the last prompt event (2026-12-09,
+    lot 24). A log with no prompt event -- a session recorded before UserPromptSubmit existed, a
+    log written by hand -- holds no turn to judge: the end of turn blocks exactly as before."""
+    for i in range(len(entries) - 1, -1, -1):
+        if entries[i].get("event") == "prompt":
+            return i
+    return -1
+
+
+def turn_calls(entries, start):
+    """The turn that starts at index `start`, cut in two: (gestures, log_calls).
+
+    gestures  -- [(index, entry)]: the finished calls of the turn that R1 counts as gestures --
+                 a Write/Edit/MultiEdit/NotebookEdit on a file of a project, an MCP tool that
+                 writes, a Bash command carrying a git gesture or whose effect is not read-only.
+    log_calls -- [(index, entry, command)]: the finished calls that carry a journal entry.
+    The closing command is neither (2026-12-09, 0.4.8 lot 20). Never an exception."""
+    import call_outcome
+    done = call_outcome.finished_ids(entries)
+    gestures, log_calls = [], []
+    for i in range(max(start, 0), len(entries)):
+        entry = entries[i]
+        if entry.get("event") != "tool_before" or entry.get("id") not in done:
+            continue
+        mcp_entry = r1_rules.mcp_log_command(entry)
+        if mcp_entry:
+            log_calls.append((i, entry, mcp_entry))
+            continue
+        tool = str(entry.get("tool", ""))
+        if tool in r1_rules.WRITE_TOOLS:
+            if r1_rules.counts_as_write(r1_rules.write_path(entry.get("input", "")), entry.get("cwd", "")):
+                gestures.append((i, entry))
+            continue
+        if tool.startswith("mcp__"):
+            if not r1_rules.mcp_read_only_call(entry) and r1_rules.mcp_gesture(tool):
+                gestures.append((i, entry))
+            continue
+        if tool != "Bash":
+            continue
+        try:
+            payload = json.loads(entry.get("input", ""))
+        except (json.JSONDecodeError, ValueError, TypeError):
+            continue
+        command = payload.get("command") if isinstance(payload, dict) else None
+        if not isinstance(command, str) or not command.strip():
+            continue
+        if r1_rules.is_log_call(command):
+            log_calls.append((i, entry, command))
+        elif r1_rules.is_close_command(command):
+            continue
+        elif r1_rules.gesture_in(command) or not r1_rules.reads_only(command):
+            gestures.append((i, entry))  # a git gesture, or a command whose effect is not read-only
+    return gestures, log_calls
+
+
+def auto_vault(payload, gesture_entries):
+    """The vault the auto entry belongs to: the vault of the session's project, or the vault of
+    the project a gesture of the turn ran in ("" when the turn holds no project at all)."""
+    import vault_locate
+    folders = []
+    cwd = payload.get("cwd")
+    if isinstance(cwd, str) and cwd:
+        folders.append(cwd)
+    for entry in gesture_entries:
+        folder = entry.get("cwd")
+        if isinstance(folder, str) and folder and folder not in folders:
+            folders.append(folder)
+    for folder in folders:
+        _root, vault = vault_locate.resolve(folder)
+        if vault:
+            return vault
+    return ""
+
+
+def auto_entry(session, payload, entries, missing):
+    """True when the guard wrote the entry that settles this turn's gestures, False when it blocks.
+
+    2026-12-09 (0.4.8 lot 24): when a journal entry landed AFTER the last gesture of the turn, the
+    gestures of that turn still without an entry do not block any more -- the guard itself appends
+    ONE entry to the project vault, by the same path as journal_add.py (journal_add.append_locked),
+    titled "Gestes du tour (auto)", carrying one field Gestes that lists exactly the gesture texts
+    it would have shown, and no Renvoi field. The call is recorded in the session log with its own
+    title and fields, so the same entry settles these gestures at the closing too.
+    It never settles a decision said in the prompt; a gesture left by an EARLIER turn waits for its
+    own entry; with no entry after the last gesture, no gesture in the turn, or no prompt event at
+    all, the turn blocks exactly as before."""
+    if any(str(text).startswith("decision said: ") for text in missing):
+        return False  # a decision said in the conversation is never settled by the auto entry
+    start = turn_start(entries)
+    if start < 0:
+        return False  # no turn to judge
+    if r1_rules.missing_log(entries[:start], exempt, landed=entry_landed):
+        return False  # a gesture of an earlier turn waits for its own entry
+    gestures, log_calls = turn_calls(entries, start)
+    if not gestures:
+        return False  # the turn holds no gesture: what waits comes from before it
+    last_index, last_entry = gestures[-1]
+    since = last_entry.get("ts")
+    if not isinstance(since, str) or not since:
+        return False
+    if not any(i > last_index and entry_landed(command, entry, since) for i, entry, command in log_calls):
+        return False  # no entry added after the last gesture of the turn
+    vault = auto_vault(payload, [entry for _i, entry in gestures])
+    if not vault:
+        return False
+    import journal_add
+    now = datetime.datetime.now().astimezone()
+    when = now.replace(tzinfo=None).isoformat(timespec="minutes").replace("T", " ")
+    values = "; ".join(str(text) for text in missing)
+    code, message = journal_add.append_locked(vault, when, AUTO_TITLE, [("Gestes", values)])
+    if code != 0:
+        return False  # the entry did not land: the turn blocks as before
+    command = shlex.join([
+        "python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py"),
+        "--vault", vault, "--title", AUTO_TITLE, "--field", "Gestes=" + values])
+    ident = "r1-auto-" + now.strftime("%H%M%S")
+    line = before(ident, command, payload.get("cwd") or "")
+    line["session"] = session
+    line["auto_entry"] = True  # the entry the guard wrote itself: never a decision settled by it
+    line["entry_title"] = AUTO_TITLE
+    line["entry_fields"] = [["Gestes", values]]
+    session_log.append(session, line)
+    session_log.append(session, after(ident, message))
+    return True
+
+
 def log_unavailable():
     """The block reason when the session log folder cannot be created or written (2026-12-09,
     0.4.8 lot 20): nothing is recorded, so R1 cannot judge anything - the turn closes here."""
@@ -328,6 +461,10 @@ def run_hook(text):
         return ""
     missing = r1_rules.missing_log(entries, exempt, landed=entry_landed)
     if not missing:
+        return ""
+    if auto_entry(session, payload, entries, missing):
+        # 2026-12-09 (0.4.8 lot 24): the turn already wrote an entry after its last gesture --
+        # the guard appends the entry that settles the gestures left, and the turn ends.
         return ""
     if payload.get("stop_hook_active"):
         os.makedirs(session_log.sessions_root(), exist_ok=True)

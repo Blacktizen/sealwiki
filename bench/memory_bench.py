@@ -1130,6 +1130,68 @@ if run("ap"):
     c, o = sw("check", "--project", p3)
     report("ap", "(c) manifest with an empty raw object: check unchanged", c == 0, o[-300:])
 
+# aq — (lot 24, 09/12) a turn that already wrote an entry after its last gesture is not blocked again:
+# r1_guard appends itself ONE entry "Gestes du tour (auto)" naming each gesture left without one, and the
+# turn ends. With no entry after the last gesture, or when only a decision said in the prompt is left,
+# the turn blocks exactly as before.
+def aq_turn(name, session, words):
+    """A started session whose turn opens on a prompt: (project, vault)."""
+    p, v = mkproj(name)
+    ready(session, p, v)
+    prompt(session, p, words)
+    return p, v
+
+
+def aq_auto(log_text):
+    """Text of the "Gestes du tour (auto)" entry in a log.md ("" when the journal holds none)."""
+    block, keep = "", False
+    for line in log_text.split("\n"):
+        if line.startswith("## ["):
+            keep = "Gestes du tour (auto)" in line
+            block = line + "\n" if keep else ""
+        elif keep:
+            block += line
+    return block
+
+
+if run("aq"):
+    # (a) a Write of README.md, then an entry that does not name it: no block, the auto entry names it
+    p, v = aq_turn("autoentry", "saq1", "Update the readme of this project, then seal the turn.")
+    tool("saq1", p, "Write", {"file_path": os.path.join(p, "README.md"), "content": "notes\n"})
+    tool("saq1", p, "Bash", {"command": jadd(v, "readme touched", "Decision=the readme was updated")})
+    s = stop("saq1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    auto = aq_auto(log)
+    report("aq", "(a) an entry after the last gesture: the turn is not blocked", not blocked(s), s[:300])
+    report("aq", '(a) the journal holds a "Gestes du tour (auto)" entry naming README.md',
+           "write: README.md" in auto, "auto=" + auto[:300] + " log=" + log[-300:])
+    report("aq", "(a) the auto entry carries no Renvoi field", auto != "" and "Renvoi" not in auto, auto[:200])
+
+    # (b) a Write of README.md and no entry at all: blocks exactly as before
+    p, v = aq_turn("noentry", "saq2", "Update the readme of this project, then seal the turn.")
+    tool("saq2", p, "Write", {"file_path": os.path.join(p, "README.md"), "content": "notes\n"})
+    s = stop("saq2", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("aq", "(b) no entry after the last gesture: the turn blocks", blocked(s) and "README.md" in s, s[:300])
+    report("aq", "(b) no auto entry was written", aq_auto(log) == "", log[-300:])
+
+    # (c) a decision said in the prompt and an unrelated entry: blocks exactly as before
+    p, v = aq_turn("saidonly", "saq3", "OK, we decided: we go with SQLite, not JSON.")
+    tool("saq3", p, "Bash", {"command": jadd(v, "README typo", "Decision=spelling fixed")})
+    s = stop("saq3", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("aq", "(c) an unrelated entry never settles a decision said in the prompt", blocked(s), s[:300])
+    report("aq", "(c) no auto entry was written", aq_auto(log) == "", log[-300:])
+
+    # (d) the entry is written BEFORE the Write: blocks exactly as before
+    p, v = aq_turn("beforewrite", "saq4", "Update the readme of this project, then seal the turn.")
+    tool("saq4", p, "Bash", {"command": jadd(v, "readme touched", "Decision=the readme was updated")})
+    tool("saq4", p, "Write", {"file_path": os.path.join(p, "README.md"), "content": "notes\n"})
+    s = stop("saq4", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("aq", "(d) an entry written before the gesture does not settle it", blocked(s) and "README.md" in s, s[:300])
+    report("aq", "(d) no auto entry was written", aq_auto(log) == "", log[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
