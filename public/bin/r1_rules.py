@@ -1168,11 +1168,17 @@ def executed_writes(entries):
 
 
 def trace_only(files):
+    # 2026-12-09 (lot 33): committing the vault is tidying the memory itself, not a project
+    # gesture — every file inside a vault folder counts, not only vault/log.md (the vault holds
+    # its own structure: 01-context/.../raw/ each with a .keep). A stray backup like
+    # vault/log.md.bak is not the memory itself: it keeps its own entry (pinned since the base).
     if not files:
         return False
     for item in files:
         normalized = item.replace("\\", "/")
-        if normalized != "vault/log.md" and not normalized.endswith("/vault/log.md"):
+        if not (normalized.startswith("vault/") or "/vault/" in normalized):
+            return False
+        if normalized.endswith(".bak"):
             return False
     return True
 

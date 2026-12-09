@@ -1388,6 +1388,38 @@ if run("av"):
     report("av", "(d) a journal call hidden as an echo argument writes nothing and blocks",
            blocked(s) and "commit suite et notes.txt" not in logtxt, s[:300])
 
+# aw — (lot 33, 09/12) committing the vault is tidying the memory itself, not a project gesture:
+# trace_only must exempt every file inside a vault folder, not only vault/log.md. Without it the
+# close loops forever (commit the vault -> entry -> the entry dirties log.md -> commit again...).
+# The vault pages written stay tracked apart: the write line keeps its own rule.
+if run("aw"):
+    # (a) a commit carrying the whole vault (log.md + overview.md): the turn is not blocked
+    p, v = mkproj("vaultcommit")
+    ready("saw1", p, v)
+    tool("saw1", p, "Write", {"file_path": os.path.join(v, "overview.md"), "content": "# o\n- decision x\n"})
+    tool("saw1", p, "Bash", {"command": jadd(v, "overview.md mise a jour", "Decision=overview.md porte la decision x")})
+    tool("saw1", p, "Bash", {"command": "git add vault && git commit -q -m vault"})
+    s = stop("saw1", p)
+    report("aw", "(a) a commit carrying only the vault is not a project gesture", not blocked(s), s[:300])
+
+    # (b) the same commit also carries notes.txt, a project file outside the vault: the turn blocks
+    p2, v2 = mkproj("vaultmixed")
+    ready("saw2", p2, v2)
+    tool("saw2", p2, "Write", {"file_path": os.path.join(p2, "notes.txt"), "content": "n\n"})
+    tool("saw2", p2, "Write", {"file_path": os.path.join(v2, "overview.md"), "content": "# o\n- decision y\n"})
+    tool("saw2", p2, "Bash", {"command": jadd(v2, "overview.md mise a jour", "Decision=overview.md porte la decision y")})
+    tool("saw2", p2, "Bash", {"command": "git add -A && git commit -q -m vault"})
+    s = stop("saw2", p2)
+    report("aw", "(b) a commit carrying a project file outside the vault blocks", blocked(s), s[:300])
+
+    # (c) today's case kept: an entry, then a commit carrying only vault/log.md: not blocked
+    p3, v3 = mkproj("vaulttrace")
+    ready("saw3", p3, v3)
+    tool("saw3", p3, "Bash", {"command": jadd(v3, "entree seule", "Decision=une entree")})
+    tool("saw3", p3, "Bash", {"command": "git add vault/log.md && git commit -q -m trace"})
+    s = stop("saw3", p3)
+    report("aw", "(c) a commit carrying only vault/log.md stays exempt", not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
