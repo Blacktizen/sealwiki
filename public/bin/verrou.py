@@ -94,6 +94,9 @@ def catchup(root, vault, current):
             return None
 
     gestes = r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)
+    # lot 39 : rien ne manque => rien a rattraper, pas de blocage pour rien
+    if not gestes:
+        return None
 
     since = None
     for e in entries:
@@ -506,6 +509,60 @@ def _autotest_body(tmp):
     out5b, err5b, code5b = _run_sub(["bogus"], env=env)
     ok5 = code5a == 3 and "pas de vault" in out5a and code5b == 2 and USAGE in err5b
     results.append(("PASS" if ok5 else "FAIL", 5, "code3 + pas de vault + code2 usage", "code5a=" + str(code5a) + " " + repr(out5a[:60]) + " code5b=" + str(code5b)))
+
+    # Epreuves 6 et 7 (lot 39, 10/12) : catchup ne se declenche que si un geste manque.
+    # 6 : chaque geste a son entree, cloture scellee, un geste vient apres le sceau (page du
+    #     vault modifiee, journalisee elle aussi) : catchup rend None - pas de rattrapage.
+    # 7 : une ecriture sans entree : catchup garde son rattrapage et nomme le fichier.
+    import session_event
+    root_real, vault_real = vault_locate.resolve(proj)
+
+    def _sess_entry(session, payload):
+        ts = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        full = dict(payload)
+        full["session_id"] = session
+        full["cwd"] = proj
+        session_log.append(session, session_event.build(full, ts, vault_real, []))
+
+    def _sess_write(session, call_id, path):
+        _sess_entry(session, {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_use_id": call_id,
+                              "tool_input": {"file_path": path, "content": "x"}})
+        open(path, "w").write("x\n")
+        _sess_entry(session, {"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_use_id": call_id,
+                              "tool_response": {"ok": True}})
+
+    def _sess_jadd(session, call_id, title, field):
+        cmd = ("python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py")
+               + " --vault " + vault_real + ' --title "' + title + '" --field "' + field + '"')
+        _sess_entry(session, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": call_id,
+                              "tool_input": {"command": cmd}})
+        key, value = field.split("=", 1)
+        journal_add.append(vault_real, now()[:16].replace("T", " "), title, [(key, value)])
+        _sess_entry(session, {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_use_id": call_id,
+                              "tool_response": {"stdout": "", "stderr": "", "exit": 0}})
+
+    # Epreuve 6 : rien ne manque apres le sceau -> pas de rattrapage
+    _sess_entry("z6", {"hook_event_name": "SessionStart", "source": "startup"})
+    _sess_write("z6", "w6a", os.path.join(proj, "a.txt"))
+    _sess_jadd("z6", "b6a", "a.txt cree", "Decision=a.txt ecrit")
+    session_log.append("z6", {"ts": now(), "session": "z6", "cwd": proj, "vault": vault_real,
+                              "event": "close_sealed", "pages": {}})
+    _sess_write("z6", "w6b", os.path.join(vault_real, "overview.md"))
+    _sess_jadd("z6", "b6b", "overview range", "Decision=overview.md range")
+    _sess_entry("z6", {"hook_event_name": "Stop", "stop_hook_active": False})
+    _sess_entry("z6", {"hook_event_name": "SessionEnd", "reason": "exit"})
+    c6 = catchup(root_real, vault_real, "z7")
+    ok6 = c6 is None
+    results.append(("PASS" if ok6 else "FAIL", 6, "catchup None quand chaque geste a son entree", repr(c6)[:140]))
+
+    # Epreuve 7 : un geste sans entree garde son rattrapage
+    _sess_entry("z8", {"hook_event_name": "SessionStart", "source": "startup"})
+    _sess_write("z8", "w7a", os.path.join(proj, "b.txt"))
+    _sess_entry("z8", {"hook_event_name": "Stop", "stop_hook_active": False})
+    _sess_entry("z8", {"hook_event_name": "SessionEnd", "reason": "exit"})
+    c7 = catchup(root_real, vault_real, "z9")
+    ok7 = bool(c7) and any("b.txt" in g for g in c7.get("gestes", []))
+    results.append(("PASS" if ok7 else "FAIL", 7, "catchup garde le rattrapage et nomme b.txt", repr(c7)[:140]))
 
     all_pass = True
     for status, num, expected, obtained in results:

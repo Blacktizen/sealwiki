@@ -1553,6 +1553,47 @@ if run("bb"):
            not any(l.startswith("- [") and "] cl\u00f4ture scell\u00e9e" in l for l in s.splitlines()),
            s[:300])
 
+# bc — (lot 39, 10/12) no catch-up when nothing is missing: measured 09/12 at the comparative
+# bench (compare/v2) — a session whose every gesture had its entry and whose close was sealed
+# still announced MODE RATTRAPAGE ("Gestes sans entrée : - aucun") because one gesture came
+# after the seal and changed vault pages; the agent did the close instead of answering.
+# French assertions ⇒ SEALWIKI_LANG=fr (the bench default is en), like case ba.
+if run("bc"):
+    old_lang = ENV.get("SEALWIKI_LANG")
+    ENV["SEALWIKI_LANG"] = "fr"
+    try:
+        # (a) every gesture has its entry, the close is sealed, then a vault page is written
+        # after the seal (with its own entry): nothing to catch up — no RATTRAPAGE at the next start
+        p, v = mkproj("nocatchup")
+        ready("sbc1", p, v)
+        tool("sbc1", p, "Write", {"file_path": os.path.join(p, "a.txt"), "content": "a\n"})
+        tool("sbc1", p, "Bash", {"command": jadd(v, "a.txt cree", "Decision=a.txt ecrit")})
+        sw("close", "--seal", "--project", p)
+        tool("sbc1", p, "Write", {"file_path": os.path.join(v, "overview.md"), "content": "# overview range\n"})
+        tool("sbc1", p, "Bash", {"command": jadd(v, "overview range", "Decision=overview.md range")})
+        stop("sbc1", p)
+        fire("SessionEnd", {"session_id": "sbc1", "cwd": p, "hook_event_name": "SessionEnd",
+                            "reason": "exit", "transcript_path": ""}, p)
+        s2 = start("sbc2", p)
+        report("bc", "(a) every gesture has its entry and the close was sealed: the next start says no RATTRAPAGE",
+               "RATTRAPAGE" not in s2.upper(), s2[:300])
+
+        # (b) a write with no entry: the next start keeps its RATTRAPAGE and names b.txt
+        p2, v2 = mkproj("catchup")
+        ready("sbc3", p2, v2)
+        tool("sbc3", p2, "Write", {"file_path": os.path.join(p2, "b.txt"), "content": "b\n"})
+        stop("sbc3", p2)
+        fire("SessionEnd", {"session_id": "sbc3", "cwd": p2, "hook_event_name": "SessionEnd",
+                            "reason": "exit", "transcript_path": ""}, p2)
+        s3 = start("sbc4", p2)
+        report("bc", "(b) a gesture without entry keeps its RATTRAPAGE, naming b.txt",
+               "RATTRAPAGE" in s3.upper() and "b.txt" in s3, s3[:300])
+    finally:
+        if old_lang is None:
+            ENV.pop("SEALWIKI_LANG", None)
+        else:
+            ENV["SEALWIKI_LANG"] = old_lang
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
