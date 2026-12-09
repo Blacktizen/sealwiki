@@ -306,9 +306,23 @@ def persist_missing(payload, entries, session, missing):
             handle.write(json.dumps({"ts": stamp, "session": session, "geste": gesture}, ensure_ascii=False) + "\n")
 
 
+def log_unavailable():
+    """The block reason when the session log folder cannot be created or written (2026-12-09,
+    0.4.8 lot 20): nothing is recorded, so R1 cannot judge anything - the turn closes here."""
+    root = session_log.sessions_root()
+    if session_log.root_ready(root):
+        return ""
+    return ("SESSION LOG UNAVAILABLE: " + str(root)
+            + " - R1 cannot record anything here. Make this folder writable "
+            "(SEALWIKI_SESSIONS or SEALWIKI_HOME), then finish.")
+
+
 def run_hook(text):
     payload = json.loads(text)
     session = payload["session_id"]
+    down = log_unavailable()
+    if down:
+        return json.dumps({"decision": "block", "reason": down})
     entries = load_entries(session)
     if not turn_blocks(payload, entries):
         return ""

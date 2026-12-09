@@ -864,6 +864,126 @@ if run("ai"):
     c, o = sw("close", "--check", "--project", p)
     report("ai", "(c) closing without a known session blocks as before", c != 0, o[-300:])
 
+# aj — git that rewrites the journal: "git checkout -- vault/log.md" passed every guard (write_guard
+# lets any command made only of git through), erased a journal entry, and close --check stayed green.
+# A git command that can rewrite a protected path is refused like a direct write to it; every other
+# git command passes as before.
+if run("aj"):
+    p, v = mkproj("gitwipe")
+    os.makedirs(os.path.join(p, "src"), exist_ok=True)
+    open(os.path.join(p, "src", "a.py"), "w").write("a\n")
+    subprocess.run("git add -A && git commit -qm base", shell=True, cwd=p, env=ENV, capture_output=True)
+    ready("saj", p, v)
+    r = tool("saj", p, "Bash", {"command": "git checkout -- vault/log.md"})
+    report("aj", "(a) git checkout -- vault/log.md is refused", r == "deny", r)
+    r = tool("saj", p, "Bash", {"command": "git restore vault/log.md"})
+    report("aj", "(a) git restore vault/log.md is refused", r == "deny", r)
+    r = tool("saj", p, "Bash", {"command": "git checkout -- src/a.py"})
+    report("aj", "(a) git checkout -- src/a.py passes", r == "ok", r)
+    r = tool("saj", p, "Bash", {"command": "git commit -m x"})
+    report("aj", "(a) git commit -m x passes", r == "ok", r)
+    r = tool("saj", p, "Bash", {"command": "git reset --hard"})
+    report("aj", "(a) git reset --hard passes while vault/log.md is not modified", r == "ok", r)
+    tool("saj", p, "Bash", {"command": jadd(v, "entree du cas git wipe", "Decision=le journal ne se reecrit pas")})
+    r = tool("saj", p, "Bash", {"command": "git reset --hard"})
+    report("aj", "(b) git reset --hard is refused once vault/log.md is modified", r == "deny", r)
+
+# ak — the session log folder cannot be created or written: session_log reports the error but R1 sees
+# nothing at all, so both guards close instead of letting everything pass.
+if run("ak"):
+    p, v = mkproj("sessionsro")
+    ro = os.path.join(BANC, "ro-sessions")
+    os.makedirs(ro, exist_ok=True)
+    os.chmod(ro, 0o555)
+    ENV1 = dict(ENV, SEALWIKI_SESSIONS=ro)
+
+    def fire1(event, payload, cwd, env):
+        out = []
+        for cmd in hooks(event):
+            q = subprocess.run(cmd, shell=True, input=json.dumps(payload), capture_output=True, text=True,
+                               env=env, cwd=cwd, timeout=120)
+            out.append(q.stdout + q.stderr)
+        return "\n".join(out)
+
+    def tool1(session, cwd, name, inp, env):
+        n[0] += 1
+        base = {"session_id": session, "cwd": cwd, "transcript_path": "", "tool_name": name,
+                "tool_use_id": "t%d" % n[0], "tool_input": inp}
+        pre = fire1("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd, env)
+        if '"deny"' in pre:
+            return "deny", pre
+        resp = {}
+        if name == "Bash":
+            q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=env, cwd=cwd)
+            resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
+        elif name == "Write":
+            f = inp["file_path"]
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            open(f, "w").write(inp.get("content", "x"))
+            resp = {"ok": True}
+        elif name == "Read":
+            resp = {"content": open(inp["file_path"]).read() if os.path.exists(inp["file_path"]) else ""}
+        fire1("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd, env)
+        return "ok", resp
+
+    def ready1(session, cwd, vault, env):
+        fire1("SessionStart", {"session_id": session, "cwd": cwd, "hook_event_name": "SessionStart",
+                               "source": "startup", "transcript_path": ""}, cwd, env)
+        tool1(session, cwd, "Read", {"file_path": os.path.join(vault, "overview.md")}, env)
+
+    def stop1(session, cwd, env):
+        return fire1("Stop", {"session_id": session, "cwd": cwd, "hook_event_name": "Stop",
+                              "stop_hook_active": False, "transcript_path": ""}, cwd, env)
+
+    # (a) the session log folder is read-only (chmod 0555): nothing can be recorded
+    ready1("sak1", p, v, ENV1)
+    r, out = tool1("sak1", p, "Write", {"file_path": os.path.join(p, "app.py"), "content": "x\n"}, ENV1)
+    report("ak", "(a) with no writable session log, write_guard refuses the write",
+           r == "deny" and "SESSION LOG UNAVAILABLE" in out, str(out)[:300])
+    s = stop1("sak1", p, ENV1)
+    report("ak", "(a) with no writable session log, the Stop guard blocks",
+           blocked(s) and "SESSION LOG UNAVAILABLE" in s, s[:300])
+    # (b) the folder writable again: behaviour unchanged (the write passes, the gesture blocks the turn)
+    os.chmod(ro, 0o755)
+    ready1("sak2", p, v, ENV1)
+    r, out = tool1("sak2", p, "Write", {"file_path": os.path.join(p, "b.py"), "content": "y\n"}, ENV1)
+    report("ak", "(b) with a writable session log, the write passes", r == "ok", str(out)[:300])
+    s = stop1("sak2", p, ENV1)
+    report("ak", "(b) with a writable session log, the turn still blocks on the gesture without entry",
+           blocked(s) and "SESSION LOG UNAVAILABLE" not in s, s[:300])
+    os.chmod(ro, 0o755)
+
+# al — the closing command never counts as a gesture: sealwiki.py close --seal run from a copy of the
+# plugin under another folder counted itself as a gesture without entry, which made the seal impossible.
+if run("al"):
+    p, v = mkproj("sealpath")
+    other = os.path.join(BANC, "otherbin")
+    shutil.copytree(BIN, other)
+    ready("sal", p, v)
+
+    def tool2(session, cwd, name, inp):
+        n[0] += 1
+        base = {"session_id": session, "cwd": cwd, "transcript_path": "", "tool_name": name,
+                "tool_use_id": "t%d" % n[0], "tool_input": inp}
+        pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
+        if '"deny"' in pre:
+            return "deny", {"stdout": pre, "exit": -1}
+        q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
+        fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd)
+        return "ok", resp
+
+    cmd = "python3 " + os.path.join(other, "sealwiki.py") + " close --seal --project " + p
+    r, resp = tool2("sal", p, "Bash", {"command": cmd})
+    log_txt = open(os.path.join(v, "log.md")).read()
+    report("al", "(a) close --seal from a copy under another folder is not a gesture: the seal is set",
+           r == "ok" and resp["exit"] == 0 and "GESTURE WITHOUT ENTRY" not in resp["stdout"]
+           and "SEAL SET" in resp["stdout"] and "Manifeste:" in log_txt,
+           "verdict=" + r + " exit=" + str(resp["exit"]) + " " + (resp["stdout"] + resp["stderr"])[:400])
+    s = stop("sal", p)
+    report("al", "(a) the closing command leaves no gesture pending: the turn is not blocked",
+           not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

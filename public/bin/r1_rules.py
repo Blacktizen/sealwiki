@@ -130,6 +130,34 @@ def is_log_call(command):
     return bool(LOG_CALL.search(effective_command(command)))
 
 
+# 2026-12-09 (0.4.8 lot 20): the closing command never counts as a gesture, whatever folder it was
+# launched from. close --seal run from a copy of the plugin under another folder counted itself as a
+# gesture without entry (its own tool_after line does not exist yet while it runs), which made the
+# seal impossible.
+CLOSE_SCRIPTS = ("sealwiki.py", "verrou.py")
+
+
+def is_close_command(command):
+    """True when the command runs an executable named sealwiki.py followed by close, or verrou.py
+    followed by close -- the closing itself, never a gesture."""
+    if not isinstance(command, str) or not command.strip():
+        return False
+    try:
+        import shell_split
+        pieces = shell_split.split_segments(command)
+    except Exception:
+        pieces = [command]
+    for piece in pieces:
+        try:
+            words = shlex.split(piece)
+        except ValueError:
+            continue
+        for k in range(len(words) - 1):
+            if os.path.basename(words[k]) in CLOSE_SCRIPTS and words[k + 1] == "close":
+                return True
+    return False
+
+
 def strip_outer_quotes(value):
     if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
         return value[1:-1]
@@ -941,9 +969,11 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
             pending.append(("git", gesture_text(text), minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
-        if gesture == "" and command not in mcp_texts:
+        if gesture == "" and command not in mcp_texts and not is_close_command(command):
             # no git word in the command, but the two snapshots of the call saw HEAD or a ref
             # move: a commit, a merge or a tag made by a script run by its name (2026-12-08, lot 11)
+            # 2026-12-09 (0.4.8 lot 20): never the closing command itself -- while it runs, its own
+            # tool_after line does not exist yet, so it looks opaque and counted itself as a gesture
             ref_texts = snaprefs.get(entry.get("id"), ())
             for ref_text in ref_texts:
                 pending.append(("git", ref_text, minute))
