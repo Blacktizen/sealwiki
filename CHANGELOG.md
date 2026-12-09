@@ -1,14 +1,12 @@
 # Changelog
 
 ## 0.4.8 — 2026-12-09
-- A git command that can rewrite the journal or `.sealwiki/` (checkout, restore, rm, mv, stash, clean, reset --hard) is refused like a direct write.
-- The PreToolUse and Stop guards block when the session log folder cannot be written (fail closed).
 - The close command (`sealwiki.py close`, `verrou.py close`) never counts itself as a gesture, whatever its path.
 - A session's gaps are settled only by a `Renvoi` (or `Session`) field holding its full id; a prefix or a mention elsewhere no longer settles them.
 - An unreadable or invalid manifest makes `check` fail (MANIFEST UNREADABLE).
 - `close --check --session` ends with PARTIAL CHECK instead of a full-close line.
 - The start banner shows the version.
-- `bash -c`, `sh -c`, `zsh -c` and `eval` are read like a direct command by the write guard; the close command is recognized only as the executable; a manifest without a `raw` object is unreadable.
+- The close command is recognized only as the executable; a manifest without a `raw` object is unreadable.
 - A turn that already wrote a journal entry after its last gesture is no longer blocked: the Stop guard adds a "Gestes du tour (auto)" entry naming the remaining gestures exactly. Decisions said in the prompt are never settled this way.
 
 ## 0.4.7 — 2026-12-09

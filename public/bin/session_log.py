@@ -34,23 +34,6 @@ def anchors_root():
     return sessions_root().rstrip("/") + "-anchors"
 
 
-def root_ready(root=None):
-    """True when the session log folder exists or can be created, and can be written.
-    2026-12-09 (0.4.8 lot 20): a folder that cannot be created or written blinds R1 completely -
-    nothing is recorded, so every guard closes on it instead of letting everything pass."""
-    target = sessions_root() if root is None else root
-    if not isinstance(target, str) or not target.strip():
-        return False
-    try:
-        os.makedirs(target, exist_ok=True)
-    except Exception:
-        return False
-    try:
-        return os.path.isdir(target) and os.access(target, os.W_OK | os.X_OK)
-    except Exception:
-        return False
-
-
 def log_path(session):
     matches = sorted(glob.glob(os.path.join(sessions_root(), "*", session + ".jsonl")))
     if matches:
