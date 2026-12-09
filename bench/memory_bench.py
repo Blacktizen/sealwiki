@@ -1345,6 +1345,49 @@ if run("au"):
     s = stop("sau3", p3)
     report("au", "(c) an MCP entry that names no gesture leaves the turn blocked", blocked(s), s[:300])
 
+# av — (lot 32, 09/12) a journal call launched with an env-var assignment in front of python3
+# (PYTHONPYCACHEPREFIX=$(mktemp -d) python3 ..., X=1 python3 ...) or with a python3 option
+# (python3 -I ...) writes its entry all the same: LOG_CALL must recognize it, or the turn blocks
+# for nothing. "echo X=1 python3 journal_add.py ..." stays the argument of echo: nothing is written.
+if run("av"):
+    # (a) env prefix with a $(...) value: the entry lands, the turn is not blocked
+    p, v = mkproj("envprefix")
+    ready("sav1", p, v)
+    tool("sav1", p, "Write", {"file_path": os.path.join(p, "notes.txt"), "content": "suite\n"})
+    tool("sav1", p, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    tool("sav1", p, "Bash", {"command": "PYTHONPYCACHEPREFIX=$(mktemp -d) " + jadd(v, "commit suite et notes.txt", "Decision=notes.txt commit suite")})
+    s = stop("sav1", p)
+    report("av", "(a) a journal call with an env prefix settles the gestures it names", not blocked(s), s[:300])
+
+    # (b) python3 -I: the entry lands, the turn is not blocked
+    p2, v2 = mkproj("pyopt")
+    ready("sav2", p2, v2)
+    tool("sav2", p2, "Write", {"file_path": os.path.join(p2, "notes.txt"), "content": "suite\n"})
+    tool("sav2", p2, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    tool("sav2", p2, "Bash", {"command": jadd(v2, "commit suite et notes.txt", "Decision=notes.txt commit suite").replace("python3 ", "python3 -I ", 1)})
+    s = stop("sav2", p2)
+    report("av", "(b) a journal call run with python3 -I settles the gestures it names", not blocked(s), s[:300])
+
+    # (c) env prefix, an entry that names no gesture: the turn blocks
+    p3, v3 = mkproj("envunnamed")
+    ready("sav3", p3, v3)
+    tool("sav3", p3, "Write", {"file_path": os.path.join(p3, "notes.txt"), "content": "suite\n"})
+    tool("sav3", p3, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    tool("sav3", p3, "Bash", {"command": "X=1 " + jadd(v3, "reunion d equipe", "Decision=rien d autre")})
+    s = stop("sav3", p3)
+    report("av", "(c) an entry that names no gesture leaves the turn blocked", blocked(s), s[:300])
+
+    # (d) echo X=1 python3 journal_add.py: nothing is written to the journal, the turn blocks
+    p4, v4 = mkproj("echovar")
+    ready("sav4", p4, v4)
+    tool("sav4", p4, "Write", {"file_path": os.path.join(p4, "notes.txt"), "content": "suite\n"})
+    tool("sav4", p4, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    tool("sav4", p4, "Bash", {"command": "echo X=1 " + jadd(v4, "commit suite et notes.txt", "Decision=notes.txt commit suite")})
+    s = stop("sav4", p4)
+    logtxt = open(os.path.join(v4, "log.md")).read() if os.path.exists(os.path.join(v4, "log.md")) else ""
+    report("av", "(d) a journal call hidden as an echo argument writes nothing and blocks",
+           blocked(s) and "commit suite et notes.txt" not in logtxt, s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

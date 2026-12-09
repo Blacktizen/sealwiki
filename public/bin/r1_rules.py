@@ -20,7 +20,9 @@ GESTURES = [
     r"\bschtasks\s+/(?:create|change|delete)\b",
     r"\bcrontab\s+-[er]\b",
 ]
-LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*)(?:\S*/)?python3?\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
+# 2026-12-09 (0.4.8 lot 32): a journal call may carry env assignments before python3
+# (X=1, PYTHONPYCACHEPREFIX=$(mktemp -d)) and options after it (-I, -u, -B).
+LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|\S+)\s+)*(?:\S*/)?python3?(?:\s+-\S+)*\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
 VAULT_ARG = re.compile(r"--vault\s+(\S+)")
 PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 CD_ARG = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
@@ -1253,6 +1255,21 @@ def _autotest():
         print("PASS 2 is_log_call/log_vaults: expected " + repr(expected2) + " got " + repr(got2))
     else:
         print("FAIL 2 is_log_call/log_vaults: expected " + repr(expected2) + " got " + repr(got2))
+        failures += 1
+
+    # Test 2b (2026-12-09, 0.4.8 lot 32): env assignments before python3 and options after it
+    expected2b = [True, True, True, True, False]
+    got2b = [
+        is_log_call("PYTHONPYCACHEPREFIX=$(mktemp -d) python3 a/journal_add.py --vault v --title t"),
+        is_log_call("X=1 python3 a/journal_add.py --vault v --title t"),
+        is_log_call("cd p && X=1 python3 journal_add.py --vault v --title t"),
+        is_log_call("python3 -I a/journal_add.py --vault v --title t"),
+        is_log_call("echo X=1 python3 journal_add.py --vault v --title t"),
+    ]
+    if got2b == expected2b:
+        print("PASS 2b is_log_call env prefix and options: expected " + repr(expected2b) + " got " + repr(got2b))
+    else:
+        print("FAIL 2b is_log_call env prefix and options: expected " + repr(expected2b) + " got " + repr(got2b))
         failures += 1
 
     # Test 3: missing_log with basic scenarios (no landed provided = nothing clears)
