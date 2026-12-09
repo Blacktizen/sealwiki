@@ -1508,6 +1508,30 @@ if run("az"):
     report("az", "going back to the previous branch is not a commit: the turn is not blocked",
            not blocked(s), s[:300])
 
+# ba — (lot 37, 10/12) a beginner must read the banner and understand that the close SAVES the
+# session in the project memory; a folder without memory must create it without asking when the
+# request already says it is a new project. The assertions are French, so this case runs the
+# SessionStart hook with SEALWIKI_LANG=fr (the bench default is en).
+if run("ba"):
+    p, v = mkproj("accueil")
+    g = os.path.join(BANC, "accueil-sans-vault")
+    os.makedirs(g)
+    subprocess.run(["git", "init", "-q", g], env=ENV)  # a git folder with no vault (the bac scenario)
+    old_lang = ENV.get("SEALWIKI_LANG")
+    ENV["SEALWIKI_LANG"] = "fr"
+    try:
+        s1 = start("sba1", p)
+        report("ba", "(a) in a project, the banner says the close saves the session in the project memory",
+               "dites « clôture »" in s1 and "mémoire du projet" in s1, s1[:300])
+        s2 = start("sba2", g)
+        report("ba", "(b) in a git folder without a vault, a new project gets its memory without asking",
+               "crée la mémoire sans rien demander" in s2 and "Avant tout autre geste" not in s2, s2[:300])
+    finally:
+        if old_lang is None:
+            ENV.pop("SEALWIKI_LANG", None)
+        else:
+            ENV["SEALWIKI_LANG"] = old_lang
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

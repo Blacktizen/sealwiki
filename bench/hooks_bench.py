@@ -84,7 +84,7 @@ def run(sc):
 if run("a"):
     d = os.path.join(BANC, "hors-projet"); os.makedirs(d)
     s = start("sa", d)
-    report("a", "le démarrage hors projet demande « nouveau projet ou existant ? »", "nouveau projet ou existant" in s, s[:300])
+    report("a", "le démarrage hors projet demande « Je la crée (nouveau projet) ou c'est un projet existant ? »", "nouveau projet) ou c'est un projet existant" in s, s[:300])
     report("a", "le message visible annonce sealwiki branché", "sealwiki branché" in s or "garde-fous" in s, s[:300])
     report("a", "rien n'est créé tout seul", not os.path.exists(os.path.join(d, "vault")))
 
