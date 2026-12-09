@@ -172,11 +172,17 @@ def is_log_call(command):
 # seal impossible.
 CLOSE_SCRIPTS = ("sealwiki.py", "verrou.py")
 PYTHON_RUNNERS = ("python", "python3")
+ASSIGN_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _close_segment(text):
     """True when a segment of text runs a CLOSE_SCRIPT as its EXECUTABLE -- the first word, or the
-    first word after python, python3 or a path ending in python/python3 -- followed by close."""
+    first word after python, python3 or a path ending in python/python3 -- followed by close.
+    2026-12-09 (0.4.8 lot 34): NAME=value assignments in front of the runner and python options
+    (-I, -u, -B) after it are skipped: "PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -I sealwiki.py
+    close" is the closing too. shlex splits an unquoted $( ... ) value into several words: the
+    assignment skip continues until the parentheses balance. Text where the closing is only the
+    argument of another command ("echo python3 -I sealwiki.py close") stays what it was."""
     try:
         import shell_split
         pieces = shell_split.split_segments(text)
@@ -188,8 +194,16 @@ def _close_segment(text):
         except ValueError:
             continue
         k = 0
+        while k < len(words) and ASSIGN_WORD.match(words[k]):
+            depth = words[k].count("(") - words[k].count(")")
+            k += 1
+            while k < len(words) and depth > 0:
+                depth += words[k].count("(") - words[k].count(")")
+                k += 1
         if k < len(words) and words[k].rsplit("/", 1)[-1] in PYTHON_RUNNERS:
             k += 1
+            while k < len(words) and words[k].startswith("-"):
+                k += 1
         if (k + 1 < len(words) and words[k].rsplit("/", 1)[-1] in CLOSE_SCRIPTS
                 and words[k + 1] == "close"):
             return True
@@ -1698,6 +1712,22 @@ def _autotest():
         print("FAIL 25 unknown target framed by unchanged snapshots: expected [] then a write line got " + repr(got25))
         failures += 1
     shutil.rmtree(base25, ignore_errors=True)
+
+    # Test 26: a closing command with an env-var assignment in front of python3 or with a python3
+    # option (-I) is still the closing, never a gesture (2026-12-09, 0.4.8 lot 34); the same text
+    # carried as the argument of another command (echo ...) stays a gesture
+    expected26 = [True, True, True, False]
+    got26 = [
+        is_close_command("python3 -I /a/public/bin/sealwiki.py close --check --project /p"),
+        is_close_command("PYTHONPYCACHEPREFIX=/tmp/x python3 /a/public/bin/sealwiki.py close --seal --project /p"),
+        is_close_command("X=1 python3 -I /a/public/bin/verrou.py close --project /p"),
+        is_close_command("echo python3 -I sealwiki.py close --check"),
+    ]
+    if got26 == expected26:
+        print("PASS 26 is_close_command env prefix and python3 option: expected " + repr(expected26) + " got " + repr(got26))
+    else:
+        print("FAIL 26 is_close_command env prefix and python3 option: expected " + repr(expected26) + " got " + repr(got26))
+        failures += 1
 
     return 0 if failures == 0 else 1
 

@@ -1420,6 +1420,51 @@ if run("aw"):
     s = stop("saw3", p3)
     report("aw", "(c) a commit carrying only vault/log.md stays exempt", not blocked(s), s[:300])
 
+# ax — (lot 34, 09/12) the closing command run with a python3 option (python3 -I ...) or with an
+# env-var assignment in front (PYTHONPYCACHEPREFIX=$(mktemp -d) python3 ...) is still the closing:
+# _close_segment must recognize it, or it counts itself as a gesture without entry and the turn
+# blocks. "echo python3 -I sealwiki.py close ..." stays the argument of echo, never the closing.
+if run("ax"):
+    # (a) python3 -I ... close --check: the turn is not blocked
+    p, v = mkproj("closeopt")
+    ready("sax1", p, v)
+    tool("sax1", p, "Bash", {"command": "python3 -I " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + p})
+    s = stop("sax1", p)
+    report("ax", "(a) close --check run with python3 -I is not a gesture: the turn is not blocked",
+           not blocked(s), s[:300])
+
+    # (b) PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -I ... close --check: the turn is not blocked
+    p2, v2 = mkproj("closeenv")
+    ready("sax2", p2, v2)
+    tool("sax2", p2, "Bash", {"command": "PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -I " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + p2})
+    s = stop("sax2", p2)
+    report("ax", "(b) close --check run with an env prefix and python3 -I is not a gesture: the turn is not blocked",
+           not blocked(s), s[:300])
+
+    # (c) witness (the task fallback: (a) and (b) were already green before the fix, the false
+    # gesture lives inside close --check itself: while it runs, its own tool_before line is open
+    # in the journal and it counts itself). The closing command run as a tool call must exit 0
+    # and say no missing gesture.
+    p3, v3 = mkproj("closewitness")
+    ready("sax3", p3, v3)
+    n[0] += 1
+    cmd3 = "python3 -I " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + p3
+    base3 = {"session_id": "sax3", "cwd": p3, "transcript_path": "", "tool_name": "Bash",
+             "tool_use_id": "t%d" % n[0], "tool_input": {"command": cmd3}}
+    fire("PreToolUse", dict(base3, hook_event_name="PreToolUse"), p3)
+    q3 = subprocess.run(cmd3, shell=True, capture_output=True, text=True, env=ENV, cwd=p3)
+    fire("PostToolUse", dict(base3, hook_event_name="PostToolUse",
+                             tool_response={"stdout": q3.stdout, "stderr": q3.stderr, "exit": q3.returncode}), p3)
+    out3 = q3.stdout + q3.stderr
+    report("ax", "(c) close --check run with python3 -I as a tool call exits 0 and says no missing gesture",
+           q3.returncode == 0 and "GESTE SANS ENTR" not in out3 and "GESTURE WITHOUT ENTRY" not in out3,
+           "exit=" + str(q3.returncode) + " " + out3[:300])
+
+    # (d) the task's witness: close --check called via sw() says no missing gesture
+    c4, o4 = sw("close", "--check", "--project", p3)
+    report("ax", "(d) close --check called via sw() says no missing gesture",
+           "GESTE SANS ENTR" not in o4 and "GESTURE WITHOUT ENTRY" not in o4, o4[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
