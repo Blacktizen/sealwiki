@@ -400,6 +400,14 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
         if root:
             lignes.extend(overview_decision_problem(root, vault))
 
+        # Journal amputé depuis le sceau (2026-12-09, 0.4.8 lot 29) : le manifeste a enregistré
+        # log_bytes/log_sha256/entries ; si le journal ne contient plus ce qui a été scellé,
+        # la clôture est incomplète. Import dans la fonction : seal_cmd importe close_scope.
+        import seal_cmd
+        man_code, man_lignes = seal_cmd.verify_manifest(project)
+        if man_code != 0:
+            lignes.extend(man_lignes)
+
         # Déterminer les problèmes
         problem_prefixes = (
             "GESTE SANS ENTRÉE",
@@ -407,6 +415,10 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
             "MANQUES ILLISIBLES",
             "VAULT : ",
             "OVERVIEW À REVOIR",
+            # 2026-12-09 (0.4.8 lot 29) : les lignes de seal_cmd.verify_manifest bloquent la clôture
+            "JOURNAL AMPUT",
+            "CHECK ROUGE",
+            "MANIFESTE ILLISIBLE",
         )
         problemes = [l for l in lignes if l.startswith(problem_prefixes)]
 

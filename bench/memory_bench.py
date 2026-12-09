@@ -1246,6 +1246,62 @@ if run("as"):
     s = stop("sas4", p)
     report("as", "(d) git tag v1 is a gesture: the turn blocks", blocked(s), s[:300])
 
+# at — (lot 29, 09/12) the END of a sealed log gone since the seal must be seen: the manifest holds
+# log_bytes (the byte length of the log whose sha it records); check, close --check and the resume fail
+# when the current log no longer starts with those bytes. An old manifest without log_bytes falls back
+# to its entries count. A log that GREW since the seal is normal.
+if run("at"):
+    p, v = mkproj("amput")
+    ready("sat1", p, v)
+    tool("sat1", p, "Write", {"file_path": os.path.join(p, "note1.txt"), "content": "a\n"})
+    tool("sat1", p, "Bash", {"command": jadd(v, "note one", "Decision=wrote note1.txt")})
+    tool("sat1", p, "Write", {"file_path": os.path.join(p, "note2.txt"), "content": "b\n"})
+    tool("sat1", p, "Bash", {"command": jadd(v, "note two", "Decision=wrote note2.txt")})
+    c, o = sw("close", "--seal", "--project", p)
+    report("at", "(a) close --seal sets the seal", c == 0 and "SEAL SET" in o,
+           "code=" + str(c) + " " + o[:300])
+
+    # (a) one entry added after the seal: the log grew — normal, nothing is amputated
+    tool("sat1", p, "Bash", {"command": jadd(v, "note three", "Note=added after the seal")})
+    c, o = sw("check", "--project", p)
+    report("at", "(a) one entry added after the seal: check says CHECK OK",
+           c == 0 and "CHECK OK" in o, "code=" + str(c) + " " + o[:300])
+    c, o = sw("close", "--check", "--project", p)
+    report("at", "(a) close --check does not say JOURNAL AMPUTÉ", "JOURNAL AMPUT" not in o,
+           "code=" + str(c) + " " + o[-300:])
+
+    # (b) the same log cut: only its first bytes, up to the start of the LAST sealed entry
+    # (the entry before the closing entry): the seal covered two entries, one is left.
+    log_path = os.path.join(v, "log.md")
+    text = open(log_path, encoding="utf-8").read()
+    cut = text.find("## [", text.find("## [") + 1)
+    open(log_path, "w", encoding="utf-8").write(text[:cut])
+    c, o = sw("check", "--project", p)
+    report("at", "(b) log cut before its last sealed entry: check exits 9 and says JOURNAL AMPUTÉ",
+           c == 9 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[:300])
+    c, o = sw("close", "--check", "--project", p)
+    report("at", "(b) close --check fails and says JOURNAL AMPUTÉ",
+           c != 0 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[-300:])
+    s = start("sat2", p)
+    report("at", "(b) the resume says LOG CUT", "LOG CUT" in s, s[:300])
+
+    # (c) an old manifest without log_bytes whose entries exceed the current count: check exits 9
+    p3, v3 = mkproj("amput3")
+    subprocess.run(jadd(v3, "old seal one", "Decision=first old entry"), shell=True, env=ENV, cwd=p3, capture_output=True)
+    subprocess.run(jadd(v3, "old seal two", "Decision=second old entry"), shell=True, env=ENV, cwd=p3, capture_output=True)
+    mpath = os.path.join(p3, ".sealwiki", "manifest.json")
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    open(mpath, "w").write('{"format_version": 1, "log_sha256": "' + "0" * 64 + '", "entries": 99, "raw": {}}')
+    c, o = sw("check", "--project", p3)
+    report("at", "(c) old manifest without log_bytes, entries 99 > 2: check exits 9",
+           c == 9 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[:300])
+
+    # (d) the same manifest with entries 1 <= 2: check exits 0
+    open(mpath, "w").write('{"format_version": 1, "log_sha256": "' + "0" * 64 + '", "entries": 1, "raw": {}}')
+    c, o = sw("check", "--project", p3)
+    report("at", "(d) old manifest without log_bytes, entries 1 <= 2: check exits 0",
+           c == 0 and "CHECK OK" in o, "code=" + str(c) + " " + o[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
