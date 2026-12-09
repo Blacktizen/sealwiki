@@ -221,13 +221,14 @@ def frame_snapshots(entry, payload):
 _NOTICE = (
     "NAME      session_log.py - the Claude Code hook that writes every session event as one sealed line of the session log, keeps the log head apart, and checks a log.\n"
     "READS     the hook payload on stdin; its transcript on Stop; SEALWIKI_SESSIONS (default $SEALWIKI_HOME/sessions, else ~/.sealwiki/sessions) and SEALWIKI_ANCHORS (default the same path + \"-anchors\").\n"
-    "WRITES    one line to <sessions>/<date>/<session>.jsonl and the head to <anchors>/<session>.head.json; errors.log on failure; around a Bash call, the before snapshot of the project in <project>/.sealwiki/instantanes/<tool_use_id>.json, erased at PostToolUse. Exit 0 written or log OK, 1 hook down, 2 usage, 3 log missing, 6 log broken.\n"
+    "WRITES    one line to <sessions>/<date>/<session>.jsonl and the head to <anchors>/<session>.head.json; errors.log on failure; around a Bash call, the before snapshot of the project in <project>/.sealwiki/instantanes/<tool_use_id>.json plus the start folder of the call in <sessions>/instantanes-index/<tool_use_id>.txt, both erased at PostToolUse. Exit 0 written or log OK, 1 hook down, 2 usage, 3 log missing, 6 log broken.\n"
     "EXAMPLE   python3 session_log.py --check 4f1c2a9e\n"
     "PITFALLS  2026-09-19 the log is the only proof of what the session did: a line rewritten, removed or cut at the end is reported, never repaired.\n"
     "          A failing hook exits 1 and writes errors.log: it never fails in silence.\n"
     "          2026-12-08 what a Bash call really changed comes from two snapshots (snap_writes), not from reading the command: the difference lands in the tool_after line as snap_writes; an empty snap_writes means the snapshots saw no change, a missing field means the call was never framed (0.4.2 lot 4).\n"
     "          2026-12-08 the same instantane reads HEAD and the refs: a commit, a moved ref or a tag made by a script run by its name lands in the tool_after line as snap_refs (lot 11).\n"
     "          2026-12-08 a Bash line records snap_tried true when the snapshot was attempted: a session recorded before this marker has no such line, and its commands are NOT opaque (0.4.6 lot 17).\n"
+    "          2026-12-09 a command that cd-s into another folder returns its tool_after with that other cwd: the index under <sessions>/instantanes-index names the folder the call started in, so its two snapshots stay together (0.4.8 lot 28).\n"
 )
 
 _USAGE = "usage: session_log.py [--check SESSION] | --notice | --autotest   (no argument: hook mode, reads the hook payload on stdin)"

@@ -80,6 +80,39 @@ def wrapped_payloads(command):
     return payloads
 
 
+def _tag_lists_only(match, effective):
+    """True when a "git tag" match only lists tags: nothing follows it but listing options
+    (-l, --list, -n, --sort, --contains) or tag-name patterns, up to the next | ; & or newline.
+    git tag v1, git tag -a v1 -m x and git tag -d v1 are not listings (2026-12-09, 0.4.8 lot 28)."""
+    region = re.split(r"[|;&\n]", effective[match.end():], 1)[0]
+    try:
+        tokens = shlex.split(region)
+    except ValueError:
+        return False
+    listing = False
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token in ("-l", "--list"):
+            listing = True
+            i += 1
+        elif token == "-n" and i + 1 < len(tokens) and tokens[i + 1].lstrip("-").isdigit():
+            i += 2
+        elif token.startswith("-n") and len(token) > 2 and token[2:].lstrip("-").isdigit():
+            i += 1
+        elif token.startswith("--sort="):
+            i += 1
+        elif token == "--sort":
+            i += 2
+        elif token in ("--contains", "--no-contains"):
+            i += 2
+        elif listing and not token.startswith("-"):
+            i += 1  # git tag -l "v1*": a pattern to list, not a tag made
+        else:
+            return False
+    return True
+
+
 def _gesture_found(command, depth=3):
     """(gesture, source): the gesture a command really runs and the raw text it was found in
     -- the command itself or a wrapped payload. None when there is no gesture."""
@@ -87,8 +120,9 @@ def _gesture_found(command, depth=3):
         return None
     effective = effective_command(command)
     for pattern in GESTURES:
-        match = re.search(pattern, effective)
-        if match:
+        for match in re.finditer(pattern, effective):
+            if match.group(0).endswith("tag") and _tag_lists_only(match, effective):
+                continue  # 2026-12-09 (0.4.8 lot 28): git tag with no tag name lists tags
             return match.group(0), command
     if depth <= 0:
         return None

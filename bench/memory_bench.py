@@ -1193,6 +1193,59 @@ if run("ar"):
     report("ar", "(e) a later Write without entry still blocks on README.md: the requests entry settles nothing",
            blocked(s) and "README.md" in s, s[:300])
 
+# as — a Bash call that starts in one project and cd-s into another keeps its two snapshots
+# and still names what it really wrote (0.4.8 lot 28); git tag with no tag name lists tags
+if run("as"):
+    p, v = mkproj("snapcd")
+    p2, v2 = mkproj("snapcd2")
+
+    def as_tool(session, cwd, after, inp):
+        """One Bash call whose PostToolUse payload carries the folder reached by the cd,
+        exactly as real Claude Code sends it after a command that starts with cd."""
+        n[0] += 1
+        base = {"session_id": session, "cwd": cwd, "transcript_path": "", "tool_name": "Bash",
+                "tool_use_id": "t%d" % n[0], "tool_input": inp}
+        pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
+        if '"deny"' in pre:
+            return "deny", {"stdout": pre, "exit": -1}
+        r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
+        fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp, cwd=after), after)
+        return "ok", resp
+
+    # (a) a read-only call that cd-s into another project: the turn does not block
+    ready("sas1", p, v)
+    as_tool("sas1", p, p2, {"command": "cd " + p2 + " && ls && git log --oneline | head -1"})
+    s = stop("sas1", p)
+    report("as", "(a) a read-only call that cd-s into another project does not block the turn",
+           not blocked(s), s[:300])
+    logs = glob.glob(os.path.join(HOME, ".sealwiki", "sessions", "*", "sas1.jsonl"))
+    framed = any('"snap_writes"' in line for line in open(logs[0])) if logs else False
+    report("as", "(a) the tool_after line carries snap_writes: the two snapshots stayed together across the cd",
+           framed, "logs=" + str(logs))
+
+    # (b) the same call writes a file of the STARTING project: it still blocks and names it
+    ready("sas2", p, v)
+    as_tool("sas2", p, p2, {"command": "cd " + p2 + " && echo x > " + p + "/made.txt"})
+    s = stop("sas2", p)
+    report("as", "(b) a call that cd-s elsewhere but writes made.txt still blocks and names it",
+           blocked(s) and "made.txt" in s, s[:300])
+
+    # (c) git tag with no tag name lists tags: no gesture, the turn does not block
+    ready("sas3", p, v)
+    as_tool("sas3", p, p, {"command": "git tag"})
+    as_tool("sas3", p, p, {"command": "git tag -l"})
+    as_tool("sas3", p, p, {"command": "git tag | tail -5"})
+    s = stop("sas3", p)
+    report("as", "(c) git tag / git tag -l / git tag | tail -5 list tags: no gesture, no block",
+           not blocked(s), s[:300])
+
+    # (d) git tag v1 makes a tag: a gesture, the turn blocks
+    ready("sas4", p, v)
+    as_tool("sas4", p, p, {"command": "git tag v1"})
+    s = stop("sas4", p)
+    report("as", "(d) git tag v1 is a gesture: the turn blocks", blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
