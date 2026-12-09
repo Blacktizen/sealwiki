@@ -18,6 +18,7 @@ if BIN not in sys.path:
 
 import chain_rules
 import close_check
+import requests_record
 import vault_locate
 
 USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] | verify [--project DIR] | --notice | --autotest"
@@ -25,9 +26,14 @@ USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] | verify [--project DIR] | 
 NOTICE = (
     "NAME      seal_cmd.py - close --seal writes <project>/.sealwiki/manifest.json (log sha, entry count, sha of every raw file, sha of overview.md) and appends one sealed clôture entry naming that manifest; check compares each raw file with the manifest.\n"
     "READS     --project (default: current folder), vault/log.md, every file under vault/raw except .keep, <project>/.sealwiki/manifest.json.\n"
-    "WRITES    <project>/.sealwiki/manifest.json and one clôture entry through journal_add.py, only when the closing check passes; a refusal writes nothing. Exit 0 sealed or already sealed, 2 usage, 6 closing not done, 7 raw modified since the seal.\n"
+    "WRITES    <project>/.sealwiki/manifest.json and one clôture entry through journal_add.py, only when the closing check passes; a refusal writes nothing. Exit 0 sealed or already sealed, 2 usage, 6 closing not done, 7 raw modified since the seal, 8 manifest present but unreadable, 9 journal amputated since the seal.\n"
     "EXAMPLE   python3 sealwiki.py close --seal --project ~/projects/demo\n"
     "PITFALLS  2026-12-03 a sealed closing meant nothing if raw/ could still be edited afterwards; check now refuses on any raw file that no longer matches the manifest.\n"
+    "PITFALLS  2026-12-09 (0.4.8 lot 21) a manifest that was present but unreadable, invalid JSON, or not an object was read as 'no manifest' and check said OK; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
+    "PITFALLS  2026-12-09 (0.4.8 lot 22) a manifest object without a raw key, or whose raw was not an object, was still read as 'no manifest'; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
+    "PITFALLS  2026-12-09 (0.4.8 lot 27) close --seal now appends one \"Demandes de la session\" entry per session holding new user requests (requests_record.py) before the manifest is computed; such an entry settles no gesture and no decision, and its fields are never Session or Renvoi.\n"
+    "PITFALLS  2026-12-09 (0.4.8 lot 28) a failure inside requests_record.record never prevents the seal: the recording is attempted, an error is passed over.\n"
+    "PITFALLS  2026-12-09 (0.4.8 lot 29) a journal whose END disappeared after a seal (rollback, old copy, sync) still passed every check: the manifest now records log_bytes, the byte length of the log it fingerprints, and check fails with JOURNAL AMPUTÉ (code 9) when the current log no longer starts with those bytes; an old manifest without log_bytes falls back to its entries count.\n"
 )
 
 TITLE = "clôture"
@@ -75,10 +81,14 @@ def manifest(project):
     vault, text = _vault_and_log(project)
     text = text or ""
     _ok, n, _bad, _reason = chain_rules.verify(text)
+    log_data = text.encode("utf-8")
     man = {
         "format_version": 1,
         "ts": datetime.datetime.now().isoformat(timespec="seconds"),
-        "log_sha256": _sha(text.encode("utf-8")),
+        "log_sha256": _sha(log_data),
+        # 2026-12-09 (0.4.8 lot 29): the byte length of the log whose sha is recorded - the
+        # verify side can tell a log that merely grew from a log whose end was cut away.
+        "log_bytes": len(log_data),
         "entries": n,
         "raw": _raw_sha_map(os.path.join(vault, "raw")),
     }
@@ -117,6 +127,12 @@ def seal(project):
     code, lignes = close_scope.strict_check(project)  # same full check as close --check (2026-12-03)
     if code != 0:
         return (6, lignes + ["SCEAU REFUSÉ : clôture non faite"])
+    # 2026-12-09 (0.4.8 lot 27) : every user request of the project's sessions reaches the
+    # journal before the manifest is computed, so the seal counts those entries too.
+    try:
+        requests_record.record(project)
+    except Exception:
+        pass  # 2026-12-09 (0.4.8 lot 28): a request-recording error never prevents the seal
     path = _manifest_path(project)
     man = manifest(project)
     if os.path.isfile(path):
@@ -148,7 +164,16 @@ def seal(project):
 
 
 def verify_manifest(project):
-    """Compare each raw file listed in the manifest with its recorded sha. Return (code, lines)."""
+    """Compare each raw file listed in the manifest with its recorded sha, then the journal.
+    Return (code, lines).
+    2026-12-09 (0.4.8 lot 21): a manifest that is present but unreadable, invalid JSON, or not an
+    object fails the check (code 8, MANIFESTE ILLISIBLE). 2026-12-09 (0.4.8 lot 22): so does one
+    that holds no raw object. An absent manifest stays (0, []).
+    2026-12-09 (0.4.8 lot 29): the journal is checked after the raw files. With log_bytes in the
+    manifest, the current log must hold at least that many bytes and its first log_bytes bytes must
+    hash to log_sha256; an old manifest without log_bytes falls back to its entries count (the
+    current log must hold at least that many entries). A log that GREW since the seal is normal.
+    A log that no longer holds what was sealed fails with code 9."""
     project = os.path.abspath(project)
     path = _manifest_path(project)
     if not os.path.isfile(path):
@@ -157,10 +182,16 @@ def verify_manifest(project):
         with open(path, "r", encoding="utf-8") as handle:
             stored = json.load(handle)
     except (OSError, ValueError, UnicodeDecodeError):
-        return (0, [])
-    raw = stored.get("raw") if isinstance(stored, dict) else None
+        # 2026-12-09 (0.4.8 lot 21): a manifest that is THERE and cannot be read is not "no
+        # manifest" — the seal it announces cannot be verified, so the check fails (code 8).
+        return (8, ["MANIFESTE ILLISIBLE : " + path])
+    if not isinstance(stored, dict):
+        return (8, ["MANIFESTE ILLISIBLE : " + path])
+    raw = stored.get("raw")
     if not isinstance(raw, dict):
-        return (0, [])
+        # 2026-12-09 (0.4.8 lot 22): a manifest that is there but holds no raw object is not "no
+        # manifest" either -- the seal it announces cannot be verified, so the check fails (code 8).
+        return (8, ["MANIFESTE ILLISIBLE : " + path])
     vault = vault_locate.resolve(project)[1]
     lignes = []
     for rel in sorted(raw):
@@ -173,6 +204,31 @@ def verify_manifest(project):
                 lignes.append("CHECK ROUGE : raw modifié : " + rel)
     if lignes:
         return (7, lignes)
+    # 2026-12-09 (0.4.8 lot 29): the END of the journal gone since the seal is seen. The manifest
+    # records log_bytes, the byte length of the log whose sha it records: a log that merely grew
+    # (entries added at the end) stays normal; a log whose tail was cut away no longer starts with
+    # those bytes and fails with code 9. An old manifest without log_bytes falls back to its
+    # entries count: the current log must hold at least that many entries.
+    log_text = ""
+    if vault:
+        log_path = os.path.join(vault, "log.md")
+        if os.path.isfile(log_path):
+            with open(log_path, "r", encoding="utf-8") as handle:
+                log_text = handle.read()
+    sealed_bytes = stored.get("log_bytes")
+    sealed_entries = stored.get("entries")
+    _ok, n_now, _bad, _reason = chain_rules.verify(log_text)
+    amputated = False
+    if isinstance(sealed_bytes, int):
+        data = log_text.encode("utf-8")
+        if len(data) < sealed_bytes or _sha(data[:sealed_bytes]) != stored.get("log_sha256"):
+            amputated = True
+    elif isinstance(sealed_entries, int) and n_now < sealed_entries:
+        amputated = True
+    if amputated:
+        return (9, ["JOURNAL AMPUT\u00c9 : le journal ne contient plus ce qui a \u00e9t\u00e9 "
+                    "scell\u00e9 (" + str(sealed_entries) + " entr\u00e9es scell\u00e9es, "
+                    + str(n_now) + " aujourd'hui) \u2014 le restaurer depuis git ou une sauvegarde"])
     return (0, [])
 
 

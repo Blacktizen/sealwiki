@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.8 — 2026-12-09
+- The close command (`sealwiki.py close`, `verrou.py close`) never counts itself as a gesture, whatever its path.
+- A session's gaps are settled only by a `Renvoi` (or `Session`) field holding its full id; a prefix or a mention elsewhere no longer settles them.
+- An unreadable or invalid manifest makes `check` fail (MANIFEST UNREADABLE).
+- `close --check --session` ends with PARTIAL CHECK instead of a full-close line.
+- The start banner shows the version.
+- The close command is recognized only as the executable; a manifest without a `raw` object is unreadable.
+- A turn that already wrote a journal entry after its last gesture is no longer blocked: the Stop guard adds a "Gestes du tour (auto)" entry naming the remaining gestures exactly. Decisions said in the prompt are never settled this way.
+- Every user request reaches the vault: at the sealed close, one "Demandes de la session" entry per session lists the new requests. It settles nothing.
+- A command that starts in one project and `cd`s into another keeps its two snapshots: read-only commands are no longer mistaken for gestures, the first cause of refused closes. `git tag` that only lists tags is not a gesture.
+- A log whose end disappeared since the last seal is detected: `check` and `close --check` fail with JOURNAL AMPUTÉ, and the start-up resume says LOG CUT. The manifest now records `log_bytes`.
+- Six false blocks found by running real Claude Code sessions in an isolated bench are gone:
+  - an entry written by the MCP `journal_add` tool with an apostrophe in it now settles its gestures;
+  - a journal call or a close command with a variable before `python3` (`X=1 python3 …`) or an option after it (`python3 -I …`) is recognized;
+  - a field written `--field Key="value with spaces"` is read whole;
+  - a commit that carries only the vault needs no entry, which ends the loop after a seal;
+  - switching branch (`git checkout main`, `git switch`) is no longer taken for a commit.
+
+## 0.4.7 — 2026-12-09
+- A journal entry that names a session id (full, or its first 8 hex characters) settles every gap of that session.
+- When the session being closed is known, gaps recorded by another session are listed as OTHER SESSION GAP and no longer block the close.
+- The start sentence shows the sealwiki version.
+
 ## 0.4.6 — 2026-12-08
 
 - A gesture made in a nested project is looked for in that project's own vault (bench case `ae`).

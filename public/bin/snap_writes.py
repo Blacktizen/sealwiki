@@ -12,6 +12,8 @@ READS
 WRITES
     <racine du projet>/.sealwiki/instantanes/<tool_use_id>.json : l'instantane d'avant (fichiers et
     refs), efface a la fin de l'appel, ou a la fin du tour quand l'appel n'a jamais rendu (drop_unreturned)
+    <sessions>/instantanes-index/<tool_use_id>.txt : le dossier ou l'appel a commence, ecrit par take,
+    lu puis efface par finish_full, efface par drop_unreturned quand l'appel n'a jamais rendu
 
 PITFALLS
     2026-12-08 0.4.2 lot 3 : terminal_writes lit la commande, pas ses effets. "python3 scripts/upd.py"
@@ -38,6 +40,12 @@ PITFALLS
       (git ls-files -o -i --exclude-standard -- :(glob)* config/, le meme sha256) : .env et
       config/app.toml sont vus ; build/x.o et node_modules/ restent hors du listing. Le reste ignore
       (build/, *.pyc au fond de l'arbre) reste invisible ici.
+    2026-12-09 0.4.8 lot 28 : une commande qui commence dans un projet et cd dans un autre rend son
+      tool_after avec l'autre dossier ; l'instantane d'avant etait cherche dans le mauvais projet,
+      l'appel passait pour jamais encadre et une commande en lecture seule devenait un geste opaque
+      (55 des 80 refus mesures le 09/12). take ecrit aussi l'index du dossier de depart sous
+      <sessions>/instantanes-index/ ; finish_full le lit puis l'efface et retrouve l'instantane ;
+      sans index, le cwd du payload gagne comme avant.
     Une ref creee sur un commit qui existait deja (git branch x main) ne deplace rien : pas un geste.
 """
 
@@ -57,6 +65,7 @@ STATUS = b" MARCUTD!?~TV"  # porcelain status letters (space = unchanged in that
 KEEP = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
 STALE = 24 * 3600  # a snapshot left by a call that never came back is dropped after a day
 SNAP_DIR = os.path.join(".sealwiki", "instantanes")
+INDEX_DIR = "instantanes-index"  # under sessions_root(): call id -> the folder the call started in
 
 
 class _TooLate(Exception):
@@ -250,7 +259,9 @@ def ref_gestures(before, after, root, limit=None):
     HEAD or a branch holding another commit than before - a commit, a merge or a reset made by
     a script - is "git commit <sha> <message>", one gesture per commit even when HEAD and its
     branch moved together; a tag ref that appeared is "git tag <name>". A branch created on a
-    commit that already existed moves nothing: no gesture."""
+    commit that already existed moves nothing: no gesture. HEAD moving to a commit a ref
+    already held (git checkout main, git switch) is a branch change, not a commit: no gesture
+    (2026-12-09, lot 36); HEAD moving to a NEW commit (commit on detached HEAD) stays one."""
     if not isinstance(before, dict) or not isinstance(after, dict):
         return []
     if limit is None:
@@ -263,7 +274,12 @@ def ref_gestures(before, after, root, limit=None):
         if name.startswith(TAGS):
             if name not in before:
                 tags.append(name)
-        elif name == HEAD_REF or name.startswith(BRANCHES):
+        elif name == HEAD_REF:
+            # HEAD back on a commit a ref already held: the checked-out branch changed, no
+            # commit was made (git checkout main, git switch) - not a gesture
+            if before.get(name) != sha and sha not in shas and sha not in known:
+                shas.append(sha)
+        elif name.startswith(BRANCHES):
             if before.get(name) != sha and sha not in shas:
                 # a NEW name on a commit a ref already held (git branch x main) moves nothing
                 if name in before or sha not in known:
@@ -326,12 +342,23 @@ def _snap_folder(root):
     return os.path.join(root, SNAP_DIR)
 
 
-def _snap_name(call_id):
+def _safe_name(call_id):
     raw = str(call_id if call_id is not None else "")
     safe = "".join(c for c in raw if c in KEEP)
     if not safe:
         safe = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-    return safe[:80] + ".json"
+    return safe[:80]
+
+
+def _snap_name(call_id):
+    return _safe_name(call_id) + ".json"
+
+
+def _index_folder():
+    """The index folder under sessions_root(). session_log is imported here, not at the top of
+    the module: session_log imports snap_writes for its own part (2026-12-09, 0.4.8 lot 28)."""
+    import session_log
+    return os.path.join(session_log.sessions_root(), INDEX_DIR)
 
 
 def _prune(folder):
@@ -361,9 +388,45 @@ def take(cwd, call_id):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump({"root": root, "vault": vault, "files": files, "refs": refs_state(root)},
                       handle, ensure_ascii=True, sort_keys=True)
+        try:
+            # 2026-12-09 (0.4.8 lot 28): the PostToolUse payload of a command that cd-s elsewhere
+            # carries the other folder. The index names the folder this call started in, so
+            # finish_full finds the before-snapshot back instead of declaring the call unframed.
+            index_folder = _index_folder()
+            os.makedirs(index_folder, exist_ok=True)
+            cutoff = time.time() - STALE
+            for old in glob.glob(os.path.join(index_folder, "*.txt")):  # an index left by a call
+                try:  # that never came back and never reached drop_unreturned
+                    if os.path.getmtime(old) < cutoff:
+                        os.remove(old)
+                except OSError:
+                    pass
+            with open(os.path.join(index_folder, _safe_name(call_id) + ".txt"), "w",
+                      encoding="utf-8") as handle:
+                handle.write(str(cwd))
+        except Exception:
+            pass  # the index is a help, never a condition: the snapshot stands without it
         return path
     except Exception:
         return None
+
+
+def _started_in(cwd, call_id):
+    """The folder the call started in: the index written by take() when one exists (read here,
+    then erased), the payload cwd otherwise (2026-12-09, 0.4.8 lot 28)."""
+    try:
+        path = os.path.join(_index_folder(), _safe_name(call_id) + ".txt")
+        if not os.path.isfile(path):
+            return cwd
+        with open(path, "r", encoding="utf-8") as handle:
+            saved = handle.read().strip()
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return saved or cwd
+    except Exception:
+        return cwd
 
 
 def finish_full(cwd, call_id):
@@ -374,11 +437,15 @@ def finish_full(cwd, call_id):
     means "no change" - not "no snapshot" (2026-12-08, 0.4.2 lot 4): the caller can tell a
     call that read only from a call that was never framed.
 
+    The before-snapshot is looked for in the folder the call STARTED in (the index written by
+    take), not in the payload cwd: a command that cd-s elsewhere answers with the other folder
+    (2026-12-09, 0.4.8 lot 28).
+
     The ref gestures come from the same instantane as the file snapshot: HEAD and the
     branch/tag refs read before and after the call (2026-12-08, lot 11). A commit, a merge
     or a tag made by a script run by its name shows there and nowhere else."""
     try:
-        root, vault = _project(cwd)
+        root, vault = _project(_started_in(cwd, call_id))
         if not root:
             return ([], False, [])
         path = os.path.join(_snap_folder(root), _snap_name(call_id))
@@ -459,6 +526,10 @@ def drop_unreturned(cwd, entries):
                 os.remove(path)
                 gone.append(path)
             except OSError:
+                pass
+            try:  # 2026-12-09 (0.4.8 lot 28): the index of such a call would sit there forever
+                os.remove(os.path.join(_index_folder(), _safe_name(call_id) + ".txt"))
+            except Exception:
                 pass
         return gone
     except Exception:
@@ -579,6 +650,28 @@ def _autotest():
     paths9b, framed9b = finish_framed(proj, "never-framed")
     check("9b a call with no snapshot before is not framed",
           paths9b == [] and framed9b is False, (paths9b, framed9b))
+
+    # 10 (lot 36, 09/12): HEAD moving to a commit a ref already held (git checkout main,
+    # git switch) is a branch change, not a commit: no gesture
+    before10 = {"HEAD": "E" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
+    after10 = {"HEAD": "A" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
+    got10 = ref_gestures(before10, after10, "/tmp")
+    check("10 HEAD moving to a commit a ref already held is not a gesture", got10 == [], got10)
+
+    # 11 (lot 36): HEAD moving to a NEW commit (commit on detached HEAD) stays a gesture
+    before11 = {"HEAD": "A" * 40, "refs/heads/main": "A" * 40}
+    after11 = {"HEAD": "B" * 40, "refs/heads/main": "A" * 40}
+    got11 = ref_gestures(before11, after11, "/tmp")
+    check("11 HEAD moving to a new commit is a gesture",
+          len(got11) == 1 and got11[0].startswith("git commit " + "B" * 12), got11)
+
+    # 12 (lot 36): a branch that moved stays a gesture even toward a commit a ref already
+    # held (reset, fast-forward)
+    before12 = {"HEAD": "E" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
+    after12 = {"HEAD": "E" * 40, "refs/heads/main": "E" * 40, "refs/heads/essai": "E" * 40}
+    got12 = ref_gestures(before12, after12, "/tmp")
+    check("12 a branch moving toward a known commit is a gesture",
+          len(got12) == 1 and got12[0].startswith("git commit " + "E" * 12), got12)
 
     shutil.rmtree(base, ignore_errors=True)
     for line in results:

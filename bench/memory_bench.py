@@ -809,6 +809,705 @@ if run("ag"):
     s = stop("sag3", p3)
     report("ag", "(c) a decision said at the end of a long prompt still blocks", blocked(s), s[:300])
 
+# ah — the renvoi of a session (audit 09/12): since 0.4.7, an entry carrying even 8 hex characters
+# of a session id — by chance, in unrelated text — settled ALL gaps of that session. The rule: only
+# an entry FIELD named Renvoi (or Session) whose value carries the FULL id (36 chars, uuid) settles
+# every gap of that session. A full id or a prefix anywhere else (title, other field) settles nothing.
+# 5 manques of session S1 with 5 different commands: an entry naming ANOTHER full id settles nothing;
+# S1's full id in the TITLE alone settles nothing; a Renvoi field carrying S1's full id settles them
+# all; the 8-hex prefix of a second session settles nothing; a Session field carrying its full id does.
+if run("ah"):
+    p, v = mkproj("renvoi")
+    s1 = "a1b2c3d4-5678-490a-8b1c-2d3e4f506172"
+    s2 = "9fe8d7c6-0b1a-4292-8716-05e4d3c2b1a0"
+    os.makedirs(os.path.join(p, ".sealwiki"), exist_ok=True)
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "w") as f:
+        for g in ("git commit -m renvoi1", "git push origin alpha", "scp a.txt host:/tmp",
+                  "findstr settings.ini", "curl api.github.com"):
+            f.write(json.dumps({"ts": ts, "session": s1, "geste": g}) + "\n")
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ah", "(a) five gaps of S1 block the close of S1", c != 0 and o.count("MANQUE") >= 5, o[-300:])
+    subprocess.run(jadd(v, "session 1234abcd-1111-4222-8333-444444444444 renvoyee",
+                        "Decision=renvoi d une autre session"), shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ah", "(a) an entry naming ANOTHER id settles nothing", c != 0 and o.count("MANQUE") >= 5, o[-300:])
+    subprocess.run(jadd(v, "session " + s1 + " renvoyee vers son projet",
+                        "Decision=renvoi de la session entiere"), shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ah", "(a) a full id in the title alone settles nothing", c != 0 and o.count("MANQUE") >= 5, o[-300:])
+    subprocess.run(jadd(v, "renvoi de session", "Renvoi=" + s1,
+                        "Decision=la session entiere est renvoyee"), shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ah", "(a) a Renvoi field carrying S1's full id settles every gap of S1", c == 0, o[-300:])
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "a") as f:
+        f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": s2,
+                            "geste": "git tag v7.7.7"}) + "\n")
+    subprocess.run(jadd(v, "session 9fe8d7c6 renvoyee", "Decision=renvoi par prefixe de 8 caracteres"),
+                   shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s2)
+    report("ah", "(b) an entry naming only the 8-hex prefix settles nothing", c != 0, o[-300:])
+    subprocess.run(jadd(v, "renvoi S2", "Session=" + s2,
+                        "Decision=renvoi par champ Session avec l id complet"),
+                   shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s2)
+    report("ah", "(b) a Session field carrying S2's full id settles S2's gap", c == 0, o[-300:])
+
+# ai — gaps of ANOTHER session must not block the close of the session being closed (the real
+# home folder: 102 gaps of session f1183959 blocked every later close run from that folder).
+# 3 unsettled manques of S1: closing --session S2 passes and lists them as information
+# (OTHER SESSION GAP); closing --session S1 is blocked; closing without a known session blocks
+# as before.
+if run("ai"):
+    p, v = mkproj("othersession")
+    s1 = "1a2b3c4d-5e6f-4708-9a0b-1c2d3e4f5060"
+    s2 = "2b3c4d5e-6f70-4809-8a0b-1c2d3e4f5061"
+    os.makedirs(os.path.join(p, ".sealwiki"), exist_ok=True)
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "w") as f:
+        for g in ("git commit -m gapai1", "git push origin beta", "git tag v8.8.8"):
+            f.write(json.dumps({"ts": ts, "session": s1, "geste": g}) + "\n")
+    c, o = sw("close", "--check", "--project", p, "--session", s2)
+    report("ai", "(a) closing S2 is not blocked by S1's gaps, listed as OTHER SESSION GAP",
+           c == 0 and "OTHER SESSION GAP" in o, o[-300:])
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ai", "(b) closing S1 is blocked by its own gaps", c != 0, o[-300:])
+    c, o = sw("close", "--check", "--project", p)
+    report("ai", "(c) closing without a known session blocks as before", c != 0, o[-300:])
+
+# al — the closing command never counts as a gesture: sealwiki.py close --seal run from a copy of the
+# plugin under another folder counted itself as a gesture without entry, which made the seal impossible.
+if run("al"):
+    p, v = mkproj("sealpath")
+    other = os.path.join(BANC, "otherbin")
+    shutil.copytree(BIN, other)
+    ready("sal", p, v)
+
+    def tool2(session, cwd, name, inp):
+        n[0] += 1
+        base = {"session_id": session, "cwd": cwd, "transcript_path": "", "tool_name": name,
+                "tool_use_id": "t%d" % n[0], "tool_input": inp}
+        pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
+        if '"deny"' in pre:
+            return "deny", {"stdout": pre, "exit": -1}
+        q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
+        fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd)
+        return "ok", resp
+
+    cmd = "python3 " + os.path.join(other, "sealwiki.py") + " close --seal --project " + p
+    r, resp = tool2("sal", p, "Bash", {"command": cmd})
+    log_txt = open(os.path.join(v, "log.md")).read()
+    report("al", "(a) close --seal from a copy under another folder is not a gesture: the seal is set",
+           r == "ok" and resp["exit"] == 0 and "GESTURE WITHOUT ENTRY" not in resp["stdout"]
+           and "SEAL SET" in resp["stdout"] and "Manifeste:" in log_txt,
+           "verdict=" + r + " exit=" + str(resp["exit"]) + " " + (resp["stdout"] + resp["stderr"])[:400])
+    s = stop("sal", p)
+    report("al", "(a) the closing command leaves no gesture pending: the turn is not blocked",
+           not blocked(s), s[:300])
+
+# am — a manifest that is PRESENT but unreadable, invalid JSON, or not an object must fail the check
+# (audit 09/12: seal_cmd.verify_manifest returned success for all three). An absent manifest: unchanged.
+if run("am"):
+    p, v = mkproj("manifeste")
+    mpath = os.path.join(p, ".sealwiki", "manifest.json")
+    c, o = sw("check", "--project", p)
+    report("am", "(a) no manifest: check unchanged", c == 0, o[-300:])
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    open(mpath, "w").write("{ not json")
+    c, o = sw("check", "--project", p)
+    report("am", "(b) manifest with invalid JSON: check fails with MANIFEST UNREADABLE",
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    open(mpath, "w").write("[1, 2]")
+    c, o = sw("check", "--project", p)
+    report("am", "(c) manifest that is not an object: check fails with MANIFEST UNREADABLE",
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    open(mpath, "w").write('{"raw": {}}')
+    os.chmod(mpath, 0o000)
+    c, o = sw("check", "--project", p)
+    os.chmod(mpath, 0o644)
+    report("am", "(d) manifest that cannot be read: check fails with MANIFEST UNREADABLE",
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    os.remove(mpath)
+    c, o = sw("check", "--project", p)
+    report("am", "(e) manifest removed again: check unchanged", c == 0, o[-300:])
+
+# an — close --check --session of another, clean session said the close was DONE while the session
+# being run had gaps (audit 09/12). When --session is given, the last line must say the check is
+# PARTIAL; the verdict stays that of the checked perimeter; close --seal stays global.
+if run("an"):
+    p, v = mkproj("partialcheck")
+    s1 = "3c4d5e6f-7081-4902-8a0b-1c2d3e4f5062"
+    s2 = "4d5e6f70-8192-4a03-8a0b-1c2d3e4f5063"
+    os.makedirs(os.path.join(p, ".sealwiki"), exist_ok=True)
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "w") as f:
+        for g in ("git commit -m gapan1", "git push origin gamma"):
+            f.write(json.dumps({"ts": ts, "session": s1, "geste": g}) + "\n")
+    c, o = sw("close", "--check", "--project", p, "--session", s2)
+    report("an", "(a) a clean session checked with --session says PARTIAL CHECK, not CLOSE DONE",
+           c == 0 and "PARTIAL CHECK" in o and "CLOSE DONE" not in o, o[-300:])
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("an", "(b) the session with its own gaps still blocks, and says PARTIAL CHECK",
+           c != 0 and "PARTIAL CHECK" in o, o[-300:])
+    c, o = sw("close", "--check", "--project", p)
+    report("an", "(c) a check without --session blocks as before and never says PARTIAL CHECK",
+           c != 0 and "PARTIAL CHECK" not in o, o[-300:])
+
+# ao — the startup sentence carries the version; the systemMessage banner did not (audit 09/12).
+# The banner must show "sealwiki " followed by VERSION, in a project and with no project open.
+if run("ao"):
+    c, o = sw("version")
+    ver = o.split()[1] if len(o.split()) > 1 else ""
+    p, v = mkproj("banner")
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "doctor", "--hook"],
+                       input=json.dumps({"session_id": "sao1", "cwd": p, "hook_event_name": "SessionStart",
+                                         "source": "startup", "transcript_path": ""}),
+                       capture_output=True, text=True, env=ENV, cwd=p)
+    try:
+        msg = json.loads(q.stdout).get("systemMessage", "")
+    except ValueError:
+        msg = q.stdout
+    report("ao", "(a) the banner of a project session carries 'sealwiki ' + VERSION",
+           bool(ver) and ("sealwiki " + ver) in msg, "ver=" + ver + " msg=" + msg[:300])
+    q2 = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "doctor", "--hook"],
+                        input=json.dumps({"session_id": "sao2", "cwd": BANC, "hook_event_name": "SessionStart",
+                                          "source": "startup", "transcript_path": ""}),
+                        capture_output=True, text=True, env=ENV, cwd=BANC)
+    try:
+        msg2 = json.loads(q2.stdout).get("systemMessage", "")
+    except ValueError:
+        msg2 = q2.stdout
+    report("ao", "(b) the banner with no project open carries 'sealwiki ' + VERSION too",
+           bool(ver) and ("sealwiki " + ver) in msg2, "ver=" + ver + " msg=" + msg2[:300])
+
+# ap — (relecture 09/12, lot 22) three holes left by the lot 20-21 work: (a) a git wipe wrapped in
+# bash -c / sh -c / zsh -c / eval passed write_guard -- the text handed to a shell must be judged
+# like a direct command, recursively; (b) is_close_command matched sealwiki.py followed by close
+# anywhere in the words -- "git commit -m sealwiki.py close" must stay a gesture, while the closing
+# command itself never is one; (c) a manifest object without a raw object (or whose raw is not an
+# object) was read as "no manifest": check said OK.
+if run("ap"):
+    p, v = mkproj("wrapped")
+    os.makedirs(os.path.join(p, "src"), exist_ok=True)
+    open(os.path.join(p, "src", "a.py"), "w").write("a\n")
+    subprocess.run("git add -A && git commit -qm base", shell=True, cwd=p, env=ENV, capture_output=True)
+    ready("sap1", p, v)
+    r = tool("sap1", p, "Bash", {"command": "git commit -m sealwiki.py close"})
+    report("ap", "(b) git commit -m sealwiki.py close passes as a command", r == "ok", r)
+    s = stop("sap1", p)
+    report("ap", "(b) git commit -m sealwiki.py close stays a gesture: the turn blocks", blocked(s), s[:300])
+    p2, v2 = mkproj("closecmd")
+    other = os.path.join(BANC, "otherbin2")
+    shutil.copytree(BIN, other)
+    ready("sap2", p2, v2)
+    cmd = "python3 " + os.path.join(other, "sealwiki.py") + " close --seal --project " + p2
+    r = tool("sap2", p2, "Bash", {"command": cmd})
+    log2 = open(os.path.join(v2, "log.md")).read()
+    report("ap", "(b) python3 <copy>/sealwiki.py close --seal is not a gesture: the seal is set",
+           r == "ok" and "Manifeste:" in log2, "verdict=" + r + " log=" + log2[-200:])
+    s = stop("sap2", p2)
+    report("ap", "(b) the closing command leaves no gesture pending: the turn is not blocked",
+           not blocked(s), s[:300])
+    p3, v3 = mkproj("noraw")
+    mpath = os.path.join(p3, ".sealwiki", "manifest.json")
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    open(mpath, "w").write('{"log": "abc"}')
+    c, o = sw("check", "--project", p3)
+    report("ap", '(c) manifest {"log": "abc"}: check fails with MANIFEST UNREADABLE',
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    open(mpath, "w").write('{"raw": "abc"}')
+    c, o = sw("check", "--project", p3)
+    report("ap", "(c) manifest whose raw is not an object: check fails with MANIFEST UNREADABLE",
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    open(mpath, "w").write('{"raw": {}}')
+    c, o = sw("check", "--project", p3)
+    report("ap", "(c) manifest with an empty raw object: check unchanged", c == 0, o[-300:])
+
+# aq — (lot 24, 09/12) a turn that already wrote an entry after its last gesture is not blocked again:
+# r1_guard appends itself ONE entry "Gestes du tour (auto)" naming each gesture left without one, and the
+# turn ends. With no entry after the last gesture, or when only a decision said in the prompt is left,
+# the turn blocks exactly as before.
+def aq_turn(name, session, words):
+    """A started session whose turn opens on a prompt: (project, vault)."""
+    p, v = mkproj(name)
+    ready(session, p, v)
+    prompt(session, p, words)
+    return p, v
+
+
+def aq_auto(log_text):
+    """Text of the "Gestes du tour (auto)" entry in a log.md ("" when the journal holds none)."""
+    block, keep = "", False
+    for line in log_text.split("\n"):
+        if line.startswith("## ["):
+            keep = "Gestes du tour (auto)" in line
+            block = line + "\n" if keep else ""
+        elif keep:
+            block += line
+    return block
+
+
+if run("aq"):
+    # (a) a Write of README.md, then an entry that does not name it: no block, the auto entry names it
+    p, v = aq_turn("autoentry", "saq1", "Update the readme of this project, then seal the turn.")
+    tool("saq1", p, "Write", {"file_path": os.path.join(p, "README.md"), "content": "notes\n"})
+    tool("saq1", p, "Bash", {"command": jadd(v, "readme touched", "Decision=the readme was updated")})
+    s = stop("saq1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    auto = aq_auto(log)
+    report("aq", "(a) an entry after the last gesture: the turn is not blocked", not blocked(s), s[:300])
+    report("aq", '(a) the journal holds a "Gestes du tour (auto)" entry naming README.md',
+           "write: README.md" in auto, "auto=" + auto[:300] + " log=" + log[-300:])
+    report("aq", "(a) the auto entry carries no Renvoi field", auto != "" and "Renvoi" not in auto, auto[:200])
+
+    # (b) a Write of README.md and no entry at all: blocks exactly as before
+    p, v = aq_turn("noentry", "saq2", "Update the readme of this project, then seal the turn.")
+    tool("saq2", p, "Write", {"file_path": os.path.join(p, "README.md"), "content": "notes\n"})
+    s = stop("saq2", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("aq", "(b) no entry after the last gesture: the turn blocks", blocked(s) and "README.md" in s, s[:300])
+    report("aq", "(b) no auto entry was written", aq_auto(log) == "", log[-300:])
+
+    # (c) a decision said in the prompt and an unrelated entry: blocks exactly as before
+    p, v = aq_turn("saidonly", "saq3", "OK, we decided: we go with SQLite, not JSON.")
+    tool("saq3", p, "Bash", {"command": jadd(v, "README typo", "Decision=spelling fixed")})
+    s = stop("saq3", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("aq", "(c) an unrelated entry never settles a decision said in the prompt", blocked(s), s[:300])
+    report("aq", "(c) no auto entry was written", aq_auto(log) == "", log[-300:])
+
+    # (d) the entry is written BEFORE the Write: blocks exactly as before
+    p, v = aq_turn("beforewrite", "saq4", "Update the readme of this project, then seal the turn.")
+    tool("saq4", p, "Bash", {"command": jadd(v, "readme touched", "Decision=the readme was updated")})
+    tool("saq4", p, "Write", {"file_path": os.path.join(p, "README.md"), "content": "notes\n"})
+    s = stop("saq4", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("aq", "(d) an entry written before the gesture does not settle it", blocked(s) and "README.md" in s, s[:300])
+    report("aq", "(d) no auto entry was written", aq_auto(log) == "", log[-300:])
+
+# ar — (lot 27, 09/12) every request of the user reaches the vault at the sealed close: close --seal
+# appends one "Demandes de la session" entry per session holding new requests (requests_record.py),
+# before the manifest is computed; such an entry never settles a gesture or a decision.
+def ar_requests(log_text):
+    """Text of the last "Demandes de la session" entry in a log.md ("" when the journal holds none)."""
+    blocks, cur = [], None
+    for line in log_text.split("\n"):
+        if line.startswith("## ["):
+            if cur is not None:
+                blocks.append(cur)
+            cur = line + "\n" if "Demandes de la session" in line else None
+        elif cur is not None:
+            cur += line
+    if cur is not None:
+        blocks.append(cur)
+    return blocks[-1] if blocks else ""
+
+
+def ar_count(log_text):
+    """Number of "Demandes de la session" entries in a log.md."""
+    return sum(1 for line in log_text.split("\n")
+               if line.startswith("## [") and "Demandes de la session" in line)
+
+
+if run("ar"):
+    p, v = mkproj("requests")
+    other = os.path.join(BANC, "otherbin3")
+    shutil.copytree(BIN, other)
+    ready("sar1", p, v)
+
+    def ar_tool2(session, cwd, name, inp):
+        n[0] += 1
+        base = {"session_id": session, "cwd": cwd, "transcript_path": "", "tool_name": name,
+                "tool_use_id": "t%d" % n[0], "tool_input": inp}
+        pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
+        if '"deny"' in pre:
+            return "deny", {"stdout": pre, "exit": -1}
+        q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
+        fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd)
+        return "ok", resp
+
+    def ar_seal(session, proj):
+        cmd = "python3 " + os.path.join(other, "sealwiki.py") + " close --seal --project " + proj
+        return ar_tool2(session, proj, "Bash", {"command": cmd})
+
+    # (a) two requests, a Write of app.py and an entry naming it: the seal records both requests
+    prompt("sar1", p, "Ajoute la page contact du site")
+    prompt("sar1", p, "Corrige le lien du pied de page")
+    tool("sar1", p, "Write", {"file_path": os.path.join(p, "app.py"), "content": "x\n"})
+    tool("sar1", p, "Bash", {"command": jadd(v, "contact page added", "Decision=wrote app.py", "Files=app.py")})
+    r, resp = ar_seal("sar1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    entry = ar_requests(log)
+    report("ar", "(a) close --seal sets the seal",
+           r == "ok" and resp["exit"] == 0 and "SEAL SET" in resp["stdout"],
+           "verdict=" + r + " exit=" + str(resp["exit"]) + " " + (resp["stdout"] + resp["stderr"])[:300])
+    report("ar", '(a) log.md holds a "Demandes de la session" entry with both requests and the full id',
+           "Ajoute la page contact du site" in entry and "Corrige le lien du pied de page" in entry
+           and "Demandes-de: sar1" in entry, "entry=" + entry[:400])
+
+    # (b) a second close --seal with no new request: already sealed, still one requests entry
+    r, resp = ar_seal("sar1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("ar", "(b) a second close --seal with no new request says ALREADY SEALED",
+           r == "ok" and resp["exit"] == 0 and "SCELL" in resp["stdout"],
+           "verdict=" + r + " exit=" + str(resp["exit"]) + " " + (resp["stdout"] + resp["stderr"])[:300])
+    report("ar", "(b) log.md still holds exactly one requests entry",
+           ar_count(log) == 1, "count=" + str(ar_count(log)))
+
+    # (c) a new request, a Write of b.py and an entry naming it: the new entry holds only the new request
+    prompt("sar1", p, "Ajoute un test du formulaire")
+    tool("sar1", p, "Write", {"file_path": os.path.join(p, "b.py"), "content": "y\n"})
+    tool("sar1", p, "Bash", {"command": jadd(v, "form test added", "Note=wrote b.py", "Files=b.py")})
+    r, resp = ar_seal("sar1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    entry = ar_requests(log)
+    report("ar", "(c) the new requests entry holds the new request and not the old ones",
+           "Ajoute un test du formulaire" in entry and "page contact" not in entry
+           and "Jusqu-a: " in entry, "entry=" + entry[:400])
+    report("ar", "(c) log.md now holds two requests entries",
+           ar_count(log) == 2, "count=" + str(ar_count(log)))
+
+    # (d) a task-notification prompt is not a request: it appears in no requests entry
+    prompt("sar1", p, "<task-notification>fini</task-notification>")
+    r, resp = ar_seal("sar1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("ar", "(d) a task-notification prompt appears in no requests entry",
+           "task-notification" not in log and ar_count(log) == 2,
+           "count=" + str(ar_count(log)) + " " + (resp["stdout"] + resp["stderr"])[:200])
+
+    # (e) a requests entry settles nothing: a later Write of README.md without entry still blocks
+    p2, v2 = mkproj("reqblock")
+    ready("sar2", p2, v2)
+    prompt("sar2", p2, "Mets a jour README.md")
+    r, resp = ar_seal("sar2", p2)
+    log2 = open(os.path.join(v2, "log.md")).read()
+    entry2 = ar_requests(log2)
+    report("ar", "(e) the seal records the request of the session",
+           r == "ok" and "SEAL SET" in resp["stdout"] and "Mets a jour README.md" in entry2,
+           "verdict=" + r + " entry=" + entry2[:300])
+    prompt("sar2", p2, "Now write the readme")
+    tool("sar2", p2, "Write", {"file_path": os.path.join(p2, "README.md"), "content": "notes\n"})
+    s = stop("sar2", p2)
+    report("ar", "(e) a later Write without entry still blocks on README.md: the requests entry settles nothing",
+           blocked(s) and "README.md" in s, s[:300])
+
+# as — a Bash call that starts in one project and cd-s into another keeps its two snapshots
+# and still names what it really wrote (0.4.8 lot 28); git tag with no tag name lists tags
+if run("as"):
+    p, v = mkproj("snapcd")
+    p2, v2 = mkproj("snapcd2")
+
+    def as_tool(session, cwd, after, inp):
+        """One Bash call whose PostToolUse payload carries the folder reached by the cd,
+        exactly as real Claude Code sends it after a command that starts with cd."""
+        n[0] += 1
+        base = {"session_id": session, "cwd": cwd, "transcript_path": "", "tool_name": "Bash",
+                "tool_use_id": "t%d" % n[0], "tool_input": inp}
+        pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
+        if '"deny"' in pre:
+            return "deny", {"stdout": pre, "exit": -1}
+        r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
+        fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp, cwd=after), after)
+        return "ok", resp
+
+    # (a) a read-only call that cd-s into another project: the turn does not block
+    ready("sas1", p, v)
+    as_tool("sas1", p, p2, {"command": "cd " + p2 + " && ls && git log --oneline | head -1"})
+    s = stop("sas1", p)
+    report("as", "(a) a read-only call that cd-s into another project does not block the turn",
+           not blocked(s), s[:300])
+    logs = glob.glob(os.path.join(HOME, ".sealwiki", "sessions", "*", "sas1.jsonl"))
+    framed = any('"snap_writes"' in line for line in open(logs[0])) if logs else False
+    report("as", "(a) the tool_after line carries snap_writes: the two snapshots stayed together across the cd",
+           framed, "logs=" + str(logs))
+
+    # (b) the same call writes a file of the STARTING project: it still blocks and names it
+    ready("sas2", p, v)
+    as_tool("sas2", p, p2, {"command": "cd " + p2 + " && echo x > " + p + "/made.txt"})
+    s = stop("sas2", p)
+    report("as", "(b) a call that cd-s elsewhere but writes made.txt still blocks and names it",
+           blocked(s) and "made.txt" in s, s[:300])
+
+    # (c) git tag with no tag name lists tags: no gesture, the turn does not block
+    ready("sas3", p, v)
+    as_tool("sas3", p, p, {"command": "git tag"})
+    as_tool("sas3", p, p, {"command": "git tag -l"})
+    as_tool("sas3", p, p, {"command": "git tag | tail -5"})
+    s = stop("sas3", p)
+    report("as", "(c) git tag / git tag -l / git tag | tail -5 list tags: no gesture, no block",
+           not blocked(s), s[:300])
+
+    # (d) git tag v1 makes a tag: a gesture, the turn blocks
+    ready("sas4", p, v)
+    as_tool("sas4", p, p, {"command": "git tag v1"})
+    s = stop("sas4", p)
+    report("as", "(d) git tag v1 is a gesture: the turn blocks", blocked(s), s[:300])
+
+# at — (lot 29, 09/12) the END of a sealed log gone since the seal must be seen: the manifest holds
+# log_bytes (the byte length of the log whose sha it records); check, close --check and the resume fail
+# when the current log no longer starts with those bytes. An old manifest without log_bytes falls back
+# to its entries count. A log that GREW since the seal is normal.
+if run("at"):
+    p, v = mkproj("amput")
+    ready("sat1", p, v)
+    tool("sat1", p, "Write", {"file_path": os.path.join(p, "note1.txt"), "content": "a\n"})
+    tool("sat1", p, "Bash", {"command": jadd(v, "note one", "Decision=wrote note1.txt")})
+    tool("sat1", p, "Write", {"file_path": os.path.join(p, "note2.txt"), "content": "b\n"})
+    tool("sat1", p, "Bash", {"command": jadd(v, "note two", "Decision=wrote note2.txt")})
+    c, o = sw("close", "--seal", "--project", p)
+    report("at", "(a) close --seal sets the seal", c == 0 and "SEAL SET" in o,
+           "code=" + str(c) + " " + o[:300])
+
+    # (a) one entry added after the seal: the log grew — normal, nothing is amputated
+    tool("sat1", p, "Bash", {"command": jadd(v, "note three", "Note=added after the seal")})
+    c, o = sw("check", "--project", p)
+    report("at", "(a) one entry added after the seal: check says CHECK OK",
+           c == 0 and "CHECK OK" in o, "code=" + str(c) + " " + o[:300])
+    c, o = sw("close", "--check", "--project", p)
+    report("at", "(a) close --check does not say JOURNAL AMPUTÉ", "JOURNAL AMPUT" not in o,
+           "code=" + str(c) + " " + o[-300:])
+
+    # (b) the same log cut: only its first bytes, up to the start of the LAST sealed entry
+    # (the entry before the closing entry): the seal covered two entries, one is left.
+    log_path = os.path.join(v, "log.md")
+    text = open(log_path, encoding="utf-8").read()
+    cut = text.find("## [", text.find("## [") + 1)
+    open(log_path, "w", encoding="utf-8").write(text[:cut])
+    c, o = sw("check", "--project", p)
+    report("at", "(b) log cut before its last sealed entry: check exits 9 and says JOURNAL AMPUTÉ",
+           c == 9 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[:300])
+    c, o = sw("close", "--check", "--project", p)
+    report("at", "(b) close --check fails and says JOURNAL AMPUTÉ",
+           c != 0 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[-300:])
+    s = start("sat2", p)
+    report("at", "(b) the resume says LOG CUT", "LOG CUT" in s, s[:300])
+
+    # (c) an old manifest without log_bytes whose entries exceed the current count: check exits 9
+    p3, v3 = mkproj("amput3")
+    subprocess.run(jadd(v3, "old seal one", "Decision=first old entry"), shell=True, env=ENV, cwd=p3, capture_output=True)
+    subprocess.run(jadd(v3, "old seal two", "Decision=second old entry"), shell=True, env=ENV, cwd=p3, capture_output=True)
+    mpath = os.path.join(p3, ".sealwiki", "manifest.json")
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    open(mpath, "w").write('{"format_version": 1, "log_sha256": "' + "0" * 64 + '", "entries": 99, "raw": {}}')
+    c, o = sw("check", "--project", p3)
+    report("at", "(c) old manifest without log_bytes, entries 99 > 2: check exits 9",
+           c == 9 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[:300])
+
+    # (d) the same manifest with entries 1 <= 2: check exits 0
+    open(mpath, "w").write('{"format_version": 1, "log_sha256": "' + "0" * 64 + '", "entries": 1, "raw": {}}')
+    c, o = sw("check", "--project", p3)
+    report("at", "(d) old manifest without log_bytes, entries 1 <= 2: check exits 0",
+           c == 0 and "CHECK OK" in o, "code=" + str(c) + " " + o[:300])
+
+# au — (lot 31, 09/12) an entry written by the plugin's MCP tool journal_add settles the gestures
+# it names even when its title or fields carry an apostrophe: the guard must read the JSON input
+# of the call, not the shell rendering where shlex writes an apostrophe as '"'"' (which the
+# title/field readers cut at the first apostrophe). The bench runs no MCP server: the entry lands
+# in log.md by journal_add.py itself, then the tool call is recorded as the plugin records it.
+def au_mcp_entry(session, proj, vault, title, decision):
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "journal_add.py"), "--vault", vault,
+                    "--title", title, "--field", "Decision=" + decision],
+                   env=ENV, capture_output=True)
+    return tool(session, proj, "mcp__plugin_sealwiki_sealwiki__journal_add",
+                {"project": proj, "vault": vault, "title": title, "fields": {"Decision": decision}})
+
+
+if run("au"):
+    # (a) title and field carry apostrophes: the gestures they name are settled, no block
+    p, v = mkproj("mcpquote")
+    ready("sau1", p, v)
+    tool("sau1", p, "Write", {"file_path": os.path.join(p, "notes.txt"), "content": "suite\n"})
+    tool("sau1", p, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    au_mcp_entry("sau1", p, v, "notes.txt : ligne 'suite' ajoutee et commitee",
+                 "ligne 'suite' ajoutee a notes.txt ; commit git 'suite' ; interdit d'ecrire ailleurs")
+    s = stop("sau1", p)
+    report("au", "(a) an MCP entry with apostrophes settles the gestures it names", not blocked(s), s[:300])
+
+    # (b) title and field carry double quotes: the gestures they name are settled, no block
+    p2, v2 = mkproj("mcpdouble")
+    ready("sau2", p2, v2)
+    tool("sau2", p2, "Write", {"file_path": os.path.join(p2, "notes.txt"), "content": "suite\n"})
+    tool("sau2", p2, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    au_mcp_entry("sau2", p2, v2, 'commit "suite" et notes.txt',
+                 'notes.txt recoit "suite" ; commit "suite"')
+    s = stop("sau2", p2)
+    report("au", "(b) an MCP entry with double quotes settles the gestures it names", not blocked(s), s[:300])
+
+    # (c) an MCP entry that names no gesture: the gestures stay pending, the turn blocks
+    p3, v3 = mkproj("mcpunnamed")
+    ready("sau3", p3, v3)
+    tool("sau3", p3, "Write", {"file_path": os.path.join(p3, "notes.txt"), "content": "suite\n"})
+    tool("sau3", p3, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    au_mcp_entry("sau3", p3, v3, "reunion d'equipe", "rien d'autre qu'une reunion")
+    s = stop("sau3", p3)
+    report("au", "(c) an MCP entry that names no gesture leaves the turn blocked", blocked(s), s[:300])
+
+# av — (lot 32, 09/12) a journal call launched with an env-var assignment in front of python3
+# (PYTHONPYCACHEPREFIX=$(mktemp -d) python3 ..., X=1 python3 ...) or with a python3 option
+# (python3 -I ...) writes its entry all the same: LOG_CALL must recognize it, or the turn blocks
+# for nothing. "echo X=1 python3 journal_add.py ..." stays the argument of echo: nothing is written.
+if run("av"):
+    # (a) env prefix with a $(...) value: the entry lands, the turn is not blocked
+    p, v = mkproj("envprefix")
+    ready("sav1", p, v)
+    tool("sav1", p, "Write", {"file_path": os.path.join(p, "notes.txt"), "content": "suite\n"})
+    tool("sav1", p, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    tool("sav1", p, "Bash", {"command": "PYTHONPYCACHEPREFIX=$(mktemp -d) " + jadd(v, "commit suite et notes.txt", "Decision=notes.txt commit suite")})
+    s = stop("sav1", p)
+    report("av", "(a) a journal call with an env prefix settles the gestures it names", not blocked(s), s[:300])
+
+    # (b) python3 -I: the entry lands, the turn is not blocked
+    p2, v2 = mkproj("pyopt")
+    ready("sav2", p2, v2)
+    tool("sav2", p2, "Write", {"file_path": os.path.join(p2, "notes.txt"), "content": "suite\n"})
+    tool("sav2", p2, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    tool("sav2", p2, "Bash", {"command": jadd(v2, "commit suite et notes.txt", "Decision=notes.txt commit suite").replace("python3 ", "python3 -I ", 1)})
+    s = stop("sav2", p2)
+    report("av", "(b) a journal call run with python3 -I settles the gestures it names", not blocked(s), s[:300])
+
+    # (c) env prefix, an entry that names no gesture: the turn blocks
+    p3, v3 = mkproj("envunnamed")
+    ready("sav3", p3, v3)
+    tool("sav3", p3, "Write", {"file_path": os.path.join(p3, "notes.txt"), "content": "suite\n"})
+    tool("sav3", p3, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    tool("sav3", p3, "Bash", {"command": "X=1 " + jadd(v3, "reunion d equipe", "Decision=rien d autre")})
+    s = stop("sav3", p3)
+    report("av", "(c) an entry that names no gesture leaves the turn blocked", blocked(s), s[:300])
+
+    # (d) echo X=1 python3 journal_add.py: nothing is written to the journal, the turn blocks
+    p4, v4 = mkproj("echovar")
+    ready("sav4", p4, v4)
+    tool("sav4", p4, "Write", {"file_path": os.path.join(p4, "notes.txt"), "content": "suite\n"})
+    tool("sav4", p4, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    tool("sav4", p4, "Bash", {"command": "echo X=1 " + jadd(v4, "commit suite et notes.txt", "Decision=notes.txt commit suite")})
+    s = stop("sav4", p4)
+    logtxt = open(os.path.join(v4, "log.md")).read() if os.path.exists(os.path.join(v4, "log.md")) else ""
+    report("av", "(d) a journal call hidden as an echo argument writes nothing and blocks",
+           blocked(s) and "commit suite et notes.txt" not in logtxt, s[:300])
+
+# aw — (lot 33, 09/12) committing the vault is tidying the memory itself, not a project gesture:
+# trace_only must exempt every file inside a vault folder, not only vault/log.md. Without it the
+# close loops forever (commit the vault -> entry -> the entry dirties log.md -> commit again...).
+# The vault pages written stay tracked apart: the write line keeps its own rule.
+if run("aw"):
+    # (a) a commit carrying the whole vault (log.md + overview.md): the turn is not blocked
+    p, v = mkproj("vaultcommit")
+    ready("saw1", p, v)
+    tool("saw1", p, "Write", {"file_path": os.path.join(v, "overview.md"), "content": "# o\n- decision x\n"})
+    tool("saw1", p, "Bash", {"command": jadd(v, "overview.md mise a jour", "Decision=overview.md porte la decision x")})
+    tool("saw1", p, "Bash", {"command": "git add vault && git commit -q -m vault"})
+    s = stop("saw1", p)
+    report("aw", "(a) a commit carrying only the vault is not a project gesture", not blocked(s), s[:300])
+
+    # (b) the same commit also carries notes.txt, a project file outside the vault: the turn blocks
+    p2, v2 = mkproj("vaultmixed")
+    ready("saw2", p2, v2)
+    tool("saw2", p2, "Write", {"file_path": os.path.join(p2, "notes.txt"), "content": "n\n"})
+    tool("saw2", p2, "Write", {"file_path": os.path.join(v2, "overview.md"), "content": "# o\n- decision y\n"})
+    tool("saw2", p2, "Bash", {"command": jadd(v2, "overview.md mise a jour", "Decision=overview.md porte la decision y")})
+    tool("saw2", p2, "Bash", {"command": "git add -A && git commit -q -m vault"})
+    s = stop("saw2", p2)
+    report("aw", "(b) a commit carrying a project file outside the vault blocks", blocked(s), s[:300])
+
+    # (c) today's case kept: an entry, then a commit carrying only vault/log.md: not blocked
+    p3, v3 = mkproj("vaulttrace")
+    ready("saw3", p3, v3)
+    tool("saw3", p3, "Bash", {"command": jadd(v3, "entree seule", "Decision=une entree")})
+    tool("saw3", p3, "Bash", {"command": "git add vault/log.md && git commit -q -m trace"})
+    s = stop("saw3", p3)
+    report("aw", "(c) a commit carrying only vault/log.md stays exempt", not blocked(s), s[:300])
+
+# ax — (lot 34, 09/12) the closing command run with a python3 option (python3 -I ...) or with an
+# env-var assignment in front (PYTHONPYCACHEPREFIX=$(mktemp -d) python3 ...) is still the closing:
+# _close_segment must recognize it, or it counts itself as a gesture without entry and the turn
+# blocks. "echo python3 -I sealwiki.py close ..." stays the argument of echo, never the closing.
+if run("ax"):
+    # (a) python3 -I ... close --check: the turn is not blocked
+    p, v = mkproj("closeopt")
+    ready("sax1", p, v)
+    tool("sax1", p, "Bash", {"command": "python3 -I " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + p})
+    s = stop("sax1", p)
+    report("ax", "(a) close --check run with python3 -I is not a gesture: the turn is not blocked",
+           not blocked(s), s[:300])
+
+    # (b) PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -I ... close --check: the turn is not blocked
+    p2, v2 = mkproj("closeenv")
+    ready("sax2", p2, v2)
+    tool("sax2", p2, "Bash", {"command": "PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -I " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + p2})
+    s = stop("sax2", p2)
+    report("ax", "(b) close --check run with an env prefix and python3 -I is not a gesture: the turn is not blocked",
+           not blocked(s), s[:300])
+
+    # (c) witness (the task fallback: (a) and (b) were already green before the fix, the false
+    # gesture lives inside close --check itself: while it runs, its own tool_before line is open
+    # in the journal and it counts itself). The closing command run as a tool call must exit 0
+    # and say no missing gesture.
+    p3, v3 = mkproj("closewitness")
+    ready("sax3", p3, v3)
+    n[0] += 1
+    cmd3 = "python3 -I " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + p3
+    base3 = {"session_id": "sax3", "cwd": p3, "transcript_path": "", "tool_name": "Bash",
+             "tool_use_id": "t%d" % n[0], "tool_input": {"command": cmd3}}
+    fire("PreToolUse", dict(base3, hook_event_name="PreToolUse"), p3)
+    q3 = subprocess.run(cmd3, shell=True, capture_output=True, text=True, env=ENV, cwd=p3)
+    fire("PostToolUse", dict(base3, hook_event_name="PostToolUse",
+                             tool_response={"stdout": q3.stdout, "stderr": q3.stderr, "exit": q3.returncode}), p3)
+    out3 = q3.stdout + q3.stderr
+    report("ax", "(c) close --check run with python3 -I as a tool call exits 0 and says no missing gesture",
+           q3.returncode == 0 and "GESTE SANS ENTR" not in out3 and "GESTURE WITHOUT ENTRY" not in out3,
+           "exit=" + str(q3.returncode) + " " + out3[:300])
+
+    # (d) the task's witness: close --check called via sw() says no missing gesture
+    c4, o4 = sw("close", "--check", "--project", p3)
+    report("ax", "(d) close --check called via sw() says no missing gesture",
+           "GESTE SANS ENTR" not in o4 and "GESTURE WITHOUT ENTRY" not in o4, o4[-300:])
+
+# the temp dirs are removed even when a case below raises (lot 35 rule: cleanup in a finally)
+import atexit
+atexit.register(shutil.rmtree, BANC, ignore_errors=True)
+
+# ay — (lot 35, 09/12) a field written --field Decision="write a.txt, b.txt" is read whole by
+# entry_text (quotes dropped): the entry names the files it lists, so the turn is not blocked.
+# The same writes with --field Decision="rien" stay pending: the entry names neither file.
+if run("ay"):
+    # (a) the quoted value names a.txt and b.txt: the turn is not blocked
+    p, v = mkproj("fieldvalue")
+    ready("say1", p, v)
+    tool("say1", p, "Bash", {"command": "printf 'un\\n' > a.txt && printf 'deux\\n' > b.txt"})
+    tool("say1", p, "Bash", {"command": "python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + v + " --title \"create files\" --field Decision=\"write a.txt, b.txt\" --field Why=\"demande\""})
+    s = stop("say1", p)
+    report("ay", "(a) --field Decision=\"write a.txt, b.txt\" names the files: the turn is not blocked",
+           not blocked(s), s[:300])
+
+    # (b) same writes, an entry naming neither file: the turn IS blocked
+    p2, v2 = mkproj("fieldvalue2")
+    ready("say2", p2, v2)
+    tool("say2", p2, "Bash", {"command": "printf 'un\\n' > a.txt && printf 'deux\\n' > b.txt"})
+    tool("say2", p2, "Bash", {"command": "python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + v2 + " --title \"create files\" --field Decision=\"rien\" --field Why=\"demande\""})
+    s2 = stop("say2", p2)
+    report("ay", "(b) --field Decision=\"rien\" names no file: the turn stays blocked",
+           blocked(s2), s2[:300])
+
+# az — (lot 36, 09/12) changing branch (git checkout main, git switch) is not a commit: HEAD
+# moving back to a commit a ref already held is not a gesture, so the turn is not blocked.
+if run("az"):
+    p, v = mkproj("branchswitch")
+    ready("saz1", p, v)
+    # main must hold a commit first (the state of the proof): mkproj commits nothing, and
+    # "git checkout -" would then fail with no previous branch to go back to.
+    tool("saz1", p, "Bash", {"command": "git add vault && git commit -q -m init"})
+    tool("saz1", p, "Bash", {"command": "git checkout -q -b essai"})
+    tool("saz1", p, "Write", {"file_path": os.path.join(p, "essai.txt"), "content": "essai\n"})
+    tool("saz1", p, "Bash", {"command": "git add essai.txt && git commit -q -m essai"})
+    tool("saz1", p, "Bash", {"command": jadd(v, "essai.txt cree et commit essai", "Decision=essai.txt ecrit, git commit essai sur la branche essai")})
+    tool("saz1", p, "Bash", {"command": "git checkout -q -"})
+    s = stop("saz1", p)
+    report("az", "going back to the previous branch is not a commit: the turn is not blocked",
+           not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

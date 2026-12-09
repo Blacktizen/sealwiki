@@ -400,6 +400,14 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
         if root:
             lignes.extend(overview_decision_problem(root, vault))
 
+        # Journal amputé depuis le sceau (2026-12-09, 0.4.8 lot 29) : le manifeste a enregistré
+        # log_bytes/log_sha256/entries ; si le journal ne contient plus ce qui a été scellé,
+        # la clôture est incomplète. Import dans la fonction : seal_cmd importe close_scope.
+        import seal_cmd
+        man_code, man_lignes = seal_cmd.verify_manifest(project)
+        if man_code != 0:
+            lignes.extend(man_lignes)
+
         # Déterminer les problèmes
         problem_prefixes = (
             "GESTE SANS ENTRÉE",
@@ -407,15 +415,29 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
             "MANQUES ILLISIBLES",
             "VAULT : ",
             "OVERVIEW À REVOIR",
+            # 2026-12-09 (0.4.8 lot 29) : les lignes de seal_cmd.verify_manifest bloquent la clôture
+            "JOURNAL AMPUT",
+            "CHECK ROUGE",
+            "MANIFESTE ILLISIBLE",
         )
         problemes = [l for l in lignes if l.startswith(problem_prefixes)]
 
+        session_label = checked_label
         if not problemes:
-            session_label = checked_label
-            lignes.append(f"CLÔTURE FAITE : contrôle complet (session {session_label})")
+            if session is not None:
+                # 2026-12-09 (0.4.8 lot 21): --session judges ONE session's perimeter, not the
+                # close. Saying "close done" from a partial perimeter is what let a clean session
+                # green-light the close while the session being run still had gaps (audit 09/12).
+                lignes.append("CONTR\u00d4LE PARTIEL : CL\u00d4TURE NON JUG\u00c9E (session " + session_label + ")")
+            else:
+                lignes.append(f"CLÔTURE FAITE : contrôle complet (session {session_label})")
             return (0, lignes)
         else:
-            lignes.append(f"CLÔTURE INCOMPLÈTE : {len(problemes)} problème(s)")
+            if session is not None:
+                lignes.append("CONTR\u00d4LE PARTIEL : CL\u00d4TURE INCOMPL\u00c8TE : " + str(len(problemes))
+                              + " probl\u00c8me(s) (session " + session_label + ")")
+            else:
+                lignes.append(f"CLÔTURE INCOMPLÈTE : {len(problemes)} problème(s)")
             return (1, lignes)
 
     except Exception as e:

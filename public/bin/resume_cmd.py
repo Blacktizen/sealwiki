@@ -108,6 +108,25 @@ def _build_resume_lines(vault_dir, entries_count):
         ok, n, bad, reason = chain_rules.verify(log_text)
         if ok:
             lines.append("Log: sealed, " + str(n) + " entries, chain OK")
+            # 2026-12-09 (0.4.8 lot 29): the end of the log gone since the last seal is seen at
+            # start-up, before the session works on a truncated memory. Import inside the
+            # function: seal_cmd imports modules that import resume_cmd's folder lazily.
+            try:
+                import seal_cmd
+                project = os.path.dirname(os.path.abspath(vault_dir))
+                man_code, _man_lines = seal_cmd.verify_manifest(project)
+                if man_code == 9:
+                    sealed = None
+                    try:
+                        with open(seal_cmd._manifest_path(project), "r", encoding="utf-8") as handle:
+                            sealed = json.load(handle).get("entries")
+                    except (OSError, ValueError):
+                        pass
+                    lines.append("LOG CUT: the end of the log is gone since the last seal ("
+                                 + str(sealed) + " entries sealed, " + str(n) + " now)"
+                                 " - restore it from git or a backup before working")
+            except Exception:
+                pass
         else:
             lines.append(
                 "LOG CHAIN BROKEN (entry " + str(bad) + ": " + reason

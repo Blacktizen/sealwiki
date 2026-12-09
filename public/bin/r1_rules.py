@@ -3,6 +3,7 @@ import sys
 import re
 import json
 import shlex
+import datetime
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -19,7 +20,9 @@ GESTURES = [
     r"\bschtasks\s+/(?:create|change|delete)\b",
     r"\bcrontab\s+-[er]\b",
 ]
-LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*)(?:\S*/)?python3?\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
+# 2026-12-09 (0.4.8 lot 32): a journal call may carry env assignments before python3
+# (X=1, PYTHONPYCACHEPREFIX=$(mktemp -d)) and options after it (-I, -u, -B).
+LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|\S+)\s+)*(?:\S*/)?python3?(?:\s+-\S+)*\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
 VAULT_ARG = re.compile(r"--vault\s+(\S+)")
 PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 CD_ARG = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
@@ -79,6 +82,39 @@ def wrapped_payloads(command):
     return payloads
 
 
+def _tag_lists_only(match, effective):
+    """True when a "git tag" match only lists tags: nothing follows it but listing options
+    (-l, --list, -n, --sort, --contains) or tag-name patterns, up to the next | ; & or newline.
+    git tag v1, git tag -a v1 -m x and git tag -d v1 are not listings (2026-12-09, 0.4.8 lot 28)."""
+    region = re.split(r"[|;&\n]", effective[match.end():], 1)[0]
+    try:
+        tokens = shlex.split(region)
+    except ValueError:
+        return False
+    listing = False
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token in ("-l", "--list"):
+            listing = True
+            i += 1
+        elif token == "-n" and i + 1 < len(tokens) and tokens[i + 1].lstrip("-").isdigit():
+            i += 2
+        elif token.startswith("-n") and len(token) > 2 and token[2:].lstrip("-").isdigit():
+            i += 1
+        elif token.startswith("--sort="):
+            i += 1
+        elif token == "--sort":
+            i += 2
+        elif token in ("--contains", "--no-contains"):
+            i += 2
+        elif listing and not token.startswith("-"):
+            i += 1  # git tag -l "v1*": a pattern to list, not a tag made
+        else:
+            return False
+    return True
+
+
 def _gesture_found(command, depth=3):
     """(gesture, source): the gesture a command really runs and the raw text it was found in
     -- the command itself or a wrapped payload. None when there is no gesture."""
@@ -86,8 +122,9 @@ def _gesture_found(command, depth=3):
         return None
     effective = effective_command(command)
     for pattern in GESTURES:
-        match = re.search(pattern, effective)
-        if match:
+        for match in re.finditer(pattern, effective):
+            if match.group(0).endswith("tag") and _tag_lists_only(match, effective):
+                continue  # 2026-12-09 (0.4.8 lot 28): git tag with no tag name lists tags
             return match.group(0), command
     if depth <= 0:
         return None
@@ -129,6 +166,70 @@ def is_log_call(command):
     return bool(LOG_CALL.search(effective_command(command)))
 
 
+# 2026-12-09 (0.4.8 lot 20): the closing command never counts as a gesture, whatever folder it was
+# launched from. close --seal run from a copy of the plugin under another folder counted itself as a
+# gesture without entry (its own tool_after line does not exist yet while it runs), which made the
+# seal impossible.
+CLOSE_SCRIPTS = ("sealwiki.py", "verrou.py")
+PYTHON_RUNNERS = ("python", "python3")
+ASSIGN_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _close_segment(text):
+    """True when a segment of text runs a CLOSE_SCRIPT as its EXECUTABLE -- the first word, or the
+    first word after python, python3 or a path ending in python/python3 -- followed by close.
+    2026-12-09 (0.4.8 lot 34): NAME=value assignments in front of the runner and python options
+    (-I, -u, -B) after it are skipped: "PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -I sealwiki.py
+    close" is the closing too. shlex splits an unquoted $( ... ) value into several words: the
+    assignment skip continues until the parentheses balance. Text where the closing is only the
+    argument of another command ("echo python3 -I sealwiki.py close") stays what it was."""
+    try:
+        import shell_split
+        pieces = shell_split.split_segments(text)
+    except Exception:
+        pieces = [text]
+    for piece in pieces:
+        try:
+            words = shlex.split(piece)
+        except ValueError:
+            continue
+        k = 0
+        while k < len(words) and ASSIGN_WORD.match(words[k]):
+            depth = words[k].count("(") - words[k].count(")")
+            k += 1
+            while k < len(words) and depth > 0:
+                depth += words[k].count("(") - words[k].count(")")
+                k += 1
+        if k < len(words) and words[k].rsplit("/", 1)[-1] in PYTHON_RUNNERS:
+            k += 1
+            while k < len(words) and words[k].startswith("-"):
+                k += 1
+        if (k + 1 < len(words) and words[k].rsplit("/", 1)[-1] in CLOSE_SCRIPTS
+                and words[k + 1] == "close"):
+            return True
+    return False
+
+
+def is_close_command(command, depth=3):
+    """True when the command runs an executable named sealwiki.py followed by close, or verrou.py
+    followed by close -- the closing itself, never a gesture.
+    2026-12-09 (0.4.8 lot 22): the script must be the EXECUTABLE of the segment -- the first word,
+    or the first word after python, python3 or a path ending in python/python3. "git commit -m
+    sealwiki.py close" names the script inside a commit message: the executable is git, the command
+    is a gesture. The text wrapped in bash -c, sh -c, zsh -c or eval is judged like a direct
+    command, recursively, as for the gestures."""
+    if not isinstance(command, str) or not command.strip():
+        return False
+    if _close_segment(command):
+        return True
+    if depth <= 0:
+        return False
+    for payload in wrapped_payloads(command):
+        if is_close_command(payload, depth - 1):
+            return True
+    return False
+
+
 def strip_outer_quotes(value):
     if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
         return value[1:-1]
@@ -158,7 +259,9 @@ def title_of(command):
     return ""
 
 
-FIELD_ARG = re.compile(r'--(?:field|champ)\s+("([^"]*)"|\'([^\']*)\'|(\S+))')
+# a field written --field Cle="value with spaces" reaches the parser as ONE argument
+# Cle=value with spaces (2026-12-09, 0.4.8 lot 35): read it whole, quotes dropped
+FIELD_ARG = re.compile(r'--(?:field|champ)\s+("([^"]*)"|\'([^\']*)\'|([^\'"\s=]+)="([^"]*)"|([^\'"\s=]+)=\'([^\']*)\'|(\S+))')
 
 
 def entry_text(command):
@@ -178,8 +281,42 @@ def entry_text(command):
         elif match.group(3) is not None:
             parts.append(match.group(3))
         elif match.group(4) is not None:
-            parts.append(match.group(4))
+            # --field Cle="value with spaces": Cle=value, the whole value, quotes dropped
+            parts.append(match.group(4) + "=" + entry_scope.unescape_double_quoted(match.group(5)))
+        elif match.group(6) is not None:
+            parts.append(match.group(6) + "=" + match.group(7))
+        elif match.group(8) is not None:
+            parts.append(match.group(8))
     return " ".join(parts)
+
+
+def entry_named(entry, command):
+    """What the entry of a journal call actually names (2026-12-09, 0.4.8 lot 24).
+
+    When the end-of-turn guard wrote the entry itself, it recorded the entry on the session log
+    line with its own title and field values (entry_title, entry_fields): those are what the
+    entry names -- the command string is only a rendering of them. For an MCP journal_add call
+    the text is what mcp_entry reads out of the call's JSON input (2026-12-09, lot 31): the
+    shell rendering mcp_log_command writes an apostrophe as '\"'\"' and the command readers
+    cut it at the first apostrophe. For every other journal call the text stays what entry_text
+    reads out of the command (title and field values). Never an exception."""
+    mcp = mcp_entry(entry)
+    if mcp is not None:
+        parts = [mcp[0]]
+        for _key, value in mcp[1]:
+            if value.strip():
+                parts.append(value)
+        return " ".join(parts)
+    if isinstance(entry, dict):
+        title = entry.get("entry_title")
+        fields = entry.get("entry_fields")
+        if isinstance(title, str) and title.strip() and isinstance(fields, list):
+            parts = [title]
+            for field in fields:
+                if isinstance(field, (list, tuple)) and len(field) == 2 and str(field[1]).strip():
+                    parts.append(str(field[1]))
+            return " ".join(parts)
+    return entry_text(command)
 
 
 def log_vaults(command, cwd=""):
@@ -237,6 +374,34 @@ def mcp_log_command(entry):
         for key, value in fields.items():
             argv += ["--field", str(key) + "=" + str(value)]
     return shlex.join(argv)
+
+
+def mcp_entry(entry):
+    """The entry an MCP journal_add call carries, read from its JSON input (2026-12-09, lot 31).
+
+    For a tool_before line of the sealwiki MCP journal_add tool (the same filter as
+    mcp_log_command): (title, [(key, value), ...]) -- title the string, fields the list of
+    key/value pairs as text, in order. None for every other line. The shell rendering
+    mcp_log_command builds writes an apostrophe as '\"'\"' and TITLE_ARG/FIELD_ARG then cut
+    the value at its first apostrophe: the JSON input is what the entry really is.
+    Never an exception."""
+    if not isinstance(entry, dict):
+        return None
+    tool = str(entry.get("tool", ""))
+    if entry.get("event") != "tool_before" or "sealwiki" not in tool or not tool.endswith("__journal_add"):
+        return None
+    try:
+        args = json.loads(entry.get("input", ""))
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    if not isinstance(args, dict) or not isinstance(args.get("vault"), str) or not isinstance(args.get("title"), str):
+        return None
+    fields = []
+    raw = args.get("fields")
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            fields.append((str(key), str(value)))
+    return (args["title"], fields)
 
 
 def executed_commands(entries):
@@ -723,7 +888,12 @@ def decision_words(excerpt):
 def settles_decision(excerpt, named):
     """True when an entry's text settles a said decision: it names at least one distinctive
     word of the decision sentence (2026-12-08, lot 2). A decision with no distinctive word
-    (all its words are markers or common) is settled by any accepted entry."""
+    (all its words are markers or common) is settled by any accepted entry.
+    2026-12-09 (0.4.8 lot 27): a requests entry ("Demandes de la session") settles no
+    decision, not even a decision with no distinctive word."""
+    import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
+    if entry_scope.is_requests_entry(named):
+        return False
     wanted = decision_words(excerpt)
     if not wanted:
         return True
@@ -817,7 +987,18 @@ def log_order_calls(entries):
         nxt = next(calls, None)
 
 
-def missing_log(entries, exempt=None, landed=None):
+def _event_minute(ts):
+    """The naive local minute of an event ts ("2026-12-09T09:00:31+01:00"), or None when the
+    line carries no readable date. Same convention as close_check.open_gaps: the offset is
+    dropped, so a session minute and a log.md minute compare at the minute (2026-12-09)."""
+    try:
+        d = datetime.datetime.fromisoformat(str(ts)).replace(tzinfo=None)
+        return d.replace(second=0, microsecond=0)
+    except (ValueError, TypeError):
+        return None
+
+
+def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     """Return list of gesture commands still waiting for a log entry.
 
     For each journal_add call when gestures are pending, calls landed(command, entry, since)
@@ -842,6 +1023,11 @@ def missing_log(entries, exempt=None, landed=None):
     only by an accepted entry that lands after it and whose text names at least one
     distinctive word of the decision sentence (2026-12-08, lot 2).
     Without landed, nothing is cleared.
+    named_minutes (2026-12-09, 0.4.7; rule retouched 0.4.8 lot 21) carries the minutes of the
+    log.md entries that renvoie THIS session (entry_scope.names_session: a field named
+    Renvoi/Session carrying the full uuid): such an entry settles every gesture of that
+    session dated at its minute or before -- the renvoi of a whole session, never an id or an
+    8-hex prefix met by chance. None (every other caller) settles as before.
     """
     # Build a map from tool_after id to response
     after_responses = {}
@@ -876,14 +1062,19 @@ def missing_log(entries, exempt=None, landed=None):
     # dict is what says the call WAS framed -- a call that was never framed is judged by its name
     snap = snapshot_writes(entries)
 
-    pending = []  # in log order: ("git", gesture), ("write", "") for the single write line, ("said", excerpt)
+    # in log order: ("git", gesture, minute), ("write", "", minute) for the single write line,
+    # ("said", excerpt, minute) -- the minute of the gesture's own event lets an entry naming
+    # this session settle every gesture of this session dated at its minute or before
+    # (2026-12-09, 0.4.7)
+    pending = []
     pending_since = None  # ts of the first pending gesture
     write_paths = []
     pending_extra = {}  # 2026-12-08 lot 10: pending MCP text -> [its full target], the word
     # that names this call alone (query included) when its other words are shared with another call
     for entry, kind, command in log_order_calls(entries):
+        minute = _event_minute(entry.get("ts"))
         if kind == "said":
-            pending.append(("said", command))
+            pending.append(("said", command, minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
             continue
@@ -891,7 +1082,7 @@ def missing_log(entries, exempt=None, landed=None):
             if command not in write_paths:
                 write_paths.append(command)
             if not any(item[0] == "write" for item in pending):
-                pending.append(("write", ""))
+                pending.append(("write", "", minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
             continue
@@ -917,29 +1108,35 @@ def missing_log(entries, exempt=None, landed=None):
                     if gesture_in(piece) != "":
                         text = piece
                         break
-            pending.append(("git", gesture_text(text)))
+            pending.append(("git", gesture_text(text), minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
-        if gesture == "" and command not in mcp_texts:
+        if gesture == "" and command not in mcp_texts and not is_close_command(command):
             # no git word in the command, but the two snapshots of the call saw HEAD or a ref
             # move: a commit, a merge or a tag made by a script run by its name (2026-12-08, lot 11)
+            # 2026-12-09 (0.4.8 lot 20): never the closing command itself -- while it runs, its own
+            # tool_after line does not exist yet, so it looks opaque and counted itself as a gesture
             ref_texts = snaprefs.get(entry.get("id"), ())
             for ref_text in ref_texts:
-                pending.append(("git", ref_text))
+                pending.append(("git", ref_text, minute))
                 if pending_since is None:
                     pending_since = entry.get("ts")
             if not ref_texts and opaque_call(entry, command, snap):
                 # the call was never framed by its two snapshots -- too slow, too big, the instantane
                 # gone or unreadable -- and nothing else saw what it did: the command is opaque and
                 # is noted by its own name, never by a silence (2026-12-08, 0.4.2 lot 12)
-                pending.append(("git", gesture_text(command)))
+                pending.append(("git", gesture_text(command), minute))
                 if pending_since is None:
                     pending_since = entry.get("ts")
         if is_log_call(command):
             if pending_since is not None and landed is not None:
                 if landed(command, entry, pending_since):
                     import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
-                    named = entry_text(command)
+                    named = entry_named(entry, command)
+                    # 2026-12-09 (0.4.8 lot 24): the entry the guard wrote itself at the end of the
+                    # turn ("Gestes du tour (auto)") settles the gestures it lists -- never a
+                    # decision said in the conversation.
+                    auto = isinstance(entry, dict) and entry.get("auto_entry") is True
                     write_paths = entry_scope.settle(write_paths, named)
                     # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
                     # pending gestures settles neither of them alone (an entry saying
@@ -961,13 +1158,19 @@ def missing_log(entries, exempt=None, landed=None):
                                or (item[0] == "git" and not entry_scope.names_gesture(
                                        item[1], named, shared=shared,
                                        extra=pending_extra.get(item[1])))
-                               or (item[0] == "said" and not settles_decision(item[1], named))]
+                               or (item[0] == "said"
+                                   and (auto or not settles_decision(item[1], named)))]
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                     pending_since = pending_since if pending else None
+    if named_minutes and pending:
+        # 2026-12-09 (0.4.7): an entry naming this session settles every gesture of this
+        # session dated at its minute or before -- the renvoi of a whole session.
+        pending = [item for item in pending
+                   if not (item[2] is not None and any(n >= item[2] for n in named_minutes))]
     result = []
     write_line_done = False
-    for kind, text in pending:
+    for kind, text, _minute in pending:
         if kind == "write":
             if write_paths and not write_line_done:
                 names = list(dict.fromkeys(write_display(p) for p in write_paths))
@@ -986,11 +1189,17 @@ def executed_writes(entries):
 
 
 def trace_only(files):
+    # 2026-12-09 (lot 33): committing the vault is tidying the memory itself, not a project
+    # gesture — every file inside a vault folder counts, not only vault/log.md (the vault holds
+    # its own structure: 01-context/.../raw/ each with a .keep). A stray backup like
+    # vault/log.md.bak is not the memory itself: it keeps its own entry (pinned since the base).
     if not files:
         return False
     for item in files:
         normalized = item.replace("\\", "/")
-        if normalized != "vault/log.md" and not normalized.endswith("/vault/log.md"):
+        if not (normalized.startswith("vault/") or "/vault/" in normalized):
+            return False
+        if normalized.endswith(".bak"):
             return False
     return True
 
@@ -1073,6 +1282,21 @@ def _autotest():
         print("PASS 2 is_log_call/log_vaults: expected " + repr(expected2) + " got " + repr(got2))
     else:
         print("FAIL 2 is_log_call/log_vaults: expected " + repr(expected2) + " got " + repr(got2))
+        failures += 1
+
+    # Test 2b (2026-12-09, 0.4.8 lot 32): env assignments before python3 and options after it
+    expected2b = [True, True, True, True, False]
+    got2b = [
+        is_log_call("PYTHONPYCACHEPREFIX=$(mktemp -d) python3 a/journal_add.py --vault v --title t"),
+        is_log_call("X=1 python3 a/journal_add.py --vault v --title t"),
+        is_log_call("cd p && X=1 python3 journal_add.py --vault v --title t"),
+        is_log_call("python3 -I a/journal_add.py --vault v --title t"),
+        is_log_call("echo X=1 python3 journal_add.py --vault v --title t"),
+    ]
+    if got2b == expected2b:
+        print("PASS 2b is_log_call env prefix and options: expected " + repr(expected2b) + " got " + repr(got2b))
+    else:
+        print("FAIL 2b is_log_call env prefix and options: expected " + repr(expected2b) + " got " + repr(got2b))
         failures += 1
 
     # Test 3: missing_log with basic scenarios (no landed provided = nothing clears)
@@ -1495,6 +1719,39 @@ def _autotest():
         print("FAIL 25 unknown target framed by unchanged snapshots: expected [] then a write line got " + repr(got25))
         failures += 1
     shutil.rmtree(base25, ignore_errors=True)
+
+    # Test 26: a closing command with an env-var assignment in front of python3 or with a python3
+    # option (-I) is still the closing, never a gesture (2026-12-09, 0.4.8 lot 34); the same text
+    # carried as the argument of another command (echo ...) stays a gesture
+    expected26 = [True, True, True, False]
+    got26 = [
+        is_close_command("python3 -I /a/public/bin/sealwiki.py close --check --project /p"),
+        is_close_command("PYTHONPYCACHEPREFIX=/tmp/x python3 /a/public/bin/sealwiki.py close --seal --project /p"),
+        is_close_command("X=1 python3 -I /a/public/bin/verrou.py close --project /p"),
+        is_close_command("echo python3 -I sealwiki.py close --check"),
+    ]
+    if got26 == expected26:
+        print("PASS 26 is_close_command env prefix and python3 option: expected " + repr(expected26) + " got " + repr(got26))
+    else:
+        print("FAIL 26 is_close_command env prefix and python3 option: expected " + repr(expected26) + " got " + repr(got26))
+        failures += 1
+
+    # Test 27: a field written --field Cle="value with spaces" is read whole, quotes dropped
+    # (2026-12-09, 0.4.8 lot 35): the shell passes Decision=write a.txt, b.json, c.txt as ONE
+    # argument; today's forms --field 'Cle=valeur' and --field "Cle=valeur" read as before
+    expected27 = [
+        'create files Decision=write a.txt, b.json, c.txt Why=x y',
+        't Decision=a b Why=c d',
+    ]
+    got27 = [
+        entry_text('python3 j/journal_add.py --vault v --title "create files" --field Decision="write a.txt, b.json, c.txt" --field Why="x y"'),
+        entry_text("python3 j/journal_add.py --vault v --title t --field 'Decision=a b' --field \"Why=c d\""),
+    ]
+    if got27 == expected27:
+        print("PASS 27 entry_text quoted field value with spaces: expected " + repr(expected27) + " got " + repr(got27))
+    else:
+        print("FAIL 27 entry_text quoted field value with spaces: expected " + repr(expected27) + " got " + repr(got27))
+        failures += 1
 
     return 0 if failures == 0 else 1
 
