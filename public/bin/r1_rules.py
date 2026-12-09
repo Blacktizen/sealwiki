@@ -272,9 +272,18 @@ def entry_named(entry, command):
 
     When the end-of-turn guard wrote the entry itself, it recorded the entry on the session log
     line with its own title and field values (entry_title, entry_fields): those are what the
-    entry names -- the command string is only a rendering of them. For every other journal call
-    the text stays what entry_text reads out of the command (title and field values).
-    Never an exception."""
+    entry names -- the command string is only a rendering of them. For an MCP journal_add call
+    the text is what mcp_entry reads out of the call's JSON input (2026-12-09, lot 31): the
+    shell rendering mcp_log_command writes an apostrophe as '\"'\"' and the command readers
+    cut it at the first apostrophe. For every other journal call the text stays what entry_text
+    reads out of the command (title and field values). Never an exception."""
+    mcp = mcp_entry(entry)
+    if mcp is not None:
+        parts = [mcp[0]]
+        for _key, value in mcp[1]:
+            if value.strip():
+                parts.append(value)
+        return " ".join(parts)
     if isinstance(entry, dict):
         title = entry.get("entry_title")
         fields = entry.get("entry_fields")
@@ -342,6 +351,34 @@ def mcp_log_command(entry):
         for key, value in fields.items():
             argv += ["--field", str(key) + "=" + str(value)]
     return shlex.join(argv)
+
+
+def mcp_entry(entry):
+    """The entry an MCP journal_add call carries, read from its JSON input (2026-12-09, lot 31).
+
+    For a tool_before line of the sealwiki MCP journal_add tool (the same filter as
+    mcp_log_command): (title, [(key, value), ...]) -- title the string, fields the list of
+    key/value pairs as text, in order. None for every other line. The shell rendering
+    mcp_log_command builds writes an apostrophe as '\"'\"' and TITLE_ARG/FIELD_ARG then cut
+    the value at its first apostrophe: the JSON input is what the entry really is.
+    Never an exception."""
+    if not isinstance(entry, dict):
+        return None
+    tool = str(entry.get("tool", ""))
+    if entry.get("event") != "tool_before" or "sealwiki" not in tool or not tool.endswith("__journal_add"):
+        return None
+    try:
+        args = json.loads(entry.get("input", ""))
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    if not isinstance(args, dict) or not isinstance(args.get("vault"), str) or not isinstance(args.get("title"), str):
+        return None
+    fields = []
+    raw = args.get("fields")
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            fields.append((str(key), str(value)))
+    return (args["title"], fields)
 
 
 def executed_commands(entries):

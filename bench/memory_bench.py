@@ -1302,6 +1302,49 @@ if run("at"):
     report("at", "(d) old manifest without log_bytes, entries 1 <= 2: check exits 0",
            c == 0 and "CHECK OK" in o, "code=" + str(c) + " " + o[:300])
 
+# au — (lot 31, 09/12) an entry written by the plugin's MCP tool journal_add settles the gestures
+# it names even when its title or fields carry an apostrophe: the guard must read the JSON input
+# of the call, not the shell rendering where shlex writes an apostrophe as '"'"' (which the
+# title/field readers cut at the first apostrophe). The bench runs no MCP server: the entry lands
+# in log.md by journal_add.py itself, then the tool call is recorded as the plugin records it.
+def au_mcp_entry(session, proj, vault, title, decision):
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "journal_add.py"), "--vault", vault,
+                    "--title", title, "--field", "Decision=" + decision],
+                   env=ENV, capture_output=True)
+    return tool(session, proj, "mcp__plugin_sealwiki_sealwiki__journal_add",
+                {"project": proj, "vault": vault, "title": title, "fields": {"Decision": decision}})
+
+
+if run("au"):
+    # (a) title and field carry apostrophes: the gestures they name are settled, no block
+    p, v = mkproj("mcpquote")
+    ready("sau1", p, v)
+    tool("sau1", p, "Write", {"file_path": os.path.join(p, "notes.txt"), "content": "suite\n"})
+    tool("sau1", p, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    au_mcp_entry("sau1", p, v, "notes.txt : ligne 'suite' ajoutee et commitee",
+                 "ligne 'suite' ajoutee a notes.txt ; commit git 'suite' ; interdit d'ecrire ailleurs")
+    s = stop("sau1", p)
+    report("au", "(a) an MCP entry with apostrophes settles the gestures it names", not blocked(s), s[:300])
+
+    # (b) title and field carry double quotes: the gestures they name are settled, no block
+    p2, v2 = mkproj("mcpdouble")
+    ready("sau2", p2, v2)
+    tool("sau2", p2, "Write", {"file_path": os.path.join(p2, "notes.txt"), "content": "suite\n"})
+    tool("sau2", p2, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    au_mcp_entry("sau2", p2, v2, 'commit "suite" et notes.txt',
+                 'notes.txt recoit "suite" ; commit "suite"')
+    s = stop("sau2", p2)
+    report("au", "(b) an MCP entry with double quotes settles the gestures it names", not blocked(s), s[:300])
+
+    # (c) an MCP entry that names no gesture: the gestures stay pending, the turn blocks
+    p3, v3 = mkproj("mcpunnamed")
+    ready("sau3", p3, v3)
+    tool("sau3", p3, "Write", {"file_path": os.path.join(p3, "notes.txt"), "content": "suite\n"})
+    tool("sau3", p3, "Bash", {"command": "git add notes.txt && git commit -q -m suite"})
+    au_mcp_entry("sau3", p3, v3, "reunion d'equipe", "rien d'autre qu'une reunion")
+    s = stop("sau3", p3)
+    report("au", "(c) an MCP entry that names no gesture leaves the turn blocked", blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

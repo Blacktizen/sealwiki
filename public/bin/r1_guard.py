@@ -40,7 +40,10 @@ def entry_landed(command, entry, since):
     The response output is NEVER read. The mtime is not used.
     """
     try:
-        title = r1_rules.title_of(command)
+        # 2026-12-09 (0.4.8 lot 31): an MCP journal_add call carries its entry as JSON; the
+        # title searched is the one in that JSON, never the one cut by the shell rendering.
+        mcp = r1_rules.mcp_entry(entry)
+        title = mcp[0] if mcp is not None else r1_rules.title_of(command)
         if not title:
             return False
 
