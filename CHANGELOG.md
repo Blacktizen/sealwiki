@@ -8,6 +8,9 @@
 - The start banner shows the version.
 - The close command is recognized only as the executable; a manifest without a `raw` object is unreadable.
 - A turn that already wrote a journal entry after its last gesture is no longer blocked: the Stop guard adds a "Gestes du tour (auto)" entry naming the remaining gestures exactly. Decisions said in the prompt are never settled this way.
+- Every user request reaches the vault: at the sealed close, one "Demandes de la session" entry per session lists the new requests. It settles nothing.
+- A command that starts in one project and `cd`s into another keeps its two snapshots: read-only commands are no longer mistaken for gestures, the first cause of refused closes. `git tag` that only lists tags is not a gesture.
+- A log whose end disappeared since the last seal is detected: `check` and `close --check` fail with JOURNAL AMPUTÉ, and the start-up resume says LOG CUT. The manifest now records `log_bytes`.
 
 ## 0.4.7 — 2026-12-09
 - A journal entry that names a session id (full, or its first 8 hex characters) settles every gap of that session.

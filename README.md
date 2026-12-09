@@ -90,11 +90,13 @@ Use sealwiki when the memory must be **reliable**: decisions you will be held to
 
 ## 🛡️ How it keeps your memory complete
 
-- **Gestures are seen:** commits, pushes, tags, files written by a tool, by the terminal, inside `sh -c` / `bash -c` / `eval`, or by an MCP tool; failed calls and sessions killed mid-call too. Without its entry, the end of the turn is blocked, then further writes, then the close.
+- **Gestures are seen:** commits, pushes, tags, files written by a tool, by the terminal or by an MCP tool, and what a terminal command really changed (two snapshots of the project frame it, even when it `cd`s elsewhere); failed calls and sessions killed mid-call too. Without its entry, the end of the turn is blocked, then further writes, then the close.
+- **Requests are kept:** every request you make reaches the vault at the sealed close, one entry per session.
 - **Decisions are kept:** when you state a decision in the conversation ("we go with SQLite", "from now on…"), the turn does not end until it is in the journal.
 - **An entry settles only what it names:** one vague note cannot clear several gestures at once.
 - **Every session of the project is checked** at the close, not only the last one.
 - **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` removes a torn last entry and keeps a copy.
+- **Nothing lost at the end:** the seal records the size and fingerprint of the log; if its end disappears later (rollback, old copy, sync), `check`, `close --check` and the start-up resume say so.
 - **Fails closed:** an internal error of a guard refuses rather than lets through.
 - Push the vault's repository to a remote: the pushed history is your off-site copy.
 
