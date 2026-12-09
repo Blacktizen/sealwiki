@@ -1070,6 +1070,66 @@ if run("ao"):
     report("ao", "(b) the banner with no project open carries 'sealwiki ' + VERSION too",
            bool(ver) and ("sealwiki " + ver) in msg2, "ver=" + ver + " msg=" + msg2[:300])
 
+# ap — (relecture 09/12, lot 22) three holes left by the lot 20-21 work: (a) a git wipe wrapped in
+# bash -c / sh -c / zsh -c / eval passed write_guard -- the text handed to a shell must be judged
+# like a direct command, recursively; (b) is_close_command matched sealwiki.py followed by close
+# anywhere in the words -- "git commit -m sealwiki.py close" must stay a gesture, while the closing
+# command itself never is one; (c) a manifest object without a raw object (or whose raw is not an
+# object) was read as "no manifest": check said OK.
+if run("ap"):
+    p, v = mkproj("wrapped")
+    os.makedirs(os.path.join(p, "src"), exist_ok=True)
+    open(os.path.join(p, "src", "a.py"), "w").write("a\n")
+    subprocess.run("git add -A && git commit -qm base", shell=True, cwd=p, env=ENV, capture_output=True)
+    ready("sap1", p, v)
+    r = tool("sap1", p, "Bash", {"command": 'bash -c "git checkout -- vault/log.md"'})
+    report("ap", '(a) bash -c "git checkout -- vault/log.md" is refused', r == "deny", r)
+    r = tool("sap1", p, "Bash", {"command": "sh -c 'git restore vault/log.md'"})
+    report("ap", "(a) sh -c 'git restore vault/log.md' is refused", r == "deny", r)
+    r = tool("sap1", p, "Bash", {"command": 'zsh -c "git checkout -- vault/log.md"'})
+    report("ap", '(a) zsh -c "git checkout -- vault/log.md" is refused', r == "deny", r)
+    r = tool("sap1", p, "Bash", {"command": "eval 'git checkout -- vault/log.md'"})
+    report("ap", "(a) eval 'git checkout -- vault/log.md' is refused", r == "deny", r)
+    r = tool("sap1", p, "Bash", {"command": 'bash -c "git status"'})
+    report("ap", '(a) bash -c "git status" passes', r == "ok", r)
+    r = tool("sap1", p, "Bash", {"command": "bash -c 'git checkout -- src/a.py'"})
+    report("ap", "(a) bash -c 'git checkout -- src/a.py' passes", r == "ok", r)
+    tool("sap1", p, "Bash", {"command": jadd(v, "entree du cas wrapped", "Decision=le journal ne se reecrit pas")})
+    r = tool("sap1", p, "Bash", {"command": 'bash -c "git reset --hard"'})
+    report("ap", '(a) bash -c "git reset --hard" is refused once vault/log.md is modified', r == "deny", r)
+    r = tool("sap1", p, "Bash", {"command": "bash -c 'git stash'"})
+    report("ap", "(a) bash -c 'git stash' is refused once vault/log.md is modified", r == "deny", r)
+    r = tool("sap1", p, "Bash", {"command": "git commit -m sealwiki.py close"})
+    report("ap", "(b) git commit -m sealwiki.py close passes as a command", r == "ok", r)
+    s = stop("sap1", p)
+    report("ap", "(b) git commit -m sealwiki.py close stays a gesture: the turn blocks", blocked(s), s[:300])
+    p2, v2 = mkproj("closecmd")
+    other = os.path.join(BANC, "otherbin2")
+    shutil.copytree(BIN, other)
+    ready("sap2", p2, v2)
+    cmd = "python3 " + os.path.join(other, "sealwiki.py") + " close --seal --project " + p2
+    r = tool("sap2", p2, "Bash", {"command": cmd})
+    log2 = open(os.path.join(v2, "log.md")).read()
+    report("ap", "(b) python3 <copy>/sealwiki.py close --seal is not a gesture: the seal is set",
+           r == "ok" and "Manifeste:" in log2, "verdict=" + r + " log=" + log2[-200:])
+    s = stop("sap2", p2)
+    report("ap", "(b) the closing command leaves no gesture pending: the turn is not blocked",
+           not blocked(s), s[:300])
+    p3, v3 = mkproj("noraw")
+    mpath = os.path.join(p3, ".sealwiki", "manifest.json")
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    open(mpath, "w").write('{"log": "abc"}')
+    c, o = sw("check", "--project", p3)
+    report("ap", '(c) manifest {"log": "abc"}: check fails with MANIFEST UNREADABLE',
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    open(mpath, "w").write('{"raw": "abc"}')
+    c, o = sw("check", "--project", p3)
+    report("ap", "(c) manifest whose raw is not an object: check fails with MANIFEST UNREADABLE",
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    open(mpath, "w").write('{"raw": {}}')
+    c, o = sw("check", "--project", p3)
+    report("ap", "(c) manifest with an empty raw object: check unchanged", c == 0, o[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

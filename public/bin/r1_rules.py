@@ -135,26 +135,48 @@ def is_log_call(command):
 # gesture without entry (its own tool_after line does not exist yet while it runs), which made the
 # seal impossible.
 CLOSE_SCRIPTS = ("sealwiki.py", "verrou.py")
+PYTHON_RUNNERS = ("python", "python3")
 
 
-def is_close_command(command):
-    """True when the command runs an executable named sealwiki.py followed by close, or verrou.py
-    followed by close -- the closing itself, never a gesture."""
-    if not isinstance(command, str) or not command.strip():
-        return False
+def _close_segment(text):
+    """True when a segment of text runs a CLOSE_SCRIPT as its EXECUTABLE -- the first word, or the
+    first word after python, python3 or a path ending in python/python3 -- followed by close."""
     try:
         import shell_split
-        pieces = shell_split.split_segments(command)
+        pieces = shell_split.split_segments(text)
     except Exception:
-        pieces = [command]
+        pieces = [text]
     for piece in pieces:
         try:
             words = shlex.split(piece)
         except ValueError:
             continue
-        for k in range(len(words) - 1):
-            if os.path.basename(words[k]) in CLOSE_SCRIPTS and words[k + 1] == "close":
-                return True
+        k = 0
+        if k < len(words) and words[k].rsplit("/", 1)[-1] in PYTHON_RUNNERS:
+            k += 1
+        if (k + 1 < len(words) and words[k].rsplit("/", 1)[-1] in CLOSE_SCRIPTS
+                and words[k + 1] == "close"):
+            return True
+    return False
+
+
+def is_close_command(command, depth=3):
+    """True when the command runs an executable named sealwiki.py followed by close, or verrou.py
+    followed by close -- the closing itself, never a gesture.
+    2026-12-09 (0.4.8 lot 22): the script must be the EXECUTABLE of the segment -- the first word,
+    or the first word after python, python3 or a path ending in python/python3. "git commit -m
+    sealwiki.py close" names the script inside a commit message: the executable is git, the command
+    is a gesture. The text wrapped in bash -c, sh -c, zsh -c or eval is judged like a direct
+    command, recursively, as for the gestures."""
+    if not isinstance(command, str) or not command.strip():
+        return False
+    if _close_segment(command):
+        return True
+    if depth <= 0:
+        return False
+    for payload in wrapped_payloads(command):
+        if is_close_command(payload, depth - 1):
+            return True
     return False
 
 

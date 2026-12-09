@@ -29,6 +29,7 @@ NOTICE = (
     "EXAMPLE   python3 sealwiki.py close --seal --project ~/projects/demo\n"
     "PITFALLS  2026-12-03 a sealed closing meant nothing if raw/ could still be edited afterwards; check now refuses on any raw file that no longer matches the manifest.\n"
     "PITFALLS  2026-12-09 (0.4.8 lot 21) a manifest that was present but unreadable, invalid JSON, or not an object was read as 'no manifest' and check said OK; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
+    "PITFALLS  2026-12-09 (0.4.8 lot 22) a manifest object without a raw key, or whose raw was not an object, was still read as 'no manifest'; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
 )
 
 TITLE = "clôture"
@@ -151,7 +152,8 @@ def seal(project):
 def verify_manifest(project):
     """Compare each raw file listed in the manifest with its recorded sha. Return (code, lines).
     2026-12-09 (0.4.8 lot 21): a manifest that is present but unreadable, invalid JSON, or not an
-    object fails the check (code 8, MANIFESTE ILLISIBLE). An absent manifest stays (0, [])."""
+    object fails the check (code 8, MANIFESTE ILLISIBLE). 2026-12-09 (0.4.8 lot 22): so does one
+    that holds no raw object. An absent manifest stays (0, [])."""
     project = os.path.abspath(project)
     path = _manifest_path(project)
     if not os.path.isfile(path):
@@ -167,7 +169,9 @@ def verify_manifest(project):
         return (8, ["MANIFESTE ILLISIBLE : " + path])
     raw = stored.get("raw")
     if not isinstance(raw, dict):
-        return (0, [])
+        # 2026-12-09 (0.4.8 lot 22): a manifest that is there but holds no raw object is not "no
+        # manifest" either -- the seal it announces cannot be verified, so the check fails (code 8).
+        return (8, ["MANIFESTE ILLISIBLE : " + path])
     vault = vault_locate.resolve(project)[1]
     lignes = []
     for rel in sorted(raw):

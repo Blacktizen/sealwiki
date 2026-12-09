@@ -19,11 +19,56 @@ import journal_guard
 import session_log
 
 
+# 2026-12-09 (0.4.8 lot 22): the text a command hands to another shell -- bash -c, sh -c, zsh -c,
+# eval -- is a command like the one that wraps it. It is cut into segments and judged by the same
+# rule, recursively (three wrappings deep at most, like the gestures in r1_rules.py). A git wipe
+# wrapped in bash -c passed every guard: "bash -c 'git reset --hard'" reached neither the git
+# branch below (the segment starts with bash) nor journal_guard.touched (no path visible).
+WRAP_SHELLS = ("sh", "bash", "zsh")
+WRAP_DEPTH = 3
+
+
+def _wrapped_text(seg):
+    """The text a bash -c, sh -c, zsh -c or eval segment hands to the shell, outer quotes dropped;
+    None when the segment is not such a wrapper or shlex cannot read it."""
+    try:
+        words = shlex.split(seg)
+    except ValueError:
+        return None
+    for i, word in enumerate(words):
+        name = word.rsplit("/", 1)[-1]
+        if name in WRAP_SHELLS and i + 2 < len(words) and words[i + 1] == "-c":
+            return words[i + 2]
+        if name == "eval" and i + 1 < len(words):
+            return " ".join(words[i + 1:])
+    return None
+
+
+def _git_only_segments(segments, depth):
+    """True when every segment is git (or cd/pushd/popd), the text wrapped in bash -c, sh -c,
+    zsh -c or eval expanded recursively."""
+    import shell_split
+    for seg in segments:
+        inner = _wrapped_text(seg) if depth > 0 else None
+        if inner is not None:
+            if not _git_only_segments(shell_split.split_segments(inner), depth - 1):
+                return False
+            continue
+        # Allow git, git ..., cd ..., pushd ..., popd ...
+        if seg == 'git' or seg.startswith('git '):
+            continue
+        if seg.startswith('cd ') or seg.startswith('pushd ') or seg.startswith('popd '):
+            continue
+        return False
+    return True
+
+
 def is_git_only(command: str) -> bool:
     """
     Return True if the command consists ONLY of git (and cd/pushd/popd) operations.
-    Splits on &&, ||, ;, |, and newlines. Each non-empty segment must start with
-    "git " or be exactly "git", or start with "cd ", "pushd ", or "popd ".
+    Cut on &&, ||, ;, |, & and newlines, quotes respected. Each non-empty segment must start with
+    "git " or be exactly "git", or start with "cd ", "pushd ", or "popd ", or be a bash -c, sh -c,
+    zsh -c or eval whose wrapped text is itself git-only (2026-12-09, 0.4.8 lot 22).
     Any redirection character (>, <) anywhere in the command makes it NOT git-only.
     """
     if not command or not isinstance(command, str):
@@ -33,21 +78,8 @@ def is_git_only(command: str) -> bool:
     if '>' in command or '<' in command:
         return False
 
-    # Split on shell separators and newlines
-    import re
-    segments = re.split(r'[;&|]|\n', command)
-
-    for seg in segments:
-        seg = seg.strip()
-        if not seg:
-            continue
-        # Allow git, git ..., cd ..., pushd ..., popd ...
-        if seg == 'git' or seg.startswith('git '):
-            continue
-        if seg.startswith('cd ') or seg.startswith('pushd ') or seg.startswith('popd '):
-            continue
-        return False
-    return True
+    import shell_split
+    return _git_only_segments(shell_split.split_segments(command), WRAP_DEPTH)
 
 
 def refusal(reason: str) -> str:
@@ -104,17 +136,30 @@ def _status_dirty(base, cwd):
     return hits
 
 
+def _git_segments(text, depth):
+    """The git segments of a command: its own git segments plus the git segments of every text
+    wrapped in bash -c, sh -c, zsh -c or eval, recursively (2026-12-09, 0.4.8 lot 22)."""
+    import shell_split
+    out = []
+    for seg in shell_split.split_segments(text):
+        if seg == "git" or seg.startswith("git "):
+            out.append(seg)
+        if depth > 0:
+            inner = _wrapped_text(seg)
+            if inner is not None:
+                out.extend(_git_segments(inner, depth - 1))
+    return out
+
+
 def git_rewrites_protected(command, protected, cwd):
     """Paths a git-only command can rewrite: a protected path, a folder holding one, or a folder
     of .sealwiki. [] when the command rewrites nothing protected.
     For git reset --hard, git stash, git clean and a checkout of a branch that names no path, the
-    refusal needs git status to show vault/log.md or a .sealwiki file modified or not tracked."""
+    refusal needs git status to show vault/log.md or a .sealwiki file modified or not tracked.
+    The git segments hidden in bash -c, sh -c, zsh -c or eval are judged like direct ones."""
     import git_vault_rules
-    import shell_split
     hits = []
-    for seg in shell_split.split_segments(str(command)):
-        if not (seg == "git" or seg.startswith("git ")):
-            continue
+    for seg in _git_segments(str(command), WRAP_DEPTH):
         try:
             words = shlex.split(seg)
         except ValueError:
@@ -187,6 +232,7 @@ def main() -> int:
         print("    2026-12-03 git -C, cd puis git, ou git lancé depuis public/bin était refusé dans le dépôt source : une commande faite uniquement de git (et de cd) passe")
         print("    2026-12-09 git checkout -- vault/log.md effacait une entree scellee sans que rien ne se declenche : une commande git qui peut reecrire un chemin protege est refusee, comme une ecriture directe")
         print("    2026-12-09 le dossier des journaux de session cree ou inscriptible est verifie d abord : sans lui R1 ne voit rien, la garde refuse au lieu de laisser passer")
+        print("    2026-12-09 bash -c git reset --hard passait : le texte passe a bash -c, sh -c, zsh -c ou eval est coupe et juge comme une commande directe, recursivement")
         return 0
 
     # Read JSON from stdin
