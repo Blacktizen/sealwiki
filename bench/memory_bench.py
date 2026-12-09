@@ -1086,6 +1086,113 @@ if run("aq"):
     report("aq", "(d) an entry written before the gesture does not settle it", blocked(s) and "README.md" in s, s[:300])
     report("aq", "(d) no auto entry was written", aq_auto(log) == "", log[-300:])
 
+# ar — (lot 27, 09/12) every request of the user reaches the vault at the sealed close: close --seal
+# appends one "Demandes de la session" entry per session holding new requests (requests_record.py),
+# before the manifest is computed; such an entry never settles a gesture or a decision.
+def ar_requests(log_text):
+    """Text of the last "Demandes de la session" entry in a log.md ("" when the journal holds none)."""
+    blocks, cur = [], None
+    for line in log_text.split("\n"):
+        if line.startswith("## ["):
+            if cur is not None:
+                blocks.append(cur)
+            cur = line + "\n" if "Demandes de la session" in line else None
+        elif cur is not None:
+            cur += line
+    if cur is not None:
+        blocks.append(cur)
+    return blocks[-1] if blocks else ""
+
+
+def ar_count(log_text):
+    """Number of "Demandes de la session" entries in a log.md."""
+    return sum(1 for line in log_text.split("\n")
+               if line.startswith("## [") and "Demandes de la session" in line)
+
+
+if run("ar"):
+    p, v = mkproj("requests")
+    other = os.path.join(BANC, "otherbin3")
+    shutil.copytree(BIN, other)
+    ready("sar1", p, v)
+
+    def ar_tool2(session, cwd, name, inp):
+        n[0] += 1
+        base = {"session_id": session, "cwd": cwd, "transcript_path": "", "tool_name": name,
+                "tool_use_id": "t%d" % n[0], "tool_input": inp}
+        pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
+        if '"deny"' in pre:
+            return "deny", {"stdout": pre, "exit": -1}
+        q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
+        fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd)
+        return "ok", resp
+
+    def ar_seal(session, proj):
+        cmd = "python3 " + os.path.join(other, "sealwiki.py") + " close --seal --project " + proj
+        return ar_tool2(session, proj, "Bash", {"command": cmd})
+
+    # (a) two requests, a Write of app.py and an entry naming it: the seal records both requests
+    prompt("sar1", p, "Ajoute la page contact du site")
+    prompt("sar1", p, "Corrige le lien du pied de page")
+    tool("sar1", p, "Write", {"file_path": os.path.join(p, "app.py"), "content": "x\n"})
+    tool("sar1", p, "Bash", {"command": jadd(v, "contact page added", "Decision=wrote app.py", "Files=app.py")})
+    r, resp = ar_seal("sar1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    entry = ar_requests(log)
+    report("ar", "(a) close --seal sets the seal",
+           r == "ok" and resp["exit"] == 0 and "SEAL SET" in resp["stdout"],
+           "verdict=" + r + " exit=" + str(resp["exit"]) + " " + (resp["stdout"] + resp["stderr"])[:300])
+    report("ar", '(a) log.md holds a "Demandes de la session" entry with both requests and the full id',
+           "Ajoute la page contact du site" in entry and "Corrige le lien du pied de page" in entry
+           and "Demandes-de: sar1" in entry, "entry=" + entry[:400])
+
+    # (b) a second close --seal with no new request: already sealed, still one requests entry
+    r, resp = ar_seal("sar1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("ar", "(b) a second close --seal with no new request says ALREADY SEALED",
+           r == "ok" and resp["exit"] == 0 and "SCELL" in resp["stdout"],
+           "verdict=" + r + " exit=" + str(resp["exit"]) + " " + (resp["stdout"] + resp["stderr"])[:300])
+    report("ar", "(b) log.md still holds exactly one requests entry",
+           ar_count(log) == 1, "count=" + str(ar_count(log)))
+
+    # (c) a new request, a Write of b.py and an entry naming it: the new entry holds only the new request
+    prompt("sar1", p, "Ajoute un test du formulaire")
+    tool("sar1", p, "Write", {"file_path": os.path.join(p, "b.py"), "content": "y\n"})
+    tool("sar1", p, "Bash", {"command": jadd(v, "form test added", "Note=wrote b.py", "Files=b.py")})
+    r, resp = ar_seal("sar1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    entry = ar_requests(log)
+    report("ar", "(c) the new requests entry holds the new request and not the old ones",
+           "Ajoute un test du formulaire" in entry and "page contact" not in entry
+           and "Jusqu-a: " in entry, "entry=" + entry[:400])
+    report("ar", "(c) log.md now holds two requests entries",
+           ar_count(log) == 2, "count=" + str(ar_count(log)))
+
+    # (d) a task-notification prompt is not a request: it appears in no requests entry
+    prompt("sar1", p, "<task-notification>fini</task-notification>")
+    r, resp = ar_seal("sar1", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("ar", "(d) a task-notification prompt appears in no requests entry",
+           "task-notification" not in log and ar_count(log) == 2,
+           "count=" + str(ar_count(log)) + " " + (resp["stdout"] + resp["stderr"])[:200])
+
+    # (e) a requests entry settles nothing: a later Write of README.md without entry still blocks
+    p2, v2 = mkproj("reqblock")
+    ready("sar2", p2, v2)
+    prompt("sar2", p2, "Mets a jour README.md")
+    r, resp = ar_seal("sar2", p2)
+    log2 = open(os.path.join(v2, "log.md")).read()
+    entry2 = ar_requests(log2)
+    report("ar", "(e) the seal records the request of the session",
+           r == "ok" and "SEAL SET" in resp["stdout"] and "Mets a jour README.md" in entry2,
+           "verdict=" + r + " entry=" + entry2[:300])
+    prompt("sar2", p2, "Now write the readme")
+    tool("sar2", p2, "Write", {"file_path": os.path.join(p2, "README.md"), "content": "notes\n"})
+    s = stop("sar2", p2)
+    report("ar", "(e) a later Write without entry still blocks on README.md: the requests entry settles nothing",
+           blocked(s) and "README.md" in s, s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

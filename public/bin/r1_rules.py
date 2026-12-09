@@ -794,7 +794,12 @@ def decision_words(excerpt):
 def settles_decision(excerpt, named):
     """True when an entry's text settles a said decision: it names at least one distinctive
     word of the decision sentence (2026-12-08, lot 2). A decision with no distinctive word
-    (all its words are markers or common) is settled by any accepted entry."""
+    (all its words are markers or common) is settled by any accepted entry.
+    2026-12-09 (0.4.8 lot 27): a requests entry ("Demandes de la session") settles no
+    decision, not even a decision with no distinctive word."""
+    import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
+    if entry_scope.is_requests_entry(named):
+        return False
     wanted = decision_words(excerpt)
     if not wanted:
         return True

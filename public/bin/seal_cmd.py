@@ -18,6 +18,7 @@ if BIN not in sys.path:
 
 import chain_rules
 import close_check
+import requests_record
 import vault_locate
 
 USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] | verify [--project DIR] | --notice | --autotest"
@@ -30,6 +31,7 @@ NOTICE = (
     "PITFALLS  2026-12-03 a sealed closing meant nothing if raw/ could still be edited afterwards; check now refuses on any raw file that no longer matches the manifest.\n"
     "PITFALLS  2026-12-09 (0.4.8 lot 21) a manifest that was present but unreadable, invalid JSON, or not an object was read as 'no manifest' and check said OK; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
     "PITFALLS  2026-12-09 (0.4.8 lot 22) a manifest object without a raw key, or whose raw was not an object, was still read as 'no manifest'; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
+    "PITFALLS  2026-12-09 (0.4.8 lot 27) close --seal now appends one \"Demandes de la session\" entry per session holding new user requests (requests_record.py) before the manifest is computed; such an entry settles no gesture and no decision, and its fields are never Session or Renvoi.\n"
 )
 
 TITLE = "clôture"
@@ -119,6 +121,9 @@ def seal(project):
     code, lignes = close_scope.strict_check(project)  # same full check as close --check (2026-12-03)
     if code != 0:
         return (6, lignes + ["SCEAU REFUSÉ : clôture non faite"])
+    # 2026-12-09 (0.4.8 lot 27) : every user request of the project's sessions reaches the
+    # journal before the manifest is computed, so the seal counts those entries too.
+    requests_record.record(project)
     path = _manifest_path(project)
     man = manifest(project)
     if os.path.isfile(path):

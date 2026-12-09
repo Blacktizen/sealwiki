@@ -29,5 +29,5 @@ py-modules = [
   "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd",
   "seal_cmd", "mcp_server",
   "call_outcome", "close_scope", "dead_links", "entry_scope", "guards_report", "hooks_chain",
-  "inscription_check", "install_check", "projets_connus", "shell_writes", "verrou_ferme", "write_guard",
+  "inscription_check", "install_check", "projets_connus", "requests_record", "shell_writes", "verrou_ferme", "write_guard",
 ]

@@ -53,6 +53,26 @@ from typing import List, Any
 # Le littéral est repris ici : entry_scope reste sans dépendance (r1_rules l'importe déjà).
 UNKNOWN_TARGET = "<cible inconnue>"
 
+# 2026-12-09 (0.4.8 lot 27) : l'entree "Demandes de la session" (requests_record.py), ecrite
+# par la cloture scellee, enregistre les demandes de l'utilisateur. Elle ne solde aucun geste
+# ni aucune decision : toute comparaison aux gestes l'ignore (settle, names_gesture,
+# names_session, r1_rules.settles_decision). Son champ n'est jamais nomme Session ni Renvoi :
+# ces deux champs soldent toutes les manques d'une session (close_check.py).
+REQUESTS_TITLE = "Demandes de la session"
+
+
+def is_requests_entry(text) -> bool:
+    """True quand `text` est une entree de demandes : sa premiere ligne est le titre,
+    nu (format des entrees lues par close_check.log_entries et r1_rules.entry_named) ou
+    porte par son en-tete de journal `## [YYYY-MM-DD HH:MM] ` (format brut d'un log.md)."""
+    if not isinstance(text, str):
+        return False
+    first = text.split("\n", 1)[0].strip()
+    if first == REQUESTS_TITLE:
+        return True
+    m = re.match(r"^## \[\d{4}-\d\d-\d\d \d\d:\d\d\]\s*(.*)$", first)
+    return bool(m and m.group(1).strip() == REQUESTS_TITLE)
+
 
 def settle(write_paths: List[str], command: str) -> List[str]:
     """
@@ -69,10 +89,17 @@ def settle(write_paths: List[str], command: str) -> List[str]:
     de blocage demande justement de nommer ce dossier. Le chemin est nommé quand
     `command` contient os.path.basename(os.path.dirname(path)).
 
+    Exception (2026-12-09, 0.4.8 lot 27) : une entree "Demandes de la session" ne solde
+    aucun chemin : ses textes citent des demandes, jamais des écritures.
+
     Si `command` n'est pas une str, retourne une copie de `write_paths`.
     Ne lève jamais d'exception.
     """
     if not isinstance(command, str):
+        return list(write_paths)
+    if is_requests_entry(command):
+        # 2026-12-09 (0.4.8 lot 27) : une entree de demandes ne nomme aucun chemin,
+        # meme quand son texte porte le nom du fichier (le texte de la demande).
         return list(write_paths)
 
     result: List[str] = []
@@ -278,9 +305,14 @@ def names_gesture(gesture: str, text: str, shared=None, extra=None) -> bool:
     le nomme les solde tous. Un geste dont text ne nomme pas tous les mots distinctifs
     reste en attente (lot 10 preserve).
 
+    2026-12-09 lot 27 : une entree "Demandes de la session" ne nomme jamais un geste.
+
     Ne leve jamais d'exception (text non str : False).
     """
     if not isinstance(gesture, str) or not isinstance(text, str):
+        return False
+    if is_requests_entry(text):
+        # 2026-12-09 (0.4.8 lot 27) : une entree de demandes ne nomme aucun geste.
         return False
     try:
         tokens = gesture.split()
@@ -339,9 +371,15 @@ def names_session(session_id, text) -> bool:
     `session_id` doit etre un uuid reel : un identifiant de test court ("s1") n'est pas
     une session et ne peut pas etre renvoyee par cette regle.
 
+    2026-12-09 lot 27 : une entree "Demandes de la session" ne renvoie jamais une session.
+
     Ne leve jamais d'exception (texte ou id non str : False).
     """
     if not isinstance(session_id, str) or not isinstance(text, str):
+        return False
+    if is_requests_entry(text):
+        # 2026-12-09 (0.4.8 lot 27) : l'entree de demandes porte l id de sa session dans
+        # Demandes-de, jamais dans Session ou Renvoi : elle ne solde aucune manque.
         return False
     try:
         sid = session_id.strip()
