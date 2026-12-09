@@ -76,9 +76,10 @@ def open_gaps(root, since, log_path=None):
 
     Since 2026-12-08 a gap is settled only when an entry dated at the minute of the gap
     or after names its gesture (entry_scope.names_gesture on the title and fields of the
-    entry). Since 2026-12-09 (0.4.7) such an entry settles the gap too when it names the
-    SESSION the gap was noted for (entry_scope.names_session): the renvoi of a whole
-    session settles every gap of that session, not only the commands the entry cites.
+    entry). Since 2026-12-09 (0.4.8 lot 21) it settles the gap too when a FIELD of the entry
+    named Renvoi (or Session) carries the FULL id of the session the gap was noted for
+    (entry_scope.names_session): the renvoi of a whole session settles every gap of that
+    session — an id met by chance in the title or another field, or an 8-hex prefix, settles nothing.
     `since` is kept for the callers; settling no longer depends on the last entry.
     A JSON line that is not an object is ignored. A gap without a readable date stays open.
     """
@@ -134,9 +135,9 @@ def check(project, session):
     since = last_entry_time(log_path)
 
     if session is not None:
-        # 2026-12-09 (0.4.7): an entry naming THIS session settles every gesture of this
-        # session dated at its minute or before -- the renvoi of a whole session, never the
-        # sole commands the entry happens to cite.
+        # 2026-12-09 (0.4.8 lot 21): an entry whose Renvoi/Session field carries the full id
+        # of THIS session settles every gesture of this session dated at its minute or before
+        # -- the renvoi of a whole session, never an id or a prefix met by chance.
         named_minutes = [minute for minute, text in log_entries(log_path)
                          if entry_scope.names_session(session, text)]
         entries = r1_guard.load_entries(session)

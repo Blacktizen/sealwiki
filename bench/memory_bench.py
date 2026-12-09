@@ -809,11 +809,13 @@ if run("ag"):
     s = stop("sag3", p3)
     report("ag", "(c) a decision said at the end of a long prompt still blocks", blocked(s), s[:300])
 
-# ah — an entry naming a session's id settles EVERY gap of that session, not only the commands
-# it cites (the real session f1183959: one entry naming its id left 64 of 94 gaps open).
-# 5 manques of session S1 with 5 different commands: an entry naming ANOTHER id settles nothing;
-# an entry naming S1's whole id settles them all; an entry naming only the 8-hex prefix of a
-# second session settles that session's gap too.
+# ah — the renvoi of a session (audit 09/12): since 0.4.7, an entry carrying even 8 hex characters
+# of a session id — by chance, in unrelated text — settled ALL gaps of that session. The rule: only
+# an entry FIELD named Renvoi (or Session) whose value carries the FULL id (36 chars, uuid) settles
+# every gap of that session. A full id or a prefix anywhere else (title, other field) settles nothing.
+# 5 manques of session S1 with 5 different commands: an entry naming ANOTHER full id settles nothing;
+# S1's full id in the TITLE alone settles nothing; a Renvoi field carrying S1's full id settles them
+# all; the 8-hex prefix of a second session settles nothing; a Session field carrying its full id does.
 if run("ah"):
     p, v = mkproj("renvoi")
     s1 = "a1b2c3d4-5678-490a-8b1c-2d3e4f506172"
@@ -833,14 +835,23 @@ if run("ah"):
     subprocess.run(jadd(v, "session " + s1 + " renvoyee vers son projet",
                         "Decision=renvoi de la session entiere"), shell=True, env=ENV, cwd=p, capture_output=True)
     c, o = sw("close", "--check", "--project", p, "--session", s1)
-    report("ah", "(a) an entry naming S1's whole id settles every gap of S1", c == 0, o[-300:])
+    report("ah", "(a) a full id in the title alone settles nothing", c != 0 and o.count("MANQUE") >= 5, o[-300:])
+    subprocess.run(jadd(v, "renvoi de session", "Renvoi=" + s1,
+                        "Decision=la session entiere est renvoyee"), shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ah", "(a) a Renvoi field carrying S1's full id settles every gap of S1", c == 0, o[-300:])
     with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "a") as f:
         f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": s2,
                             "geste": "git tag v7.7.7"}) + "\n")
     subprocess.run(jadd(v, "session 9fe8d7c6 renvoyee", "Decision=renvoi par prefixe de 8 caracteres"),
                    shell=True, env=ENV, cwd=p, capture_output=True)
     c, o = sw("close", "--check", "--project", p, "--session", s2)
-    report("ah", "(b) an entry naming only the 8-hex prefix settles S2's gap", c == 0, o[-300:])
+    report("ah", "(b) an entry naming only the 8-hex prefix settles nothing", c != 0, o[-300:])
+    subprocess.run(jadd(v, "renvoi S2", "Session=" + s2,
+                        "Decision=renvoi par champ Session avec l id complet"),
+                   shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s2)
+    report("ah", "(b) a Session field carrying S2's full id settles S2's gap", c == 0, o[-300:])
 
 # ai — gaps of ANOTHER session must not block the close of the session being closed (the real
 # home folder: 102 gaps of session f1183959 blocked every later close run from that folder).
@@ -983,6 +994,81 @@ if run("al"):
     s = stop("sal", p)
     report("al", "(a) the closing command leaves no gesture pending: the turn is not blocked",
            not blocked(s), s[:300])
+
+# am — a manifest that is PRESENT but unreadable, invalid JSON, or not an object must fail the check
+# (audit 09/12: seal_cmd.verify_manifest returned success for all three). An absent manifest: unchanged.
+if run("am"):
+    p, v = mkproj("manifeste")
+    mpath = os.path.join(p, ".sealwiki", "manifest.json")
+    c, o = sw("check", "--project", p)
+    report("am", "(a) no manifest: check unchanged", c == 0, o[-300:])
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    open(mpath, "w").write("{ not json")
+    c, o = sw("check", "--project", p)
+    report("am", "(b) manifest with invalid JSON: check fails with MANIFEST UNREADABLE",
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    open(mpath, "w").write("[1, 2]")
+    c, o = sw("check", "--project", p)
+    report("am", "(c) manifest that is not an object: check fails with MANIFEST UNREADABLE",
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    open(mpath, "w").write('{"raw": {}}')
+    os.chmod(mpath, 0o000)
+    c, o = sw("check", "--project", p)
+    os.chmod(mpath, 0o644)
+    report("am", "(d) manifest that cannot be read: check fails with MANIFEST UNREADABLE",
+           c != 0 and "MANIFEST UNREADABLE" in o, o[-300:])
+    os.remove(mpath)
+    c, o = sw("check", "--project", p)
+    report("am", "(e) manifest removed again: check unchanged", c == 0, o[-300:])
+
+# an — close --check --session of another, clean session said the close was DONE while the session
+# being run had gaps (audit 09/12). When --session is given, the last line must say the check is
+# PARTIAL; the verdict stays that of the checked perimeter; close --seal stays global.
+if run("an"):
+    p, v = mkproj("partialcheck")
+    s1 = "3c4d5e6f-7081-4902-8a0b-1c2d3e4f5062"
+    s2 = "4d5e6f70-8192-4a03-8a0b-1c2d3e4f5063"
+    os.makedirs(os.path.join(p, ".sealwiki"), exist_ok=True)
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "w") as f:
+        for g in ("git commit -m gapan1", "git push origin gamma"):
+            f.write(json.dumps({"ts": ts, "session": s1, "geste": g}) + "\n")
+    c, o = sw("close", "--check", "--project", p, "--session", s2)
+    report("an", "(a) a clean session checked with --session says PARTIAL CHECK, not CLOSE DONE",
+           c == 0 and "PARTIAL CHECK" in o and "CLOSE DONE" not in o, o[-300:])
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("an", "(b) the session with its own gaps still blocks, and says PARTIAL CHECK",
+           c != 0 and "PARTIAL CHECK" in o, o[-300:])
+    c, o = sw("close", "--check", "--project", p)
+    report("an", "(c) a check without --session blocks as before and never says PARTIAL CHECK",
+           c != 0 and "PARTIAL CHECK" not in o, o[-300:])
+
+# ao — the startup sentence carries the version; the systemMessage banner did not (audit 09/12).
+# The banner must show "sealwiki " followed by VERSION, in a project and with no project open.
+if run("ao"):
+    c, o = sw("version")
+    ver = o.split()[1] if len(o.split()) > 1 else ""
+    p, v = mkproj("banner")
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "doctor", "--hook"],
+                       input=json.dumps({"session_id": "sao1", "cwd": p, "hook_event_name": "SessionStart",
+                                         "source": "startup", "transcript_path": ""}),
+                       capture_output=True, text=True, env=ENV, cwd=p)
+    try:
+        msg = json.loads(q.stdout).get("systemMessage", "")
+    except ValueError:
+        msg = q.stdout
+    report("ao", "(a) the banner of a project session carries 'sealwiki ' + VERSION",
+           bool(ver) and ("sealwiki " + ver) in msg, "ver=" + ver + " msg=" + msg[:300])
+    q2 = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "doctor", "--hook"],
+                        input=json.dumps({"session_id": "sao2", "cwd": BANC, "hook_event_name": "SessionStart",
+                                          "source": "startup", "transcript_path": ""}),
+                        capture_output=True, text=True, env=ENV, cwd=BANC)
+    try:
+        msg2 = json.loads(q2.stdout).get("systemMessage", "")
+    except ValueError:
+        msg2 = q2.stdout
+    report("ao", "(b) the banner with no project open carries 'sealwiki ' + VERSION too",
+           bool(ver) and ("sealwiki " + ver) in msg2, "ver=" + ver + " msg=" + msg2[:300])
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.4.7"
+VERSION = "0.4.8"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
@@ -358,6 +358,8 @@ def _doctor_hook():
             premiere = "**🦭 sealwiki " + VERSION + "** · branché — aucun projet ouvert ici"
             system_message = "\n".join([
                 "🟢 🦭 sealwiki · branché",
+                # 2026-12-09 (0.4.8 lot 21): the banner carries the version too, not only the sentence.
+                "   sealwiki " + VERSION,
                 "   aucun projet ouvert ici",
                 debrancher,
                 module.startup_line(states)])
@@ -384,6 +386,8 @@ def _doctor_hook():
         rouges = [ln for ln in lines if ln.startswith("ROUGE")]
         system_message = "\n".join(
             [("🟢 " if green else "🟠 ") + "🦭 sealwiki · branché",
+             # 2026-12-09 (0.4.8 lot 21): the banner carries the version too, not only the sentence.
+             "   sealwiki " + VERSION,
              "   mémoire : " + vault,
              "   ⚠️ avant de partir : /sealwiki:close"]
             + ["🔴 " + ln[6:] for ln in rouges]

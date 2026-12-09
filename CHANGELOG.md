@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.8 — 2026-12-09
+- A git command that can rewrite the journal or `.sealwiki/` (checkout, restore, rm, mv, stash, clean, reset --hard) is refused like a direct write.
+- The PreToolUse and Stop guards block when the session log folder cannot be written (fail closed).
+- The close command (`sealwiki.py close`, `verrou.py close`) never counts itself as a gesture, whatever its path.
+- A session's gaps are settled only by a `Renvoi` (or `Session`) field holding its full id; a prefix or a mention elsewhere no longer settles them.
+- An unreadable or invalid manifest makes `check` fail (MANIFEST UNREADABLE).
+- `close --check --session` ends with PARTIAL CHECK instead of a full-close line.
+- The start banner shows the version.
+
 ## 0.4.7 — 2026-12-09
 - A journal entry that names a session id (full, or its first 8 hex characters) settles every gap of that session.
 - When the session being closed is known, gaps recorded by another session are listed as OTHER SESSION GAP and no longer block the close.

@@ -882,10 +882,11 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     only by an accepted entry that lands after it and whose text names at least one
     distinctive word of the decision sentence (2026-12-08, lot 2).
     Without landed, nothing is cleared.
-    named_minutes (2026-12-09, 0.4.7) carries the minutes of the log.md entries that name
-    THIS session (entry_scope.names_session): an entry naming a session settles every gesture
-    of that session dated at its minute or before -- the renvoi of a whole session, never the
-    sole commands the entry happens to cite. None (every other caller) settles as before.
+    named_minutes (2026-12-09, 0.4.7; rule retouched 0.4.8 lot 21) carries the minutes of the
+    log.md entries that renvoie THIS session (entry_scope.names_session: a field named
+    Renvoi/Session carrying the full uuid): such an entry settles every gesture of that
+    session dated at its minute or before -- the renvoi of a whole session, never an id or an
+    8-hex prefix met by chance. None (every other caller) settles as before.
     """
     # Build a map from tool_after id to response
     after_responses = {}

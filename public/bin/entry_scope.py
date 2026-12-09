@@ -33,7 +33,11 @@ PITFALLS
     a lui seul (names_gesture recoit shared/extra).
     2026-12-09 0.4.7 : une entree qui nommait l id d une session ne soldait que les
     commandes qu elle citait : 64 des 94 manques de la session f1183959 restaient ouverts.
-    names_session reconnait l id entier, ou son prefixe de 8 caracteres hexadecimaux.
+    names_session reconnut l id entier, ou son prefixe de 8 caracteres hexadecimaux.
+    2026-12-09 0.4.8 lot 21 : ce prefixe seul soldait tout par accident — 8 caracteres
+    rencontres dans un texte sans rapport. names_session ne reconnait plus qu un CHAMP
+    "Renvoi:" ou "Session:" dont la valeur porte l id complet (uuid) ; l id dans le titre
+    ou un autre champ ne solde rien de plus.
     2026-12-08 lot 18 : la meme commande git merge --ff-only fix/0.4.0 lancee deux fois
     n'etait soldee par l'entree qui nommait fix/0.4.0 (le mot etait partage avec un autre
     geste en attente). Deux gestes au texte IDENTIQUE sont le meme geste repete : une
@@ -316,19 +320,24 @@ def names_gesture(gesture: str, text: str, shared=None, extra=None) -> bool:
         return False
 
 
+UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+
 def names_session(session_id, text) -> bool:
     """
-    Rend True si `text` nomme la session `session_id` (2026-12-09, 0.4.7).
+    Rend True si `text` renvoie la session `session_id` (2026-12-09, 0.4.8 lot 21).
 
-    Une entree qui nomme une session solde TOUT ce que cette session a laisse sans entree :
-    elle n'est pas tenue de citer chaque commande. Le nom compte comme un mot exact (borne
-    de mot), jamais comme une sous-chaine : "a1b2c3d4" rencontre "session a1b2c3d4 renvoyee"
-    et rencontre aussi l id entier "a1b2c3d4-5678-..." (le tiret ne borne pas le mot).
+    Le renvoi se DIT dans un CHAMP de l'entree : une ligne "Renvoi: ..." ou "Session: ..."
+    dont la valeur porte l ID COMPLET (36 caracteres, format uuid), compte comme un mot
+    exact (borne de mot). Un id complet rencontre ailleurs — dans le titre ou un autre
+    champ — ne solde rien de plus qu'avant le lot 19 ; un prefixe de 8 caracteres
+    hexadecimaux seul ne solde rien non plus : 8 caracteres ne sont pas une session, et
+    rencontrer un id n'est pas renvoyer une session (audit 09/12 : 8 caracteres tombes par
+    hasard dans un texte sans rapport soldaient toutes les manques de la session).
 
-    Deux candidats : l id entier, et sa tete quand elle porte 8 caracteres hexadecimaux
-    (le prefixe que l'on recopie). Un candidat de moins de 8 caracteres ne solde rien :
-    les ids reels sont des uuid de 36 caracteres ; un identifiant de test court ("s1")
-    n'est pas une session et ne doit pas solder ce qui porte un nom pareil.
+    La premiere ligne de `text` est le titre de l'entree : jamais un champ.
+    `session_id` doit etre un uuid reel : un identifiant de test court ("s1") n'est pas
+    une session et ne peut pas etre renvoyee par cette regle.
 
     Ne leve jamais d'exception (texte ou id non str : False).
     """
@@ -336,17 +345,15 @@ def names_session(session_id, text) -> bool:
         return False
     try:
         sid = session_id.strip()
-        if not sid:
+        if not re.fullmatch(UUID_RE, sid):
             return False
-        candidates = [sid.lower()]
-        head = sid[:8]
-        if re.fullmatch(r"[0-9a-fA-F]{8}", head):
-            candidates.append(head.lower())
-        low = text.lower()
-        for cand in candidates:
-            if len(cand) < 8:
+        champ = re.compile(r"^\s*(renvoi|session)\s*:\s*(.*)$", re.IGNORECASE)
+        for line in text.split("\n")[1:]:
+            m = champ.match(line)
+            if not m:
                 continue
-            if re.search(r"(?<![0-9A-Za-z_])" + re.escape(cand) + r"(?![0-9A-Za-z_])", low):
+            if re.search(r"(?<![0-9A-Za-z_])" + re.escape(sid) + r"(?![0-9A-Za-z_])",
+                         m.group(2), re.IGNORECASE):
                 return True
         return False
     except Exception:

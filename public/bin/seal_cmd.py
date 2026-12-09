@@ -25,9 +25,10 @@ USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] | verify [--project DIR] | 
 NOTICE = (
     "NAME      seal_cmd.py - close --seal writes <project>/.sealwiki/manifest.json (log sha, entry count, sha of every raw file, sha of overview.md) and appends one sealed clôture entry naming that manifest; check compares each raw file with the manifest.\n"
     "READS     --project (default: current folder), vault/log.md, every file under vault/raw except .keep, <project>/.sealwiki/manifest.json.\n"
-    "WRITES    <project>/.sealwiki/manifest.json and one clôture entry through journal_add.py, only when the closing check passes; a refusal writes nothing. Exit 0 sealed or already sealed, 2 usage, 6 closing not done, 7 raw modified since the seal.\n"
+    "WRITES    <project>/.sealwiki/manifest.json and one clôture entry through journal_add.py, only when the closing check passes; a refusal writes nothing. Exit 0 sealed or already sealed, 2 usage, 6 closing not done, 7 raw modified since the seal, 8 manifest present but unreadable.\n"
     "EXAMPLE   python3 sealwiki.py close --seal --project ~/projects/demo\n"
     "PITFALLS  2026-12-03 a sealed closing meant nothing if raw/ could still be edited afterwards; check now refuses on any raw file that no longer matches the manifest.\n"
+    "PITFALLS  2026-12-09 (0.4.8 lot 21) a manifest that was present but unreadable, invalid JSON, or not an object was read as 'no manifest' and check said OK; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
 )
 
 TITLE = "clôture"
@@ -148,7 +149,9 @@ def seal(project):
 
 
 def verify_manifest(project):
-    """Compare each raw file listed in the manifest with its recorded sha. Return (code, lines)."""
+    """Compare each raw file listed in the manifest with its recorded sha. Return (code, lines).
+    2026-12-09 (0.4.8 lot 21): a manifest that is present but unreadable, invalid JSON, or not an
+    object fails the check (code 8, MANIFESTE ILLISIBLE). An absent manifest stays (0, [])."""
     project = os.path.abspath(project)
     path = _manifest_path(project)
     if not os.path.isfile(path):
@@ -157,8 +160,12 @@ def verify_manifest(project):
         with open(path, "r", encoding="utf-8") as handle:
             stored = json.load(handle)
     except (OSError, ValueError, UnicodeDecodeError):
-        return (0, [])
-    raw = stored.get("raw") if isinstance(stored, dict) else None
+        # 2026-12-09 (0.4.8 lot 21): a manifest that is THERE and cannot be read is not "no
+        # manifest" — the seal it announces cannot be verified, so the check fails (code 8).
+        return (8, ["MANIFESTE ILLISIBLE : " + path])
+    if not isinstance(stored, dict):
+        return (8, ["MANIFESTE ILLISIBLE : " + path])
+    raw = stored.get("raw")
     if not isinstance(raw, dict):
         return (0, [])
     vault = vault_locate.resolve(project)[1]

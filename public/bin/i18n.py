@@ -76,6 +76,10 @@ TABLE = {
     " problème(s)": " problem(s)",
     "CLÔTURE INCOMPLÈTE": "CLOSE INCOMPLETE",
     "CLÔTURE SCELLÉE": "CLOSE SEALED",
+    # 2026-12-09 (0.4.8 lot 21) : le controle partiel (close --check --session) et le manifeste illisible.
+    "CONTR\u00d4LE PARTIEL": "PARTIAL CHECK",
+    "CL\u00d4TURE NON JUG\u00c9E": "CLOSE NOT JUDGED",
+    "MANIFESTE ILLISIBLE": "MANIFEST UNREADABLE",
     "SCEAU POSÉ : ": "SEAL SET: ",
     " entrées, ": " entries, ",
     " fichiers raw": " raw files",
