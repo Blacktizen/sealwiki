@@ -1465,6 +1465,32 @@ if run("ax"):
     report("ax", "(d) close --check called via sw() says no missing gesture",
            "GESTE SANS ENTR" not in o4 and "GESTURE WITHOUT ENTRY" not in o4, o4[-300:])
 
+# the temp dirs are removed even when a case below raises (lot 35 rule: cleanup in a finally)
+import atexit
+atexit.register(shutil.rmtree, BANC, ignore_errors=True)
+
+# ay — (lot 35, 09/12) a field written --field Decision="write a.txt, b.txt" is read whole by
+# entry_text (quotes dropped): the entry names the files it lists, so the turn is not blocked.
+# The same writes with --field Decision="rien" stay pending: the entry names neither file.
+if run("ay"):
+    # (a) the quoted value names a.txt and b.txt: the turn is not blocked
+    p, v = mkproj("fieldvalue")
+    ready("say1", p, v)
+    tool("say1", p, "Bash", {"command": "printf 'un\\n' > a.txt && printf 'deux\\n' > b.txt"})
+    tool("say1", p, "Bash", {"command": "python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + v + " --title \"create files\" --field Decision=\"write a.txt, b.txt\" --field Why=\"demande\""})
+    s = stop("say1", p)
+    report("ay", "(a) --field Decision=\"write a.txt, b.txt\" names the files: the turn is not blocked",
+           not blocked(s), s[:300])
+
+    # (b) same writes, an entry naming neither file: the turn IS blocked
+    p2, v2 = mkproj("fieldvalue2")
+    ready("say2", p2, v2)
+    tool("say2", p2, "Bash", {"command": "printf 'un\\n' > a.txt && printf 'deux\\n' > b.txt"})
+    tool("say2", p2, "Bash", {"command": "python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + v2 + " --title \"create files\" --field Decision=\"rien\" --field Why=\"demande\""})
+    s2 = stop("say2", p2)
+    report("ay", "(b) --field Decision=\"rien\" names no file: the turn stays blocked",
+           blocked(s2), s2[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

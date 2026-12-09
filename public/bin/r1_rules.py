@@ -259,7 +259,9 @@ def title_of(command):
     return ""
 
 
-FIELD_ARG = re.compile(r'--(?:field|champ)\s+("([^"]*)"|\'([^\']*)\'|(\S+))')
+# a field written --field Cle="value with spaces" reaches the parser as ONE argument
+# Cle=value with spaces (2026-12-09, 0.4.8 lot 35): read it whole, quotes dropped
+FIELD_ARG = re.compile(r'--(?:field|champ)\s+("([^"]*)"|\'([^\']*)\'|([^\'"\s=]+)="([^"]*)"|([^\'"\s=]+)=\'([^\']*)\'|(\S+))')
 
 
 def entry_text(command):
@@ -279,7 +281,12 @@ def entry_text(command):
         elif match.group(3) is not None:
             parts.append(match.group(3))
         elif match.group(4) is not None:
-            parts.append(match.group(4))
+            # --field Cle="value with spaces": Cle=value, the whole value, quotes dropped
+            parts.append(match.group(4) + "=" + entry_scope.unescape_double_quoted(match.group(5)))
+        elif match.group(6) is not None:
+            parts.append(match.group(6) + "=" + match.group(7))
+        elif match.group(8) is not None:
+            parts.append(match.group(8))
     return " ".join(parts)
 
 
@@ -1727,6 +1734,23 @@ def _autotest():
         print("PASS 26 is_close_command env prefix and python3 option: expected " + repr(expected26) + " got " + repr(got26))
     else:
         print("FAIL 26 is_close_command env prefix and python3 option: expected " + repr(expected26) + " got " + repr(got26))
+        failures += 1
+
+    # Test 27: a field written --field Cle="value with spaces" is read whole, quotes dropped
+    # (2026-12-09, 0.4.8 lot 35): the shell passes Decision=write a.txt, b.json, c.txt as ONE
+    # argument; today's forms --field 'Cle=valeur' and --field "Cle=valeur" read as before
+    expected27 = [
+        'create files Decision=write a.txt, b.json, c.txt Why=x y',
+        't Decision=a b Why=c d',
+    ]
+    got27 = [
+        entry_text('python3 j/journal_add.py --vault v --title "create files" --field Decision="write a.txt, b.json, c.txt" --field Why="x y"'),
+        entry_text("python3 j/journal_add.py --vault v --title t --field 'Decision=a b' --field \"Why=c d\""),
+    ]
+    if got27 == expected27:
+        print("PASS 27 entry_text quoted field value with spaces: expected " + repr(expected27) + " got " + repr(got27))
+    else:
+        print("FAIL 27 entry_text quoted field value with spaces: expected " + repr(expected27) + " got " + repr(got27))
         failures += 1
 
     return 0 if failures == 0 else 1
