@@ -259,7 +259,9 @@ def ref_gestures(before, after, root, limit=None):
     HEAD or a branch holding another commit than before - a commit, a merge or a reset made by
     a script - is "git commit <sha> <message>", one gesture per commit even when HEAD and its
     branch moved together; a tag ref that appeared is "git tag <name>". A branch created on a
-    commit that already existed moves nothing: no gesture."""
+    commit that already existed moves nothing: no gesture. HEAD moving to a commit a ref
+    already held (git checkout main, git switch) is a branch change, not a commit: no gesture
+    (2026-12-09, lot 36); HEAD moving to a NEW commit (commit on detached HEAD) stays one."""
     if not isinstance(before, dict) or not isinstance(after, dict):
         return []
     if limit is None:
@@ -272,7 +274,12 @@ def ref_gestures(before, after, root, limit=None):
         if name.startswith(TAGS):
             if name not in before:
                 tags.append(name)
-        elif name == HEAD_REF or name.startswith(BRANCHES):
+        elif name == HEAD_REF:
+            # HEAD back on a commit a ref already held: the checked-out branch changed, no
+            # commit was made (git checkout main, git switch) - not a gesture
+            if before.get(name) != sha and sha not in shas and sha not in known:
+                shas.append(sha)
+        elif name.startswith(BRANCHES):
             if before.get(name) != sha and sha not in shas:
                 # a NEW name on a commit a ref already held (git branch x main) moves nothing
                 if name in before or sha not in known:
@@ -643,6 +650,28 @@ def _autotest():
     paths9b, framed9b = finish_framed(proj, "never-framed")
     check("9b a call with no snapshot before is not framed",
           paths9b == [] and framed9b is False, (paths9b, framed9b))
+
+    # 10 (lot 36, 09/12): HEAD moving to a commit a ref already held (git checkout main,
+    # git switch) is a branch change, not a commit: no gesture
+    before10 = {"HEAD": "E" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
+    after10 = {"HEAD": "A" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
+    got10 = ref_gestures(before10, after10, "/tmp")
+    check("10 HEAD moving to a commit a ref already held is not a gesture", got10 == [], got10)
+
+    # 11 (lot 36): HEAD moving to a NEW commit (commit on detached HEAD) stays a gesture
+    before11 = {"HEAD": "A" * 40, "refs/heads/main": "A" * 40}
+    after11 = {"HEAD": "B" * 40, "refs/heads/main": "A" * 40}
+    got11 = ref_gestures(before11, after11, "/tmp")
+    check("11 HEAD moving to a new commit is a gesture",
+          len(got11) == 1 and got11[0].startswith("git commit " + "B" * 12), got11)
+
+    # 12 (lot 36): a branch that moved stays a gesture even toward a commit a ref already
+    # held (reset, fast-forward)
+    before12 = {"HEAD": "E" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
+    after12 = {"HEAD": "E" * 40, "refs/heads/main": "E" * 40, "refs/heads/essai": "E" * 40}
+    got12 = ref_gestures(before12, after12, "/tmp")
+    check("12 a branch moving toward a known commit is a gesture",
+          len(got12) == 1 and got12[0].startswith("git commit " + "E" * 12), got12)
 
     shutil.rmtree(base, ignore_errors=True)
     for line in results:

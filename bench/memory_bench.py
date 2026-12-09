@@ -1491,6 +1491,23 @@ if run("ay"):
     report("ay", "(b) --field Decision=\"rien\" names no file: the turn stays blocked",
            blocked(s2), s2[:300])
 
+# az — (lot 36, 09/12) changing branch (git checkout main, git switch) is not a commit: HEAD
+# moving back to a commit a ref already held is not a gesture, so the turn is not blocked.
+if run("az"):
+    p, v = mkproj("branchswitch")
+    ready("saz1", p, v)
+    # main must hold a commit first (the state of the proof): mkproj commits nothing, and
+    # "git checkout -" would then fail with no previous branch to go back to.
+    tool("saz1", p, "Bash", {"command": "git add vault && git commit -q -m init"})
+    tool("saz1", p, "Bash", {"command": "git checkout -q -b essai"})
+    tool("saz1", p, "Write", {"file_path": os.path.join(p, "essai.txt"), "content": "essai\n"})
+    tool("saz1", p, "Bash", {"command": "git add essai.txt && git commit -q -m essai"})
+    tool("saz1", p, "Bash", {"command": jadd(v, "essai.txt cree et commit essai", "Decision=essai.txt ecrit, git commit essai sur la branche essai")})
+    tool("saz1", p, "Bash", {"command": "git checkout -q -"})
+    s = stop("saz1", p)
+    report("az", "going back to the previous branch is not a commit: the turn is not blocked",
+           not blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
