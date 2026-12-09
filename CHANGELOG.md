@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.7 — 2026-12-09
+- A journal entry that names a session id (full, or its first 8 hex characters) settles every gap of that session.
+- When the session being closed is known, gaps recorded by another session are listed as OTHER SESSION GAP and no longer block the close.
+- The start sentence shows the sealwiki version.
+
 ## 0.4.6 — 2026-12-08
 
 - A gesture made in a nested project is looked for in that project's own vault (bench case `ae`).

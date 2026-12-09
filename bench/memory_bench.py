@@ -809,6 +809,61 @@ if run("ag"):
     s = stop("sag3", p3)
     report("ag", "(c) a decision said at the end of a long prompt still blocks", blocked(s), s[:300])
 
+# ah — an entry naming a session's id settles EVERY gap of that session, not only the commands
+# it cites (the real session f1183959: one entry naming its id left 64 of 94 gaps open).
+# 5 manques of session S1 with 5 different commands: an entry naming ANOTHER id settles nothing;
+# an entry naming S1's whole id settles them all; an entry naming only the 8-hex prefix of a
+# second session settles that session's gap too.
+if run("ah"):
+    p, v = mkproj("renvoi")
+    s1 = "a1b2c3d4-5678-490a-8b1c-2d3e4f506172"
+    s2 = "9fe8d7c6-0b1a-4292-8716-05e4d3c2b1a0"
+    os.makedirs(os.path.join(p, ".sealwiki"), exist_ok=True)
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "w") as f:
+        for g in ("git commit -m renvoi1", "git push origin alpha", "scp a.txt host:/tmp",
+                  "findstr settings.ini", "curl api.github.com"):
+            f.write(json.dumps({"ts": ts, "session": s1, "geste": g}) + "\n")
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ah", "(a) five gaps of S1 block the close of S1", c != 0 and o.count("MANQUE") >= 5, o[-300:])
+    subprocess.run(jadd(v, "session 1234abcd-1111-4222-8333-444444444444 renvoyee",
+                        "Decision=renvoi d une autre session"), shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ah", "(a) an entry naming ANOTHER id settles nothing", c != 0 and o.count("MANQUE") >= 5, o[-300:])
+    subprocess.run(jadd(v, "session " + s1 + " renvoyee vers son projet",
+                        "Decision=renvoi de la session entiere"), shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ah", "(a) an entry naming S1's whole id settles every gap of S1", c == 0, o[-300:])
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "a") as f:
+        f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": s2,
+                            "geste": "git tag v7.7.7"}) + "\n")
+    subprocess.run(jadd(v, "session 9fe8d7c6 renvoyee", "Decision=renvoi par prefixe de 8 caracteres"),
+                   shell=True, env=ENV, cwd=p, capture_output=True)
+    c, o = sw("close", "--check", "--project", p, "--session", s2)
+    report("ah", "(b) an entry naming only the 8-hex prefix settles S2's gap", c == 0, o[-300:])
+
+# ai — gaps of ANOTHER session must not block the close of the session being closed (the real
+# home folder: 102 gaps of session f1183959 blocked every later close run from that folder).
+# 3 unsettled manques of S1: closing --session S2 passes and lists them as information
+# (OTHER SESSION GAP); closing --session S1 is blocked; closing without a known session blocks
+# as before.
+if run("ai"):
+    p, v = mkproj("othersession")
+    s1 = "1a2b3c4d-5e6f-4708-9a0b-1c2d3e4f5060"
+    s2 = "2b3c4d5e-6f70-4809-8a0b-1c2d3e4f5061"
+    os.makedirs(os.path.join(p, ".sealwiki"), exist_ok=True)
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "w") as f:
+        for g in ("git commit -m gapai1", "git push origin beta", "git tag v8.8.8"):
+            f.write(json.dumps({"ts": ts, "session": s1, "geste": g}) + "\n")
+    c, o = sw("close", "--check", "--project", p, "--session", s2)
+    report("ai", "(a) closing S2 is not blocked by S1's gaps, listed as OTHER SESSION GAP",
+           c == 0 and "OTHER SESSION GAP" in o, o[-300:])
+    c, o = sw("close", "--check", "--project", p, "--session", s1)
+    report("ai", "(b) closing S1 is blocked by its own gaps", c != 0, o[-300:])
+    c, o = sw("close", "--check", "--project", p)
+    report("ai", "(c) closing without a known session blocks as before", c != 0, o[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

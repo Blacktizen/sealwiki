@@ -82,6 +82,7 @@ TABLE = {
     "SCEAU REFUSÉ : clôture non faite": "SEAL REFUSED: close not done",
     "SCEAU REFUSÉ : entrée refusée par journal_add : ": "SEAL REFUSED: entry refused by journal_add: ",
     "GESTE SANS ENTRÉE : ": "GESTURE WITHOUT ENTRY: ",
+    "AUTRE SESSION : ": "OTHER SESSION GAP: ",
     "Gestes sans entrée :": "Gestures without an entry:",
     "<cible inconnue> (nomme le dossier ": "<unknown target> (name the folder ",
     " dans l'entrée)": " in the entry)",

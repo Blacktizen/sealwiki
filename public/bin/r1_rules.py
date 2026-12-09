@@ -3,6 +3,7 @@ import sys
 import re
 import json
 import shlex
+import datetime
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -817,7 +818,18 @@ def log_order_calls(entries):
         nxt = next(calls, None)
 
 
-def missing_log(entries, exempt=None, landed=None):
+def _event_minute(ts):
+    """The naive local minute of an event ts ("2026-12-09T09:00:31+01:00"), or None when the
+    line carries no readable date. Same convention as close_check.open_gaps: the offset is
+    dropped, so a session minute and a log.md minute compare at the minute (2026-12-09)."""
+    try:
+        d = datetime.datetime.fromisoformat(str(ts)).replace(tzinfo=None)
+        return d.replace(second=0, microsecond=0)
+    except (ValueError, TypeError):
+        return None
+
+
+def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     """Return list of gesture commands still waiting for a log entry.
 
     For each journal_add call when gestures are pending, calls landed(command, entry, since)
@@ -842,6 +854,10 @@ def missing_log(entries, exempt=None, landed=None):
     only by an accepted entry that lands after it and whose text names at least one
     distinctive word of the decision sentence (2026-12-08, lot 2).
     Without landed, nothing is cleared.
+    named_minutes (2026-12-09, 0.4.7) carries the minutes of the log.md entries that name
+    THIS session (entry_scope.names_session): an entry naming a session settles every gesture
+    of that session dated at its minute or before -- the renvoi of a whole session, never the
+    sole commands the entry happens to cite. None (every other caller) settles as before.
     """
     # Build a map from tool_after id to response
     after_responses = {}
@@ -876,14 +892,19 @@ def missing_log(entries, exempt=None, landed=None):
     # dict is what says the call WAS framed -- a call that was never framed is judged by its name
     snap = snapshot_writes(entries)
 
-    pending = []  # in log order: ("git", gesture), ("write", "") for the single write line, ("said", excerpt)
+    # in log order: ("git", gesture, minute), ("write", "", minute) for the single write line,
+    # ("said", excerpt, minute) -- the minute of the gesture's own event lets an entry naming
+    # this session settle every gesture of this session dated at its minute or before
+    # (2026-12-09, 0.4.7)
+    pending = []
     pending_since = None  # ts of the first pending gesture
     write_paths = []
     pending_extra = {}  # 2026-12-08 lot 10: pending MCP text -> [its full target], the word
     # that names this call alone (query included) when its other words are shared with another call
     for entry, kind, command in log_order_calls(entries):
+        minute = _event_minute(entry.get("ts"))
         if kind == "said":
-            pending.append(("said", command))
+            pending.append(("said", command, minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
             continue
@@ -891,7 +912,7 @@ def missing_log(entries, exempt=None, landed=None):
             if command not in write_paths:
                 write_paths.append(command)
             if not any(item[0] == "write" for item in pending):
-                pending.append(("write", ""))
+                pending.append(("write", "", minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
             continue
@@ -917,7 +938,7 @@ def missing_log(entries, exempt=None, landed=None):
                     if gesture_in(piece) != "":
                         text = piece
                         break
-            pending.append(("git", gesture_text(text)))
+            pending.append(("git", gesture_text(text), minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
         if gesture == "" and command not in mcp_texts:
@@ -925,14 +946,14 @@ def missing_log(entries, exempt=None, landed=None):
             # move: a commit, a merge or a tag made by a script run by its name (2026-12-08, lot 11)
             ref_texts = snaprefs.get(entry.get("id"), ())
             for ref_text in ref_texts:
-                pending.append(("git", ref_text))
+                pending.append(("git", ref_text, minute))
                 if pending_since is None:
                     pending_since = entry.get("ts")
             if not ref_texts and opaque_call(entry, command, snap):
                 # the call was never framed by its two snapshots -- too slow, too big, the instantane
                 # gone or unreadable -- and nothing else saw what it did: the command is opaque and
                 # is noted by its own name, never by a silence (2026-12-08, 0.4.2 lot 12)
-                pending.append(("git", gesture_text(command)))
+                pending.append(("git", gesture_text(command), minute))
                 if pending_since is None:
                     pending_since = entry.get("ts")
         if is_log_call(command):
@@ -965,9 +986,14 @@ def missing_log(entries, exempt=None, landed=None):
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                     pending_since = pending_since if pending else None
+    if named_minutes and pending:
+        # 2026-12-09 (0.4.7): an entry naming this session settles every gesture of this
+        # session dated at its minute or before -- the renvoi of a whole session.
+        pending = [item for item in pending
+                   if not (item[2] is not None and any(n >= item[2] for n in named_minutes))]
     result = []
     write_line_done = False
-    for kind, text in pending:
+    for kind, text, _minute in pending:
         if kind == "write":
             if write_paths and not write_line_done:
                 names = list(dict.fromkeys(write_display(p) for p in write_paths))

@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.4.6"
+VERSION = "0.4.7"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
@@ -355,7 +355,7 @@ def _doctor_hook():
         if not root:
             module, states = _guard_states()  # visible to the user even outside a project (2026-12-03)
             # 2026-12-08 (lot 6) : le bandeau porte le nom de l'outil, même forme hors projet.
-            premiere = "**🦭 sealwiki** · branché — aucun projet ouvert ici"
+            premiere = "**🦭 sealwiki " + VERSION + "** · branché — aucun projet ouvert ici"
             system_message = "\n".join([
                 "🟢 🦭 sealwiki · branché",
                 "   aucun projet ouvert ici",
@@ -378,7 +378,7 @@ def _doctor_hook():
         import vault_locate
         vault = vault_locate.resolve(root)[1]
         # 2026-12-08 (lot 6) : le bandeau porte le nom de l'outil ; le détail seulement s'il y a un ROUGE.
-        premiere = ("**🦭 sealwiki** · branché — mémoire : " + vault + " · ⚠️ avant de partir : /sealwiki:close")
+        premiere = ("**🦭 sealwiki " + VERSION + "** · branché — mémoire : " + vault + " · ⚠️ avant de partir : /sealwiki:close")
         close_cmd = ("python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
                      + ", puis la même commande avec close --seal")
         rouges = [ln for ln in lines if ln.startswith("ROUGE")]

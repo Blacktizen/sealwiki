@@ -31,6 +31,9 @@ PITFALLS
     sous-chaine. Un nom de fichier est desormais nomme par sa borne de mot (pas une
     sous-chaine) ; un mot partage par plusieurs gestes en attente ne solde aucun d'eux
     a lui seul (names_gesture recoit shared/extra).
+    2026-12-09 0.4.7 : une entree qui nommait l id d une session ne soldait que les
+    commandes qu elle citait : 64 des 94 manques de la session f1183959 restaient ouverts.
+    names_session reconnait l id entier, ou son prefixe de 8 caracteres hexadecimaux.
     2026-12-08 lot 18 : la meme commande git merge --ff-only fix/0.4.0 lancee deux fois
     n'etait soldee par l'entree qui nommait fix/0.4.0 (le mot etait partage avec un autre
     geste en attente). Deux gestes au texte IDENTIQUE sont le meme geste repete : une
@@ -309,6 +312,43 @@ def names_gesture(gesture: str, text: str, shared=None, extra=None) -> bool:
         if not (verb and verb in low):
             return False
         return not _names_a_target(text, verb)
+    except Exception:
+        return False
+
+
+def names_session(session_id, text) -> bool:
+    """
+    Rend True si `text` nomme la session `session_id` (2026-12-09, 0.4.7).
+
+    Une entree qui nomme une session solde TOUT ce que cette session a laisse sans entree :
+    elle n'est pas tenue de citer chaque commande. Le nom compte comme un mot exact (borne
+    de mot), jamais comme une sous-chaine : "a1b2c3d4" rencontre "session a1b2c3d4 renvoyee"
+    et rencontre aussi l id entier "a1b2c3d4-5678-..." (le tiret ne borne pas le mot).
+
+    Deux candidats : l id entier, et sa tete quand elle porte 8 caracteres hexadecimaux
+    (le prefixe que l'on recopie). Un candidat de moins de 8 caracteres ne solde rien :
+    les ids reels sont des uuid de 36 caracteres ; un identifiant de test court ("s1")
+    n'est pas une session et ne doit pas solder ce qui porte un nom pareil.
+
+    Ne leve jamais d'exception (texte ou id non str : False).
+    """
+    if not isinstance(session_id, str) or not isinstance(text, str):
+        return False
+    try:
+        sid = session_id.strip()
+        if not sid:
+            return False
+        candidates = [sid.lower()]
+        head = sid[:8]
+        if re.fullmatch(r"[0-9a-fA-F]{8}", head):
+            candidates.append(head.lower())
+        low = text.lower()
+        for cand in candidates:
+            if len(cand) < 8:
+                continue
+            if re.search(r"(?<![0-9A-Za-z_])" + re.escape(cand) + r"(?![0-9A-Za-z_])", low):
+                return True
+        return False
     except Exception:
         return False
 
