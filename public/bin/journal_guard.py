@@ -4,7 +4,8 @@
 Replaces ~6 000 lines that tried to guess every write a shell command could make: 49 refusals
 from 04/12 to 10/12, about 46 of them false, no real damage ever stopped (Michel said yes on 10/12).
 Only the obvious writes are read: > >> &> | tee, rm, mv, cp, ln, install, rsync, touch, truncate,
-sed -i. Anything else (python -c, a script, a variable) is left to the snapshots of session_log,
+sed -i. A target built from a variable the command assigned itself is resolved (lot 41); anything
+else (python -c, a script, an unassigned variable) is left to the snapshots of session_log,
 which see what really changed in a git project. The guard never refuses what it cannot read.
 """
 import os
@@ -28,6 +29,8 @@ MODE_FIRST = {"chmod", "chown", "chgrp"}                        # the first oper
 LAST_ARG = {"cp", "ln", "install", "rsync"}                     # the destination is written
 REDIRECT = re.compile(r"^\d*(>>?|&>>?|>\|)$")
 SEP = {";", "&&", "||", "|", "&", "\n", "(", ")"}
+VARREF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+ASSIGN_WORD = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 
 
 def protected_paths(home, settings):
@@ -117,6 +120,33 @@ def uq(token):
         return token
 
 
+def assignments(command):
+    """The values a command gives to its own variables (the words VAR=value), so that a target
+    written $S/file can be named (2026-12-10, lot 41: a scratchpad write read as an unknown target)."""
+    out = {}
+    for seg in segments(command):
+        for tok in seg:
+            m = ASSIGN_WORD.match(uq(tok))
+            if m:
+                out[m.group(1)] = m.group(2)
+    return out
+
+
+def resolve(target, assigns):
+    """A target with the variables the command assigned replaced. HOME and TMPDIR come from the
+    environment; a variable the command never assigned stays exactly as it was."""
+    def rep(m):
+        name = m.group(1) or m.group(2)
+        if name in assigns:
+            return assigns[name]
+        if name == "HOME":
+            return os.path.expanduser("~")
+        if name == "TMPDIR":
+            return os.environ.get("TMPDIR") or "/tmp"
+        return m.group(0)
+    return VARREF.sub(rep, target)
+
+
 def strict_reader(head, args):
     if head in READER_HEADS:
         return not (head == "sort" and any(a.startswith(("-o", "--output")) for a in args))
@@ -173,8 +203,10 @@ def _targets(tokens):
     return found
 
 
-def write_targets(tool, tool_input, cwd):
-    """Absolute paths a call writes; "<unknown>" for a target built from a variable or a command."""
+def write_targets(tool, tool_input, cwd, assigns=None):
+    """Absolute paths a call writes; "<unknown>" for a target built from a variable or a command.
+    assigns (2026-12-10, lot 41) lets a caller pass the variables of a longer command whole;
+    without it the variables of this command alone are used."""
     if tool in FILE_TOOLS:
         path = (tool_input or {}).get("file_path") or (tool_input or {}).get("notebook_path") or ""
         return [normal(path, cwd)] if path else []
@@ -182,11 +214,14 @@ def write_targets(tool, tool_input, cwd):
     if tool != "Bash" or not isinstance(command, str):
         return []
     out, here = [], cwd or os.getcwd()
+    if assigns is None:
+        assigns = assignments(command)
     for seg in segments(command):
         if seg[0] in ("cd", "pushd") and len(seg) == 2:
             here = normal(uq(seg[1]), here)
             continue
         for t in _targets(seg):
+            t = resolve(t, assigns)
             t = "<unknown>" if ("$" in t and not t.startswith(("$HOME/", "${HOME}/"))) or "`" in t else normal(t, here)
             if t not in out:
                 out.append(t)
@@ -220,6 +255,8 @@ def run_autotest():
         ("cp a b writes b only", W("cp a b") == [os.path.join(d, "b")]),
         ("2>/dev/null is no write", W("ls 2>/dev/null") == []),
         ("a variable target is unknown", W('echo x > "$OUT"') == ["<unknown>"]),
+        ("S=/tmp/x names the scratch target", W("S=/tmp/x; printf 'y' > $S/f")
+         == [os.path.join(os.path.realpath("/tmp/x"), "f")]),
         ("unreadable quote writes nothing", W("echo 'oops") == []),
         ("tee -a under sessions refused", B("echo x | tee -a " + os.path.join(d, "home", "sessions", "a.jsonl")) != []),
         ('grep ">" a.txt writes nothing', W('grep ">" a.txt') == []),

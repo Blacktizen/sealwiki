@@ -710,6 +710,67 @@ def reads_only(command):
     return judged
 
 
+INLINE_CODE = {"sh": "-c", "bash": "-c", "zsh": "-c", "python": "-c", "python3": "-c",
+               "perl": "-e", "node": "-e", "ruby": "-e"}
+DIR_HEADS = ("mkdir", "rmdir")
+
+
+def transparent_call(command, cwd, depth=3):
+    """(2026-12-10, lot 41) True when a command shows everything it runs and names no write
+    inside the project: readers, cd, assignments, inline code (-c, -e) carrying no gesture, and
+    writes whose targets the command itself resolves OUTSIDE the project -- a scratchpad under a
+    temp folder (/tmp, $TMPDIR) is such a write. A script run by its name (bash gen.sh) hides what
+    it really runs and is not transparent; neither is a target the command cannot name."""
+    if not isinstance(command, str) or not command.strip() or depth <= 0:
+        return False
+    try:
+        import journal_guard
+        import shell_split
+        pieces = shell_split.split_segments(command) or [command]
+        assigns = journal_guard.assignments(command)
+    except Exception:
+        return False
+    for piece in pieces:
+        try:
+            tokens = shlex.split(piece)
+        except ValueError:
+            return False
+        while tokens and ASSIGNMENT.match(tokens[0]):
+            tokens = tokens[1:]
+        if not tokens:
+            continue
+        head = os.path.basename(tokens[0])
+        if head == "cd" or journal_guard._strict_reader(head, tokens[1:]):
+            continue
+        if head in INLINE_CODE:
+            args = tokens[1:]
+            flag = INLINE_CODE[head]
+            if flag not in args or args.index(flag) + 1 >= len(args):
+                return False  # an interpreter run on a file: the file is what it really runs
+            code = args[args.index(flag) + 1]
+            # the code is read RAW here: its own quotes would be masked by gesture_in, and a
+            # gesture written inside them (os.system('git commit -m x')) must stay visible
+            if any(re.search(pattern, code) for pattern in GESTURES):
+                return False  # the inline code runs a gesture
+            if head in ("sh", "bash", "zsh") and not transparent_call(code, cwd, depth - 1):
+                return False
+            continue
+        if head in DIR_HEADS:
+            for op in [a for a in tokens[1:] if not a.startswith("-")]:
+                t = journal_guard.resolve(op, assigns)
+                if "$" in t or "`" in t or counts_as_write(t, cwd):
+                    return False  # a folder made inside the project stays a gesture
+            continue
+        try:
+            targets = journal_guard.write_targets("Bash", {"command": piece}, cwd, assigns)
+        except Exception:
+            return False
+        if targets and all(t != "<unknown>" and not counts_as_write(t, cwd) for t in targets):
+            continue  # the piece names every write it makes, and none is inside the project
+        return False  # a piece nothing reads: it could have written anything
+    return True
+
+
 def opaque_call(entry, command, snap):
     """A finished Bash call that nothing framed and nothing else saw (2026-12-08, 0.4.2 lot 12).
 
@@ -718,7 +779,9 @@ def opaque_call(entry, command, snap):
     names no write and carries no journal entry, the folder it ran in belongs to a project that has a
     vault AND holds a git repository (a folder without git has no instantane to miss: it stays a
     silence, as before), and the existing rules do not read the command as read-only.
-    Such a command is opaque: it is noted by its own name, never by a silence.
+    Such a command is opaque: it is noted by its own name, never by a silence -- except a
+    transparent one (transparent_call, 2026-12-10, lot 41): inline code carrying no gesture, or
+    writes the command itself resolves outside the project, is a read, not a gesture.
     A session recorded before the snap_tried marker (2026-12-08, 0.4.6 lot 17) never attempted a
     snapshot: its commands carry no marker and are not opaque -- they stay what they were."""
     if not isinstance(command, str) or not command.strip():
@@ -740,6 +803,11 @@ def opaque_call(entry, command, snap):
         if shell_writes.terminal_writes(command, cwd):
             return False  # the command text already names what it wrote
     except Exception:
+        return False
+    if transparent_call(command, cwd):
+        # 2026-12-10 (lot 41): a command that shows everything it runs (inline code with no
+        # gesture) and whose writes all land outside the project (a scratchpad under a temp
+        # folder) is a read, not a gesture -- the real session paid a journal entry for each.
         return False
     return True
 
@@ -1752,6 +1820,35 @@ def _autotest():
     else:
         print("FAIL 27 entry_text quoted field value with spaces: expected " + repr(expected27) + " got " + repr(got27))
         failures += 1
+
+    # Test 28: a finished Bash call that shows everything it runs is not opaque (2026-12-10, lot 41):
+    # inline code carrying no gesture, and a write whose target the command resolves outside the
+    # project (a scratchpad under a temp folder), are not gestures; a script run by its name stays
+    # opaque, and so does a gesture carried by inline code.
+    base28 = os.path.realpath(tempfile.mkdtemp(prefix="sealwiki-r1-transparent-"))
+    proj28 = os.path.join(base28, "proj")
+    os.makedirs(os.path.join(proj28, "vault"))
+    os.makedirs(os.path.join(proj28, ".git"))
+    scratch28 = os.path.join(base28, "scratch")
+
+    def unframed28(ident):
+        return dict(after(ident), cwd=proj28, snap_tried=True)  # no snap_writes: never framed
+
+    got28 = [
+        opaque_call(unframed28("r1"),
+                    'cd %s && python3 -c "import json;print(len(json.load(open(%r))))"' % (proj28, "f.json"), {}),
+        opaque_call(unframed28("r2"),
+                    "cd %s && S=%s; mkdir -p $S; printf 'x' > $S/rouge.md" % (proj28, scratch28), {}),
+        opaque_call(unframed28("r3"), "bash gen.sh", {}),
+        opaque_call(unframed28("r4"), "python3 -c \"import os;os.system('git commit -m x')\"", {}),
+    ]
+    expected28 = [False, False, True, True]
+    if got28 == expected28:
+        print("PASS 28 transparent read and scratchpad write are not opaque: expected " + repr(expected28) + " got " + repr(got28))
+    else:
+        print("FAIL 28 transparent read and scratchpad write are not opaque: expected " + repr(expected28) + " got " + repr(got28))
+        failures += 1
+    shutil.rmtree(base28, ignore_errors=True)
 
     return 0 if failures == 0 else 1
 

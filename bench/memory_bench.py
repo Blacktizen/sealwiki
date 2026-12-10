@@ -1617,6 +1617,36 @@ if run("bd"):
     report("bd", "(b) close --seal --session sbd1 refuses and names x.txt",
            c != 0 and "x.txt" in o, "code=" + str(c) + " " + o[:300])
 
+# be — (lot 41, 10/12) a read command is not a gesture: measured 10/12 on a real session
+# (close --check --session) — python3 -c reading a file, close --check piped through grep|cut,
+# and a write into the session scratchpad (a temp folder outside the project) each cost a
+# journal entry. A real write and a commit must stay gestures.
+if run("be"):
+    p, v = mkproj("readaloud")
+    open(os.path.join(p, "corpus.json"), "w").write('{"a":1}\n')
+    ready("sbe", p, v)
+    scratch = os.path.join(BANC, "scratch")  # a temp folder outside the project (under TMPDIR)
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    tool("sbe", p, "Bash", {"command": "cd %s && python3 -c \"import json;d=json.load(open('corpus.json'));print(len(d))\"" % p})
+    tool("sbe", p, "Bash", {"command": "python3 %s close --check --project %s 2>/dev/null | grep -v '^MANQUE' | cut -c1-140"
+                            % (os.path.join(BIN, "sealwiki.py"), p)})
+    tool("sbe", p, "Bash", {"command": "cd %s && S=%s; mkdir -p $S; printf 'x' > $S/rouge.md" % (p, scratch)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbe")
+    report("be", "(a) the three read commands list nothing in close --check",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (b) a real write in the project, no entry: still a gesture
+    tool("sbe", p, "Bash", {"command": "echo x > %s/vrai.txt" % p})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbe")
+    report("be", "(b) echo x > vrai.txt without entry is still listed",
+           c != 0 and "vrai.txt" in o, "code=" + str(c) + " " + o[:300])
+
+    # (c) a git commit in the project, no entry: still a gesture
+    tool("sbe", p, "Bash", {"command": "cd %s && git commit -q --allow-empty -m vide" % p})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbe")
+    report("be", "(c) git commit without entry is still listed",
+           c != 0 and "commit" in o, "code=" + str(c) + " " + o[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
