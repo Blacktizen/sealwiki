@@ -183,7 +183,11 @@ def display_geste(text):
 
 
 def is_log_call(command):
-    return bool(LOG_CALL.search(effective_command(command)))
+    # 2026-12-10 (lot 44): the variables assigned in the same command are replaced by their
+    # value before the call is judged: "J=.../journal_add.py; python3 $J --vault v" is the
+    # journal call it really runs. A name not assigned in the command stays as it was.
+    import safe_vars
+    return bool(LOG_CALL.search(effective_command(safe_vars.resolve(command))))
 
 
 # 2026-12-09 (0.4.8 lot 20): the closing command never counts as a gesture, whatever folder it was
@@ -240,6 +244,11 @@ def is_close_command(command, depth=3):
     command, recursively, as for the gestures."""
     if not isinstance(command, str) or not command.strip():
         return False
+    # 2026-12-10 (lot 44): "S=.../sealwiki.py; python3 $S close --check" is the closing too --
+    # the variables assigned in the same command are replaced by their value before the segment
+    # is judged (safe_vars.resolve). A name not assigned in the command stays as it was.
+    import safe_vars
+    command = safe_vars.resolve(command)
     if _close_segment(command):
         return True
     if depth <= 0:

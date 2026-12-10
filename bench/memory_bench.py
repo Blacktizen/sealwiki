@@ -1730,6 +1730,36 @@ if run("bg"):
     report("bg", "(b) the same message says the journal entry is always allowed",
            blocked(s) and "always allowed" in s, s[:300])
 
+# bh — (lot 44, 10/12) a sealwiki call run through a variable is not a gesture: measured 10/12
+# on a real session — S=<path to sealwiki.py>; python3 $S close --check ... counted as a gesture
+# to journalize, while the same command with the path written out is never one (0.4.8). The
+# variables assigned in the same command (NOM=value, at the head or after ; or &&) are replaced
+# by their value in the words that use them before a sealwiki command is judged. A real write
+# through a variable stays a gesture.
+if run("bh"):
+    p, v = mkproj("varclose")
+    ready("sbh", p, v)
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    # (a) close --check run through $S lists nothing
+    tool("sbh", p, "Bash", {"command": "P=%s; S=%s; PYTHONPYCACHEPREFIX=$P python3 $S close --check --project %s --session sbh 2>&1 | grep -v AVERT | tail -4"
+                            % (os.path.join(BANC, "pyc"), os.path.join(BIN, "sealwiki.py"), p)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbh")
+    report("bh", "(a) close --check run through $S lists nothing",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (b) journal_add run through $J is not a gesture
+    tool("sbh", p, "Bash", {"command": "J=%s; python3 $J --vault %s --title t --field Decision=d"
+                            % (os.path.join(BIN, "journal_add.py"), v)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbh")
+    report("bh", "(b) journal_add run through $J is not a gesture",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (c) a real write through a variable, no entry: still a gesture
+    tool("sbh", p, "Bash", {"command": "F=%s/vrai.txt; echo x > $F" % p})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbh")
+    report("bh", "(c) F=p/vrai.txt; echo x > $F without entry is still listed",
+           c != 0 and "vrai.txt" in o, "code=" + str(c) + " " + o[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
