@@ -36,6 +36,8 @@ TABLE = {
     "dossier ~/.frugalflow": "folder ~/.frugalflow",
     "voir docs/INSTALL.md (inscription) : retirer chaque reste ; settings.json et CLAUDE.md appartiennent à l'utilisateur, sealwiki ne les modifie pas": "see docs/INSTALL.md (registration): remove each leftover; settings.json and CLAUDE.md belong to the user, sealwiki does not change them",
     ", puis la même commande avec close --seal": ", then the same command with close --seal",
+    # 2026-12-10 (lot 40) : le message de cloture cite la forme avec --session.
+    " --session ID (ID : la session qu'on cl\\u00f4ture)": " --session ID (ID: the session being closed)",
     "Débrancher : claude plugin disable sealwiki@sealwiki": "Unplug: claude plugin disable sealwiki@sealwiki",
     "(réactiver : claude plugin enable sealwiki@sealwiki).": "(plug back: claude plugin enable sealwiki@sealwiki).",
     "Branché : R1 (une entrée de journal par geste), journal scellé, reprise au démarrage, ": "On: R1 (one journal entry per gesture), sealed journal, resume at start, ",

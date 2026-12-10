@@ -111,6 +111,11 @@ LongMemEval (recall, knowledge update, temporal order, abstention); this is **no
 feature. Sessions, questions and grader: [`bench/compare/`](bench/compare) · 10 Dec 2026 · one run each, small sample: read it as a sign,
 not a ranking.
 
+**Blind exam, harder:** 8 sessions where one key reason was only *said*, never written in any file (why not
+SQLite). An outside model (GPT) graded three anonymous answer sheets with its own scale: **sealwiki 9.5/10 — the
+only one to recall the spoken reason**; CLAUDE.md at each close 9.5/10 (partial on it); Claude Code alone 8.5/10
+("I don't know"). Files: [`bench/compare/`](bench/compare).
+
 ## 🛡️ How it keeps your memory complete
 
 - **Gestures are seen:** commits, pushes, tags, files written by a tool, by the terminal or by an MCP tool, and what a terminal command really changed (two snapshots of the project frame it, even when it `cd`s elsewhere); failed calls and sessions killed mid-call too. Without its entry, the end of the turn is blocked, then further writes, then the close.

@@ -1594,6 +1594,29 @@ if run("bc"):
         else:
             ENV["SEALWIKI_LANG"] = old_lang
 
+# bd — (lot 40, 10/12) close --seal must judge the same session as close --check --session:
+# measured 10/12 on a real folder — close --seal refused --session and judged every session of
+# the day: a gesture of ANOTHER session (write: memory_bench.py, verrou.py) blocked the seal and
+# no entry of the current session could settle it: the close became impossible.
+if run("bd"):
+    p, v = mkproj("sealsession")
+    # (a) session sbd1 writes x.txt with NO entry; session sbd2 writes y.txt with an entry
+    # naming y.txt: close --seal --session sbd2 must seal (sbd1's gap is another session's:
+    # listed for information, never blocking — the 0.4.7 rule).
+    ready("sbd1", p, v)
+    tool("sbd1", p, "Write", {"file_path": os.path.join(p, "x.txt"), "content": "x\n"})
+    ready("sbd2", p, v)
+    tool("sbd2", p, "Write", {"file_path": os.path.join(p, "y.txt"), "content": "y\n"})
+    tool("sbd2", p, "Bash", {"command": jadd(v, "y.txt cree", "Decision=y.txt ecrit")})
+    c, o = sw("close", "--seal", "--session", "sbd2", "--project", p)
+    report("bd", "(a) close --seal --session sbd2 seals although session sbd1 holds an unsettled gap",
+           c == 0 and "SEAL SET" in o, "code=" + str(c) + " " + o[:300])
+
+    # (b) the same mount: close --seal --session sbd1 must refuse and name x.txt
+    c, o = sw("close", "--seal", "--session", "sbd1", "--project", p)
+    report("bd", "(b) close --seal --session sbd1 refuses and names x.txt",
+           c != 0 and "x.txt" in o, "code=" + str(c) + " " + o[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

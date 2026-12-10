@@ -28,7 +28,7 @@ NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
               "Sinon, pose UNE question, dans sa langue et en mots simples : "
               "« Ce dossier n'a pas encore de mémoire. Je la crée (nouveau projet) ou c'est un projet existant ? ». "
               "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] | version | modules | --notice | --autotest"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice | --autotest"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints six VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture, garde-fous.\n"
@@ -284,8 +284,10 @@ def _check_close(directory):
         return ("VERT", "dernière clôture", "vault neuf, pas encore de clôture", "")
     if not ts:
         return ("ROUGE", "dernière clôture", "aucune clôture enregistrée",
+                # 2026-12-10 (lot 40) : la forme avec --session est citée : le sceau juge alors
+                # exactement la session qu'on clôture, pas toutes les sessions du jour.
                 "python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
-                + ", puis la même commande avec close --seal.")
+                + " --session ID (ID : la session qu'on cl\\u00f4ture), puis la même commande avec close --seal.")
     return ("VERT", "dernière clôture", str(ts), "")
 
 
@@ -533,15 +535,22 @@ def main(argv=None):
         return result.returncode
     if len(argv) >= 2 and argv[0] == "close" and argv[1] == "--seal":
         import seal_cmd
+        # 2026-12-10 (lot 40) : --seal accepte --session comme --check et juge le meme perimetre.
         rest = argv[2:]
-        if rest == []:
-            project = os.path.abspath(os.getcwd())
-        elif len(rest) == 2 and rest[0] == "--project":
-            project = os.path.abspath(rest[1])
-        else:
-            sys.stderr.write(USAGE_MSG + "\n")
-            return 2
-        code, lines = seal_cmd.seal(project)
+        project = os.path.abspath(os.getcwd())
+        session = None
+        i = 0
+        while i < len(rest):
+            if rest[i] == "--project" and i + 1 < len(rest):
+                project = os.path.abspath(rest[i + 1])
+                i += 2
+            elif rest[i] == "--session" and i + 1 < len(rest):
+                session = rest[i + 1]
+                i += 2
+            else:
+                sys.stderr.write(USAGE_MSG + "\n")
+                return 2
+        code, lines = seal_cmd.seal(project, session)
         print("\n".join(lines))
         return code
     if argv and argv[0] == "doctor":
