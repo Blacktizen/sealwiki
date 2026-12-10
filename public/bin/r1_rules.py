@@ -22,7 +22,10 @@ GESTURES = [
 ]
 # 2026-12-09 (0.4.8 lot 32): a journal call may carry env assignments before python3
 # (X=1, PYTHONPYCACHEPREFIX=$(mktemp -d)) and options after it (-I, -u, -B).
-LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|\S+)\s+)*(?:\S*/)?python3?(?:\s+-\S+)*\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
+# 2026-12-10 (lot 42): a journal call run by a for loop ("for V in a b; do python3 .../journal_add.py
+# --vault $V ...; done") is a journal call too: a command whose writing parts are all journal calls
+# is never a gesture; another write beside it (sed -i, rm, git commit) stays one.
+LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*|\bdo\s+)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|\S+)\s+)*(?:\S*/)?python3?(?:\s+-\S+)*\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
 VAULT_ARG = re.compile(r"--vault\s+(\S+)")
 PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 CD_ARG = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
@@ -143,13 +146,12 @@ def gesture_in(command, depth=3):
     return found[0] if found else ""
 
 
-def gesture_text(command):
-    """The text a pending gesture is named by: the command STARTING AT the gesture itself,
-    not at the head of the command (2026-12-08, lot 8). A commit that comes after a long
-    preparation was named by that preparation ("echo step00..."), so no entry naming the
-    commit could ever settle it. When the gesture was found in a wrapped payload
-    (sh -c, bash -c, eval), the text starts in that payload. Spaces reduced, 120 characters
-    at most. With no gesture found, the old text: the head of the command."""
+def gesture_full(command):
+    """(2026-12-10, lot 42) The COMPLETE text a pending gesture is named by: gesture_text
+    without the 120-character cut. The settling reads the whole command: distinctive words
+    taken from a text cut mid-word ("bench/memory_b") could never be named by any entry, and
+    a long command stayed owed although an entry named it. The pending list and manques.jsonl
+    carry this text; display keeps the 120-character cut (gesture_text, display_geste)."""
     if not isinstance(command, str) or not command:
         return ""
     tail = command
@@ -159,7 +161,25 @@ def gesture_text(command):
         idx = source.find(gesture)
         if idx >= 0:
             tail = source[idx:]
-    return " ".join(tail.split())[:120]
+    return " ".join(tail.split())
+
+
+def gesture_text(command):
+    """The text a pending gesture is named by: the command STARTING AT the gesture itself,
+    not at the head of the command (2026-12-08, lot 8). A commit that comes after a long
+    preparation was named by that preparation ("echo step00..."), so no entry naming the
+    commit could ever settle it. When the gesture was found in a wrapped payload
+    (sh -c, bash -c, eval), the text starts in that payload. Spaces reduced, 120 characters
+    at most. With no gesture found, the old text: the head of the command."""
+    return gesture_full(command)[:120]
+
+
+def display_geste(text):
+    """(2026-12-10, lot 42) The display form of a pending gesture: stored and settled in
+    full, shown cut at 120 characters; a write line keeps its whole list of files."""
+    if not isinstance(text, str):
+        return text
+    return text if text.startswith("write: ") else text[:120]
 
 
 def is_log_call(command):
@@ -1167,7 +1187,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                 text = gesture
                 target = mcp_target(entry)
                 if target:
-                    pending_extra[gesture_text(text)] = [target.lower()]
+                    pending_extra[gesture_full(text)] = [target.lower()]
         if gesture != "" and (exempt is None or exempt(command, entry) is False):
             # a command that carries a journal entry is judged on the piece that runs the gesture:
             # the entry it carries never names that gesture by itself (2026-12-08)
@@ -1176,7 +1196,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     if gesture_in(piece) != "":
                         text = piece
                         break
-            pending.append(("git", gesture_text(text), minute))
+            pending.append(("git", gesture_full(text), minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
         if gesture == "" and command not in mcp_texts and not is_close_command(command):
@@ -1193,7 +1213,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                 # the call was never framed by its two snapshots -- too slow, too big, the instantane
                 # gone or unreadable -- and nothing else saw what it did: the command is opaque and
                 # is noted by its own name, never by a silence (2026-12-08, 0.4.2 lot 12)
-                pending.append(("git", gesture_text(command), minute))
+                pending.append(("git", gesture_full(command), minute))
                 if pending_since is None:
                     pending_since = entry.get("ts")
         if is_log_call(command):

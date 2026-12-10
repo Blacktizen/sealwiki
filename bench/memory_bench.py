@@ -1647,6 +1647,65 @@ if run("be"):
     report("be", "(c) git commit without entry is still listed",
            c != 0 and "commit" in o, "code=" + str(c) + " " + o[:300])
 
+# bf — (lot 42, 10/12) an entry that names the gesture settles it even when the command is long:
+# measured 10/12 on a real session (close --check --session) — two commands stayed owed although
+# entries named them: the distinctive words were taken from the 120-character display text cut
+# mid-word ("bench/memory_b", "/Users/sidne") and kept their stuck punctuation ("v.out;"), and a
+# for loop of journal_add calls counted as a gesture. The settling reads the COMPLETE command; a
+# command whose writing parts are all journal calls is a journal call, never a gesture.
+if run("bf"):
+    p, v = mkproj("l42names")
+    p2, v2 = mkproj("l42names2")
+    open(os.path.join(p, "f.txt"), "w").write("a\n")
+    ready("sbf", p, v)
+    scratch = os.path.join(BANC, "scratch42")
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    try:
+        # (a) the real command 1 (676 characters), adapted to the bench folders: cd, O=..., a for
+        # loop of read attempts, and a real write in the project at the end (a tar extraction, like
+        # the real "git archive HEAD | tar -x -C $T") — a gesture. The entry names memory_bench.py;
+        # the 120-character head cuts "v.out;" with its semicolon and "bench/ho" mid-word.
+        cmd_a = ("cd %s && O=%s/v.out; for c in \"bench/memory_bench.py . be\" \"bench/memory_bench.py\" "
+                 "\"bench/hooks_bench.py\" \"public/bin/r1_rules.py --autotest\" "
+                 "\"public/bin/journal_guard.py --autotest\"; do PYTHONPYCACHEPREFIX=%s/pyc python3 $c "
+                 "</dev/null > $O 2>&1; echo \"$c rc=$?\"; tail -1 $O; done; mkdir -p %s/t42 && "
+                 "tar -cf - bench | tar -xf - -C %s/t42"
+                 % (p, scratch, scratch, p, p))
+        tool("sbf", p, "Bash", {"command": cmd_a})
+        tool("sbf", p, "Bash", {"command": jadd(v, "lecture v.out et memory_bench.py",
+                                                "Decision=lecture de v.out et memory_bench.py")})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbf")
+        report("bf", "(a) the 300+ character command is settled by the entry naming memory_bench.py",
+               len(cmd_a) > 300 and c == 0, "len=%d code=%d %s" % (len(cmd_a), c, o[:300]))
+
+        # (b) the real command 2's loop, adapted: a for loop over the two bench vaults calling
+        # journal_add.py, followed by nothing else — a journal call, never a gesture.
+        cmd_b = ("for V in %s %s; do python3 %s --vault $V --title \"gestes du banc\" "
+                 "--field \"Decision=boucle journal_add\"; done"
+                 % (v, v2, os.path.join(BIN, "journal_add.py")))
+        tool("sbf", p, "Bash", {"command": cmd_b})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbf")
+        report("bf", "(b) a for loop of journal_add calls followed by nothing is not a gesture",
+               c == 0, "code=" + str(c) + " " + o[:300])
+
+        # (c) the same loop followed by another write in the same command: it stays owed
+        # until an entry names it.
+        tool("sbf", p, "Bash", {"command": cmd_b + "; sed -i.bak 's/a/b/' %s/f.txt" % p})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbf")
+        report("bf", "(c) the same loop followed by sed -i on f.txt stays owed without an entry",
+               c != 0, "code=" + str(c) + " " + o[:300])
+
+        # (d) two commits sharing the word "lot42", one entry naming only "alpha": beta stays owed
+        # (lot 10: a shared word settles nothing alone; the verb alone must not settle beta either).
+        tool("sbf", p, "Bash", {"command": "cd %s && git commit -q --allow-empty -m \"lot42 alpha\"" % p})
+        tool("sbf", p, "Bash", {"command": "cd %s && git commit -q --allow-empty -m \"lot42 beta\"" % p})
+        tool("sbf", p, "Bash", {"command": jadd(v, "commit lot42 alpha", "Decision=commit lot42 alpha solde le commit alpha")})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbf")
+        report("bf", "(d) the entry naming alpha settles alpha and leaves beta owed",
+               c != 0 and "beta" in o and "alpha" not in o, "code=" + str(c) + " " + o[:300])
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)  # cleanup even on failure (lot 35 rule)
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

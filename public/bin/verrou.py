@@ -176,7 +176,7 @@ def _cmd_start():
             lines.append("Gestes sans entrée :")
             if c["gestes"]:
                 for g in c["gestes"]:
-                    lines.append("- " + g)
+                    lines.append("- " + r1_rules.display_geste(g))
             else:
                 lines.append("- aucun")
             lines.append("Pages du vault modifiées depuis la dernière clôture scellée :")
@@ -327,7 +327,7 @@ def _cmd_close(args):
     entries = r1_guard.load_entries(session)
     manque = r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)
     if manque:
-        print("REFUS : geste sans entrée : " + " | ".join(manque))
+        print("REFUS : geste sans entrée : " + " | ".join(r1_rules.display_geste(m) for m in manque))
         sys.exit(1)
 
     # etape 3

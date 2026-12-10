@@ -186,10 +186,18 @@ def _gesture_verb(tokens: List[str]) -> str:
     return verb
 
 
+WORD_PUNCT = ";,()\"'"
+VAR_PREFIX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
 def _plain_word(tok: str, verb: str) -> str:
-    """Le mot d'un token, en minuscules, guillemets retires : "" s'il compte moins de
-    4 caracteres, s'il est "git", le verbe, ou une option (commence par un tiret)."""
-    word = tok.strip("\"'").lower()
+    """Le mot d'un token, en minuscules : guillemets et ponctuation collees retires
+    ("v.out;" devient "v.out"), prefixe VAR= d'une affectation retire ("O=/x/v.out"
+    devient "/x/v.out", 2026-12-10 lot 42) : "" s'il compte moins de 4 caracteres,
+    s'il est "git", le verbe, ou une option (commence par un tiret)."""
+    word = tok.strip(WORD_PUNCT).lower()
+    while VAR_PREFIX.match(word):
+        word = word.split("=", 1)[1].strip(WORD_PUNCT)
     if len(word) < 4 or word == "git" or word == verb or word.startswith("-"):
         return ""
     return word

@@ -236,7 +236,8 @@ def exempt(command, entry):
 
 
 def reason(missing):
-    return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault <project vault> --title T --field Decision=D, then finish."
+    return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(
+        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault <project vault> --title T --field Decision=D, then finish."
 
 
 def has_vault(folder):
