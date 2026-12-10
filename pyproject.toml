@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sealwiki"
-version = "0.4.9"
+version = "0.5.0"
 description = "Sealed Markdown+Git memory for Claude Code: append-only journal, end-of-turn check, resume at start."
 readme = "README.md"
 license = { text = "MIT" }
@@ -18,14 +18,13 @@ sealwiki = "sealwiki:main"
 package-dir = { "" = "public/bin" }
 # Flat modules that import each other; new modules (init_cmd, ...) are added here.
 py-modules = [
-  "block_log", "block_rules", "chain_rules", "chain_vars", "close_check", "close_cmd",
-  "cloture_preuve", "command_head", "commit_claims", "exit_log", "git_vault_rules",
-  "history_seal", "i18n", "inline_writes", "journal_add", "journal_guard", "journal_read_proof",
-  "page_rules", "python_file_import", "python_literal_roles", "python_read_proof",
-  "python_shell_calls", "python_write_proof", "quote_mask", "r1_guard", "r1_rules",
-  "reading_gate", "restore_rules", "resume_cmd", "safe_vars", "sealwiki", "session_chain",
-  "session_event", "session_log", "session_resume", "shell_quotes", "shell_rules",
-  "shell_split", "shell_targets", "shell_tokens", "shell_vars", "snap_writes", "subject_rules",
+  "block_log", "block_rules", "chain_rules", "close_check", "close_cmd",
+  "cloture_preuve", "commit_claims", "exit_log",
+  "history_seal", "i18n", "journal_add", "journal_guard",
+  "page_rules", "quote_mask", "r1_guard", "r1_rules",
+  "reading_gate", "resume_cmd", "safe_vars", "sealwiki", "session_chain",
+  "session_event", "session_log", "session_resume", "shell_quotes",
+  "shell_split", "shell_vars", "snap_writes", "subject_rules",
   "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd",
   "seal_cmd", "mcp_server",
   "call_outcome", "close_scope", "dead_links", "entry_scope", "guards_report", "hooks_chain",

@@ -118,9 +118,9 @@ def _autotest():
         # 4: a lone journal call writes nothing R1 must see
         (terminal_writes(journal + " --vault " + os.path.join(proj, "vault")
                          + " --title \"note\" --field Decision=nothing", proj), []),
-        # 5: nothing written, nothing to report; an unreadable command stays a gesture to name
+        # 5: nothing written, nothing to report; an unreadable command is left to the snapshots (0.5)
         (terminal_writes("ls -la", proj), []),
-        (terminal_writes("echo 'unterminated", proj), [os.path.join(proj, r1_rules.UNKNOWN_TARGET)]),
+        (terminal_writes("echo 'unterminated", proj), []),
         (terminal_writes("", proj), []),
         (terminal_writes(None, proj), []),
     ]

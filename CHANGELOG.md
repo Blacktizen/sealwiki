@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 — 2026-12-10
+- Lighter: the shell-command guesser is replaced by a short rule (`journal_guard.py`, ~230 lines). It reads only the obvious writes (`>`, `>>`, `tee`, `rm`, `mv`, `cp`, `ln`, `touch`, `chmod`, `sed -i`). Anything else is left to the before/after snapshots, which see what really changed. 14 modules removed, −8 500 lines (26 763 → 18 250).
+- Why: from 04/12 to 10/12 the guesser refused 49 commands, about 46 of them wrongly (`gh pr create --body "113/113"`, `cd … && git commit`), and never stopped a real mistake.
+- The guard never refuses a command it cannot read. The vault journal, the session logs and sealwiki's own settings stay protected. `overview.md` and `SCHEMA.md` are no longer guarded against shell writes: an anti-tampering rule, outside the project's scope.
+- Benches unchanged: memory 196/196, hooks green, journal 15/15.
+
 ## 0.4.9 — 2026-12-10
 - Plain welcome: the start line reads "sealwiki 0.4.9 · on — project memory: <vault> · say “close” to save the session"; the close is recognised in any language.
 - A folder without memory gets its vault without a question when the request already says it is a new project; otherwise one plain question.

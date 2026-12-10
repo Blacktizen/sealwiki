@@ -1700,7 +1700,7 @@ def _autotest():
     base25 = os.path.realpath(tempfile.mkdtemp(prefix="sealwiki-r1-unknown-"))
     proj25 = os.path.join(base25, "proj")
     os.makedirs(os.path.join(proj25, "vault"))
-    UNKNOWN_CMD = "echo 'unterminated"
+    UNKNOWN_CMD = 'echo x > "$OUT"'  # a target the rule cannot name (0.5)
 
     def before_unknown(ident):
         return dict(before(ident, UNKNOWN_CMD), cwd=proj25)
