@@ -165,14 +165,15 @@ def check(project, session):
 
     lignes = []
     for g in gestes:
-        lignes.append("GESTE SANS ENTRÉE : " + g)
+        # 2026-12-10 (lot 42): the full text settles, the display stays cut at 120 characters
+        lignes.append("GESTE SANS ENTRÉE : " + r1_rules.display_geste(g))
     for m in manques:
-        text = "MANQUE : " + str(m.get("geste", m))
+        text = "MANQUE : " + r1_rules.display_geste(str(m.get("geste", m)))
         if m.get("ts"):
             text += " (" + str(m["ts"]) + ")"
         lignes.append(text)
     for m in autres:
-        text = "AUTRE SESSION : " + str(m.get("geste", m))
+        text = "AUTRE SESSION : " + r1_rules.display_geste(str(m.get("geste", m)))
         if m.get("ts"):
             text += " (" + str(m["ts"]) + ")"
         lignes.append(text)

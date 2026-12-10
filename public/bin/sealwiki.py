@@ -17,16 +17,18 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.4.8"
+VERSION = "0.5.0"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
 
-NO_PROJECT = ("sealwiki : le dossier %s n'appartient à aucun projet connu (aucun vault trouvé). "
-              "Avant tout autre geste, demande à l'utilisateur : « nouveau projet ou existant ? ». "
-              "Nouveau : python3 %s --root %s --name <nom>. "
+NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
+              "Si la demande de l'utilisateur dit déjà que c'est un nouveau projet, crée la mémoire sans rien demander : "
+              "python3 %s --root %s --name <nom du dossier>, puis fais sa demande. "
+              "Sinon, pose UNE question, dans sa langue et en mots simples : "
+              "« Ce dossier n'a pas encore de mémoire. Je la crée (nouveau projet) ou c'est un projet existant ? ». "
               "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] | version | modules | --notice | --autotest"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice | --autotest"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints six VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture, garde-fous.\n"
@@ -282,8 +284,10 @@ def _check_close(directory):
         return ("VERT", "dernière clôture", "vault neuf, pas encore de clôture", "")
     if not ts:
         return ("ROUGE", "dernière clôture", "aucune clôture enregistrée",
+                # 2026-12-10 (lot 40) : la forme avec --session est citée : le sceau juge alors
+                # exactement la session qu'on clôture, pas toutes les sessions du jour.
                 "python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
-                + ", puis la même commande avec close --seal.")
+                + " --session ID (ID : la session qu'on cl\\u00f4ture), puis la même commande avec close --seal.")
     return ("VERT", "dernière clôture", str(ts), "")
 
 
@@ -380,7 +384,7 @@ def _doctor_hook():
         import vault_locate
         vault = vault_locate.resolve(root)[1]
         # 2026-12-08 (lot 6) : le bandeau porte le nom de l'outil ; le détail seulement s'il y a un ROUGE.
-        premiere = ("**🦭 sealwiki " + VERSION + "** · branché — mémoire : " + vault + " · ⚠️ avant de partir : /sealwiki:close")
+        premiere = ("**🦭 sealwiki " + VERSION + "** · branché — mémoire du projet : " + vault + " · dites « clôture » pour y enregistrer la session")
         close_cmd = ("python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
                      + ", puis la même commande avec close --seal")
         rouges = [ln for ln in lines if ln.startswith("ROUGE")]
@@ -389,12 +393,12 @@ def _doctor_hook():
              # 2026-12-09 (0.4.8 lot 21): the banner carries the version too, not only the sentence.
              "   sealwiki " + VERSION,
              "   mémoire : " + vault,
-             "   ⚠️ avant de partir : /sealwiki:close"]
+             "   dites « clôture » (ou /sealwiki:close) pour enregistrer la session dans la mémoire du projet"]
             + ["🔴 " + ln[6:] for ln in rouges]
             + ["Débrancher : claude plugin disable sealwiki@sealwiki"])
         ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
                  "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :\n"
-                 + premiere + "\nQuand l'utilisateur demande de clore la session : " + close_cmd + ".")
+                 + premiere + "\nQuand l'utilisateur demande de clore ou d'enregistrer la session, dans n'importe quelle langue (clôture, close, cierra, schließen...) : " + close_cmd + ".")
         print(json.dumps({"systemMessage": system_message,
                           "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ordre}}, ensure_ascii=False))
     except Exception:
@@ -531,15 +535,22 @@ def main(argv=None):
         return result.returncode
     if len(argv) >= 2 and argv[0] == "close" and argv[1] == "--seal":
         import seal_cmd
+        # 2026-12-10 (lot 40) : --seal accepte --session comme --check et juge le meme perimetre.
         rest = argv[2:]
-        if rest == []:
-            project = os.path.abspath(os.getcwd())
-        elif len(rest) == 2 and rest[0] == "--project":
-            project = os.path.abspath(rest[1])
-        else:
-            sys.stderr.write(USAGE_MSG + "\n")
-            return 2
-        code, lines = seal_cmd.seal(project)
+        project = os.path.abspath(os.getcwd())
+        session = None
+        i = 0
+        while i < len(rest):
+            if rest[i] == "--project" and i + 1 < len(rest):
+                project = os.path.abspath(rest[i + 1])
+                i += 2
+            elif rest[i] == "--session" and i + 1 < len(rest):
+                session = rest[i + 1]
+                i += 2
+            else:
+                sys.stderr.write(USAGE_MSG + "\n")
+                return 2
+        code, lines = seal_cmd.seal(project, session)
         print("\n".join(lines))
         return code
     if argv and argv[0] == "doctor":
@@ -651,7 +662,7 @@ def _run_autotest():
             msg = ""
         # 2026-12-08 (lot 6) : le bandeau neuf porte le nom de l'outil ; l'épreuve suit l'interface validée
         # (même précédent qu'0.2.15, commit 6d2b2da, quand la pastille est entrée dans le bandeau).
-        ok4 = out.returncode == 0 and "nouveau projet ou existant" in out.stdout and inn.returncode == 0 and msg.lstrip("🟢🟠 ").startswith("🦭 sealwiki · branché")
+        ok4 = out.returncode == 0 and "nouveau projet) ou c'est un projet existant" in out.stdout and inn.returncode == 0 and msg.lstrip("🟢🟠 ").startswith("🦭 sealwiki · branché")
         report(4, ok4, "rien hors projet, JSON dans un projet, code 0", "codes " + str(out.returncode) + "/" + str(inn.returncode))
 
         # 5: an unknown subcommand is refused with exit 2.

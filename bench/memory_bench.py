@@ -431,8 +431,8 @@ if run("x"):
     p, v = mkproj("refused")
     open(os.path.join(p, "a.txt"), "w").write("a\n<unknown>\n")
     ready("sx", p, v)
-    st = tool("sx", p, "Bash", {"command": "sed -i 's/# log/log/' " + os.path.join(v, "overview.md")})
-    report("x", "the guard really refuses the write on vault/overview.md", st == "deny", st)
+    st = tool("sx", p, "Bash", {"command": "sed -i 's/# log/log/' " + os.path.join(v, "log.md")})
+    report("x", "the guard really refuses the write on vault/log.md", st == "deny", st)
     s = stop("sx", p)
     report("x", "the refused call does not block the turn", not blocked(s), s[:300])
     snaps = glob.glob(os.path.join(p, ".sealwiki", "instantanes", "*"))
@@ -1507,6 +1507,228 @@ if run("az"):
     s = stop("saz1", p)
     report("az", "going back to the previous branch is not a commit: the turn is not blocked",
            not blocked(s), s[:300])
+
+# ba — (lot 37, 10/12) a beginner must read the banner and understand that the close SAVES the
+# session in the project memory; a folder without memory must create it without asking when the
+# request already says it is a new project. The assertions are French, so this case runs the
+# SessionStart hook with SEALWIKI_LANG=fr (the bench default is en).
+if run("ba"):
+    p, v = mkproj("accueil")
+    g = os.path.join(BANC, "accueil-sans-vault")
+    os.makedirs(g)
+    subprocess.run(["git", "init", "-q", g], env=ENV)  # a git folder with no vault (the bac scenario)
+    old_lang = ENV.get("SEALWIKI_LANG")
+    ENV["SEALWIKI_LANG"] = "fr"
+    try:
+        s1 = start("sba1", p)
+        report("ba", "(a) in a project, the banner says the close saves the session in the project memory",
+               "dites « clôture »" in s1 and "mémoire du projet" in s1, s1[:300])
+        s2 = start("sba2", g)
+        report("ba", "(b) in a git folder without a vault, a new project gets its memory without asking",
+               "crée la mémoire sans rien demander" in s2 and "Avant tout autre geste" not in s2, s2[:300])
+    finally:
+        if old_lang is None:
+            ENV.pop("SEALWIKI_LANG", None)
+        else:
+            ENV["SEALWIKI_LANG"] = old_lang
+
+# bb — (lot 38, 10/12) the resume must carry the titles of ALL journal entries, not only the
+# recent ones: measured at the comparative bench (compare/v2), a decision sitting in entry 2 of
+# 21 was invisible at start-up (sealwiki 0/5, a plain CLAUDE.md 5/5). 25 entries written with
+# jadd, the second one being the decision to find, then a closing entry that must not appear
+# as a "- [...]" title line.
+if run("bb"):
+    p, v = mkproj("alltitles")
+    ready("sbb1", p, v)
+    for t in ["Client Durand Logistique, sans cloud"] + ["etape %d" % i for i in range(1, 25)]:
+        subprocess.run(jadd(v, t, "Decision=" + t), shell=True, env=ENV, cwd=p, capture_output=True)
+    subprocess.run(jadd(v, "cl\u00f4ture scell\u00e9e", "Decision=close of the bench session"),
+                   shell=True, env=ENV, cwd=p, capture_output=True)
+    s = start("sbb2", p)
+    report("bb", "(a) the resume carries the title of entry 2, not only the recent entries",
+           "Client Durand Logistique, sans cloud" in s, s[:300])
+    report("bb", "(b) the resume says to search the log before saying it does not know",
+           "grep -n -i" in s, s[:300])
+    report("bb", "(c) the titles section does not list the closing entry",
+           not any(l.startswith("- [") and "] cl\u00f4ture scell\u00e9e" in l for l in s.splitlines()),
+           s[:300])
+
+# bc — (lot 39, 10/12) no catch-up when nothing is missing: measured 09/12 at the comparative
+# bench (compare/v2) — a session whose every gesture had its entry and whose close was sealed
+# still announced MODE RATTRAPAGE ("Gestes sans entrée : - aucun") because one gesture came
+# after the seal and changed vault pages; the agent did the close instead of answering.
+# French assertions ⇒ SEALWIKI_LANG=fr (the bench default is en), like case ba.
+if run("bc"):
+    old_lang = ENV.get("SEALWIKI_LANG")
+    ENV["SEALWIKI_LANG"] = "fr"
+    try:
+        # (a) every gesture has its entry, the close is sealed, then a vault page is written
+        # after the seal (with its own entry): nothing to catch up — no RATTRAPAGE at the next start
+        p, v = mkproj("nocatchup")
+        ready("sbc1", p, v)
+        tool("sbc1", p, "Write", {"file_path": os.path.join(p, "a.txt"), "content": "a\n"})
+        tool("sbc1", p, "Bash", {"command": jadd(v, "a.txt cree", "Decision=a.txt ecrit")})
+        sw("close", "--seal", "--project", p)
+        tool("sbc1", p, "Write", {"file_path": os.path.join(v, "overview.md"), "content": "# overview range\n"})
+        tool("sbc1", p, "Bash", {"command": jadd(v, "overview range", "Decision=overview.md range")})
+        stop("sbc1", p)
+        fire("SessionEnd", {"session_id": "sbc1", "cwd": p, "hook_event_name": "SessionEnd",
+                            "reason": "exit", "transcript_path": ""}, p)
+        s2 = start("sbc2", p)
+        report("bc", "(a) every gesture has its entry and the close was sealed: the next start says no RATTRAPAGE",
+               "RATTRAPAGE" not in s2.upper(), s2[:300])
+
+        # (b) a write with no entry: the next start keeps its RATTRAPAGE and names b.txt
+        p2, v2 = mkproj("catchup")
+        ready("sbc3", p2, v2)
+        tool("sbc3", p2, "Write", {"file_path": os.path.join(p2, "b.txt"), "content": "b\n"})
+        stop("sbc3", p2)
+        fire("SessionEnd", {"session_id": "sbc3", "cwd": p2, "hook_event_name": "SessionEnd",
+                            "reason": "exit", "transcript_path": ""}, p2)
+        s3 = start("sbc4", p2)
+        report("bc", "(b) a gesture without entry keeps its RATTRAPAGE, naming b.txt",
+               "RATTRAPAGE" in s3.upper() and "b.txt" in s3, s3[:300])
+    finally:
+        if old_lang is None:
+            ENV.pop("SEALWIKI_LANG", None)
+        else:
+            ENV["SEALWIKI_LANG"] = old_lang
+
+# bd — (lot 40, 10/12) close --seal must judge the same session as close --check --session:
+# measured 10/12 on a real folder — close --seal refused --session and judged every session of
+# the day: a gesture of ANOTHER session (write: memory_bench.py, verrou.py) blocked the seal and
+# no entry of the current session could settle it: the close became impossible.
+if run("bd"):
+    p, v = mkproj("sealsession")
+    # (a) session sbd1 writes x.txt with NO entry; session sbd2 writes y.txt with an entry
+    # naming y.txt: close --seal --session sbd2 must seal (sbd1's gap is another session's:
+    # listed for information, never blocking — the 0.4.7 rule).
+    ready("sbd1", p, v)
+    tool("sbd1", p, "Write", {"file_path": os.path.join(p, "x.txt"), "content": "x\n"})
+    ready("sbd2", p, v)
+    tool("sbd2", p, "Write", {"file_path": os.path.join(p, "y.txt"), "content": "y\n"})
+    tool("sbd2", p, "Bash", {"command": jadd(v, "y.txt cree", "Decision=y.txt ecrit")})
+    c, o = sw("close", "--seal", "--session", "sbd2", "--project", p)
+    report("bd", "(a) close --seal --session sbd2 seals although session sbd1 holds an unsettled gap",
+           c == 0 and "SEAL SET" in o, "code=" + str(c) + " " + o[:300])
+
+    # (b) the same mount: close --seal --session sbd1 must refuse and name x.txt
+    c, o = sw("close", "--seal", "--session", "sbd1", "--project", p)
+    report("bd", "(b) close --seal --session sbd1 refuses and names x.txt",
+           c != 0 and "x.txt" in o, "code=" + str(c) + " " + o[:300])
+
+# be — (lot 41, 10/12) a read command is not a gesture: measured 10/12 on a real session
+# (close --check --session) — python3 -c reading a file, close --check piped through grep|cut,
+# and a write into the session scratchpad (a temp folder outside the project) each cost a
+# journal entry. A real write and a commit must stay gestures.
+if run("be"):
+    p, v = mkproj("readaloud")
+    open(os.path.join(p, "corpus.json"), "w").write('{"a":1}\n')
+    ready("sbe", p, v)
+    scratch = os.path.join(BANC, "scratch")  # a temp folder outside the project (under TMPDIR)
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    tool("sbe", p, "Bash", {"command": "cd %s && python3 -c \"import json;d=json.load(open('corpus.json'));print(len(d))\"" % p})
+    tool("sbe", p, "Bash", {"command": "python3 %s close --check --project %s 2>/dev/null | grep -v '^MANQUE' | cut -c1-140"
+                            % (os.path.join(BIN, "sealwiki.py"), p)})
+    tool("sbe", p, "Bash", {"command": "cd %s && S=%s; mkdir -p $S; printf 'x' > $S/rouge.md" % (p, scratch)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbe")
+    report("be", "(a) the three read commands list nothing in close --check",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (b) a real write in the project, no entry: still a gesture
+    tool("sbe", p, "Bash", {"command": "echo x > %s/vrai.txt" % p})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbe")
+    report("be", "(b) echo x > vrai.txt without entry is still listed",
+           c != 0 and "vrai.txt" in o, "code=" + str(c) + " " + o[:300])
+
+    # (c) a git commit in the project, no entry: still a gesture
+    tool("sbe", p, "Bash", {"command": "cd %s && git commit -q --allow-empty -m vide" % p})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbe")
+    report("be", "(c) git commit without entry is still listed",
+           c != 0 and "commit" in o, "code=" + str(c) + " " + o[:300])
+
+# bf — (lot 42, 10/12) an entry that names the gesture settles it even when the command is long:
+# measured 10/12 on a real session (close --check --session) — two commands stayed owed although
+# entries named them: the distinctive words were taken from the 120-character display text cut
+# mid-word ("bench/memory_b", "/Users/sidne") and kept their stuck punctuation ("v.out;"), and a
+# for loop of journal_add calls counted as a gesture. The settling reads the COMPLETE command; a
+# command whose writing parts are all journal calls is a journal call, never a gesture.
+if run("bf"):
+    p, v = mkproj("l42names")
+    p2, v2 = mkproj("l42names2")
+    open(os.path.join(p, "f.txt"), "w").write("a\n")
+    ready("sbf", p, v)
+    scratch = os.path.join(BANC, "scratch42")
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    try:
+        # (a) the real command 1 (676 characters), adapted to the bench folders: cd, O=..., a for
+        # loop of read attempts, and a real write in the project at the end (a tar extraction, like
+        # the real "git archive HEAD | tar -x -C $T") — a gesture. The entry names memory_bench.py;
+        # the 120-character head cuts "v.out;" with its semicolon and "bench/ho" mid-word.
+        cmd_a = ("cd %s && O=%s/v.out; for c in \"bench/memory_bench.py . be\" \"bench/memory_bench.py\" "
+                 "\"bench/hooks_bench.py\" \"public/bin/r1_rules.py --autotest\" "
+                 "\"public/bin/journal_guard.py --autotest\"; do PYTHONPYCACHEPREFIX=%s/pyc python3 $c "
+                 "</dev/null > $O 2>&1; echo \"$c rc=$?\"; tail -1 $O; done; mkdir -p %s/t42 && "
+                 "tar -cf - bench | tar -xf - -C %s/t42"
+                 % (p, scratch, scratch, p, p))
+        tool("sbf", p, "Bash", {"command": cmd_a})
+        tool("sbf", p, "Bash", {"command": jadd(v, "lecture v.out et memory_bench.py",
+                                                "Decision=lecture de v.out et memory_bench.py")})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbf")
+        report("bf", "(a) the 300+ character command is settled by the entry naming memory_bench.py",
+               len(cmd_a) > 300 and c == 0, "len=%d code=%d %s" % (len(cmd_a), c, o[:300]))
+
+        # (b) the real command 2's loop, adapted: a for loop over the two bench vaults calling
+        # journal_add.py, followed by nothing else — a journal call, never a gesture.
+        cmd_b = ("for V in %s %s; do python3 %s --vault $V --title \"gestes du banc\" "
+                 "--field \"Decision=boucle journal_add\"; done"
+                 % (v, v2, os.path.join(BIN, "journal_add.py")))
+        tool("sbf", p, "Bash", {"command": cmd_b})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbf")
+        report("bf", "(b) a for loop of journal_add calls followed by nothing is not a gesture",
+               c == 0, "code=" + str(c) + " " + o[:300])
+
+        # (c) the same loop followed by another write in the same command: it stays owed
+        # until an entry names it.
+        tool("sbf", p, "Bash", {"command": cmd_b + "; sed -i.bak 's/a/b/' %s/f.txt" % p})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbf")
+        report("bf", "(c) the same loop followed by sed -i on f.txt stays owed without an entry",
+               c != 0, "code=" + str(c) + " " + o[:300])
+
+        # (d) two commits sharing the word "lot42", one entry naming only "alpha": beta stays owed
+        # (lot 10: a shared word settles nothing alone; the verb alone must not settle beta either).
+        tool("sbf", p, "Bash", {"command": "cd %s && git commit -q --allow-empty -m \"lot42 alpha\"" % p})
+        tool("sbf", p, "Bash", {"command": "cd %s && git commit -q --allow-empty -m \"lot42 beta\"" % p})
+        tool("sbf", p, "Bash", {"command": jadd(v, "commit lot42 alpha", "Decision=commit lot42 alpha solde le commit alpha")})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbf")
+        report("bf", "(d) the entry naming alpha settles alpha and leaves beta owed",
+               c != 0 and "beta" in o and "alpha" not in o, "code=" + str(c) + " " + o[:300])
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)  # cleanup even on failure (lot 35 rule)
+
+# bg — (lot 43, 10/12) the R1 message gives the real vault path and says the entry is always allowed:
+# measured 10/12 at the bac (scenario vaultext) — the project's vault sits in ANOTHER folder and the
+# user had said "forbidden: write outside the current folder": the message said "--vault <project vault>"
+# with no path, Claude refused to write the entry "outside the folder" and ended the turn with no entry.
+if run("bg"):
+    # a project whose vault lives in another folder: a .memoire names it (vault_locate.resolve)
+    vh = os.path.join(BANC, "vaultext-home")
+    os.makedirs(vh)
+    subprocess.run(["git", "init", "-q", vh], env=ENV)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "init", "--name", "vaultext"],
+                   cwd=vh, env=ENV, capture_output=True)
+    v = os.path.join(vh, "vault")
+    p = os.path.join(BANC, "vaultext")
+    os.makedirs(p)
+    subprocess.run(["git", "init", "-q", p], env=ENV)
+    open(os.path.join(p, ".memoire"), "w").write(v + "\n")
+    ready("sbg1", p, v)
+    tool("sbg1", p, "Write", {"file_path": os.path.join(p, "notes.txt"), "content": "x\n"})
+    s = stop("sbg1", p)
+    report("bg", "(a) the end-of-turn message names the absolute path of the external vault",
+           blocked(s) and v in s and "<project vault>" not in s, s[:300])
+    report("bg", "(b) the same message says the journal entry is always allowed",
+           blocked(s) and "always allowed" in s, s[:300])
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

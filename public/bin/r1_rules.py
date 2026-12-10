@@ -22,7 +22,10 @@ GESTURES = [
 ]
 # 2026-12-09 (0.4.8 lot 32): a journal call may carry env assignments before python3
 # (X=1, PYTHONPYCACHEPREFIX=$(mktemp -d)) and options after it (-I, -u, -B).
-LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|\S+)\s+)*(?:\S*/)?python3?(?:\s+-\S+)*\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
+# 2026-12-10 (lot 42): a journal call run by a for loop ("for V in a b; do python3 .../journal_add.py
+# --vault $V ...; done") is a journal call too: a command whose writing parts are all journal calls
+# is never a gesture; another write beside it (sed -i, rm, git commit) stays one.
+LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*|\bdo\s+)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|\S+)\s+)*(?:\S*/)?python3?(?:\s+-\S+)*\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
 VAULT_ARG = re.compile(r"--vault\s+(\S+)")
 PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 CD_ARG = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
@@ -143,13 +146,12 @@ def gesture_in(command, depth=3):
     return found[0] if found else ""
 
 
-def gesture_text(command):
-    """The text a pending gesture is named by: the command STARTING AT the gesture itself,
-    not at the head of the command (2026-12-08, lot 8). A commit that comes after a long
-    preparation was named by that preparation ("echo step00..."), so no entry naming the
-    commit could ever settle it. When the gesture was found in a wrapped payload
-    (sh -c, bash -c, eval), the text starts in that payload. Spaces reduced, 120 characters
-    at most. With no gesture found, the old text: the head of the command."""
+def gesture_full(command):
+    """(2026-12-10, lot 42) The COMPLETE text a pending gesture is named by: gesture_text
+    without the 120-character cut. The settling reads the whole command: distinctive words
+    taken from a text cut mid-word ("bench/memory_b") could never be named by any entry, and
+    a long command stayed owed although an entry named it. The pending list and manques.jsonl
+    carry this text; display keeps the 120-character cut (gesture_text, display_geste)."""
     if not isinstance(command, str) or not command:
         return ""
     tail = command
@@ -159,7 +161,25 @@ def gesture_text(command):
         idx = source.find(gesture)
         if idx >= 0:
             tail = source[idx:]
-    return " ".join(tail.split())[:120]
+    return " ".join(tail.split())
+
+
+def gesture_text(command):
+    """The text a pending gesture is named by: the command STARTING AT the gesture itself,
+    not at the head of the command (2026-12-08, lot 8). A commit that comes after a long
+    preparation was named by that preparation ("echo step00..."), so no entry naming the
+    commit could ever settle it. When the gesture was found in a wrapped payload
+    (sh -c, bash -c, eval), the text starts in that payload. Spaces reduced, 120 characters
+    at most. With no gesture found, the old text: the head of the command."""
+    return gesture_full(command)[:120]
+
+
+def display_geste(text):
+    """(2026-12-10, lot 42) The display form of a pending gesture: stored and settled in
+    full, shown cut at 120 characters; a write line keeps its whole list of files."""
+    if not isinstance(text, str):
+        return text
+    return text if text.startswith("write: ") else text[:120]
 
 
 def is_log_call(command):
@@ -710,6 +730,67 @@ def reads_only(command):
     return judged
 
 
+INLINE_CODE = {"sh": "-c", "bash": "-c", "zsh": "-c", "python": "-c", "python3": "-c",
+               "perl": "-e", "node": "-e", "ruby": "-e"}
+DIR_HEADS = ("mkdir", "rmdir")
+
+
+def transparent_call(command, cwd, depth=3):
+    """(2026-12-10, lot 41) True when a command shows everything it runs and names no write
+    inside the project: readers, cd, assignments, inline code (-c, -e) carrying no gesture, and
+    writes whose targets the command itself resolves OUTSIDE the project -- a scratchpad under a
+    temp folder (/tmp, $TMPDIR) is such a write. A script run by its name (bash gen.sh) hides what
+    it really runs and is not transparent; neither is a target the command cannot name."""
+    if not isinstance(command, str) or not command.strip() or depth <= 0:
+        return False
+    try:
+        import journal_guard
+        import shell_split
+        pieces = shell_split.split_segments(command) or [command]
+        assigns = journal_guard.assignments(command)
+    except Exception:
+        return False
+    for piece in pieces:
+        try:
+            tokens = shlex.split(piece)
+        except ValueError:
+            return False
+        while tokens and ASSIGNMENT.match(tokens[0]):
+            tokens = tokens[1:]
+        if not tokens:
+            continue
+        head = os.path.basename(tokens[0])
+        if head == "cd" or journal_guard._strict_reader(head, tokens[1:]):
+            continue
+        if head in INLINE_CODE:
+            args = tokens[1:]
+            flag = INLINE_CODE[head]
+            if flag not in args or args.index(flag) + 1 >= len(args):
+                return False  # an interpreter run on a file: the file is what it really runs
+            code = args[args.index(flag) + 1]
+            # the code is read RAW here: its own quotes would be masked by gesture_in, and a
+            # gesture written inside them (os.system('git commit -m x')) must stay visible
+            if any(re.search(pattern, code) for pattern in GESTURES):
+                return False  # the inline code runs a gesture
+            if head in ("sh", "bash", "zsh") and not transparent_call(code, cwd, depth - 1):
+                return False
+            continue
+        if head in DIR_HEADS:
+            for op in [a for a in tokens[1:] if not a.startswith("-")]:
+                t = journal_guard.resolve(op, assigns)
+                if "$" in t or "`" in t or counts_as_write(t, cwd):
+                    return False  # a folder made inside the project stays a gesture
+            continue
+        try:
+            targets = journal_guard.write_targets("Bash", {"command": piece}, cwd, assigns)
+        except Exception:
+            return False
+        if targets and all(t != "<unknown>" and not counts_as_write(t, cwd) for t in targets):
+            continue  # the piece names every write it makes, and none is inside the project
+        return False  # a piece nothing reads: it could have written anything
+    return True
+
+
 def opaque_call(entry, command, snap):
     """A finished Bash call that nothing framed and nothing else saw (2026-12-08, 0.4.2 lot 12).
 
@@ -718,7 +799,9 @@ def opaque_call(entry, command, snap):
     names no write and carries no journal entry, the folder it ran in belongs to a project that has a
     vault AND holds a git repository (a folder without git has no instantane to miss: it stays a
     silence, as before), and the existing rules do not read the command as read-only.
-    Such a command is opaque: it is noted by its own name, never by a silence.
+    Such a command is opaque: it is noted by its own name, never by a silence -- except a
+    transparent one (transparent_call, 2026-12-10, lot 41): inline code carrying no gesture, or
+    writes the command itself resolves outside the project, is a read, not a gesture.
     A session recorded before the snap_tried marker (2026-12-08, 0.4.6 lot 17) never attempted a
     snapshot: its commands carry no marker and are not opaque -- they stay what they were."""
     if not isinstance(command, str) or not command.strip():
@@ -740,6 +823,11 @@ def opaque_call(entry, command, snap):
         if shell_writes.terminal_writes(command, cwd):
             return False  # the command text already names what it wrote
     except Exception:
+        return False
+    if transparent_call(command, cwd):
+        # 2026-12-10 (lot 41): a command that shows everything it runs (inline code with no
+        # gesture) and whose writes all land outside the project (a scratchpad under a temp
+        # folder) is a read, not a gesture -- the real session paid a journal entry for each.
         return False
     return True
 
@@ -1099,7 +1187,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                 text = gesture
                 target = mcp_target(entry)
                 if target:
-                    pending_extra[gesture_text(text)] = [target.lower()]
+                    pending_extra[gesture_full(text)] = [target.lower()]
         if gesture != "" and (exempt is None or exempt(command, entry) is False):
             # a command that carries a journal entry is judged on the piece that runs the gesture:
             # the entry it carries never names that gesture by itself (2026-12-08)
@@ -1108,7 +1196,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     if gesture_in(piece) != "":
                         text = piece
                         break
-            pending.append(("git", gesture_text(text), minute))
+            pending.append(("git", gesture_full(text), minute))
             if pending_since is None:
                 pending_since = entry.get("ts")
         if gesture == "" and command not in mcp_texts and not is_close_command(command):
@@ -1125,7 +1213,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                 # the call was never framed by its two snapshots -- too slow, too big, the instantane
                 # gone or unreadable -- and nothing else saw what it did: the command is opaque and
                 # is noted by its own name, never by a silence (2026-12-08, 0.4.2 lot 12)
-                pending.append(("git", gesture_text(command), minute))
+                pending.append(("git", gesture_full(command), minute))
                 if pending_since is None:
                     pending_since = entry.get("ts")
         if is_log_call(command):
@@ -1700,7 +1788,7 @@ def _autotest():
     base25 = os.path.realpath(tempfile.mkdtemp(prefix="sealwiki-r1-unknown-"))
     proj25 = os.path.join(base25, "proj")
     os.makedirs(os.path.join(proj25, "vault"))
-    UNKNOWN_CMD = "echo 'unterminated"
+    UNKNOWN_CMD = 'echo x > "$OUT"'  # a target the rule cannot name (0.5)
 
     def before_unknown(ident):
         return dict(before(ident, UNKNOWN_CMD), cwd=proj25)
@@ -1752,6 +1840,35 @@ def _autotest():
     else:
         print("FAIL 27 entry_text quoted field value with spaces: expected " + repr(expected27) + " got " + repr(got27))
         failures += 1
+
+    # Test 28: a finished Bash call that shows everything it runs is not opaque (2026-12-10, lot 41):
+    # inline code carrying no gesture, and a write whose target the command resolves outside the
+    # project (a scratchpad under a temp folder), are not gestures; a script run by its name stays
+    # opaque, and so does a gesture carried by inline code.
+    base28 = os.path.realpath(tempfile.mkdtemp(prefix="sealwiki-r1-transparent-"))
+    proj28 = os.path.join(base28, "proj")
+    os.makedirs(os.path.join(proj28, "vault"))
+    os.makedirs(os.path.join(proj28, ".git"))
+    scratch28 = os.path.join(base28, "scratch")
+
+    def unframed28(ident):
+        return dict(after(ident), cwd=proj28, snap_tried=True)  # no snap_writes: never framed
+
+    got28 = [
+        opaque_call(unframed28("r1"),
+                    'cd %s && python3 -c "import json;print(len(json.load(open(%r))))"' % (proj28, "f.json"), {}),
+        opaque_call(unframed28("r2"),
+                    "cd %s && S=%s; mkdir -p $S; printf 'x' > $S/rouge.md" % (proj28, scratch28), {}),
+        opaque_call(unframed28("r3"), "bash gen.sh", {}),
+        opaque_call(unframed28("r4"), "python3 -c \"import os;os.system('git commit -m x')\"", {}),
+    ]
+    expected28 = [False, False, True, True]
+    if got28 == expected28:
+        print("PASS 28 transparent read and scratchpad write are not opaque: expected " + repr(expected28) + " got " + repr(got28))
+    else:
+        print("FAIL 28 transparent read and scratchpad write are not opaque: expected " + repr(expected28) + " got " + repr(got28))
+        failures += 1
+    shutil.rmtree(base28, ignore_errors=True)
 
     return 0 if failures == 0 else 1
 

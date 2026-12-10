@@ -21,7 +21,7 @@ import close_check
 import requests_record
 import vault_locate
 
-USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] | verify [--project DIR] | --notice | --autotest"
+USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] [--session ID] | verify [--project DIR] | --notice | --autotest"
 
 NOTICE = (
     "NAME      seal_cmd.py - close --seal writes <project>/.sealwiki/manifest.json (log sha, entry count, sha of every raw file, sha of overview.md) and appends one sealed clôture entry naming that manifest; check compares each raw file with the manifest.\n"
@@ -34,6 +34,7 @@ NOTICE = (
     "PITFALLS  2026-12-09 (0.4.8 lot 27) close --seal now appends one \"Demandes de la session\" entry per session holding new user requests (requests_record.py) before the manifest is computed; such an entry settles no gesture and no decision, and its fields are never Session or Renvoi.\n"
     "PITFALLS  2026-12-09 (0.4.8 lot 28) a failure inside requests_record.record never prevents the seal: the recording is attempted, an error is passed over.\n"
     "PITFALLS  2026-12-09 (0.4.8 lot 29) a journal whose END disappeared after a seal (rollback, old copy, sync) still passed every check: the manifest now records log_bytes, the byte length of the log it fingerprints, and check fails with JOURNAL AMPUTÉ (code 9) when the current log no longer starts with those bytes; an old manifest without log_bytes falls back to its entries count.\n"
+    "PITFALLS  2026-12-10 (lot 40) close --seal refused --session and judged every session of the day: a gesture of ANOTHER session blocked the seal and no entry of the current session could settle it; close --seal now takes --session ID and judges exactly the same perimeter as close --check --session ID (same function, same result).\n"
 )
 
 TITLE = "clôture"
@@ -120,11 +121,13 @@ def _last_entry_manifest(project):
     return None
 
 
-def seal(project):
-    """Seal the closing of project with a manifest. Return (code, lines)."""
+def seal(project, session=None):
+    """Seal the closing of project with a manifest. Return (code, lines).
+    2026-12-10 (lot 40): with a session, seal judges exactly the same perimeter as
+    close --check --session (close_scope.strict_check(project, session))."""
     project = os.path.abspath(project)
     import close_scope
-    code, lignes = close_scope.strict_check(project)  # same full check as close --check (2026-12-03)
+    code, lignes = close_scope.strict_check(project, session)  # same full check as close --check (2026-12-03)
     if code != 0:
         return (6, lignes + ["SCEAU REFUSÉ : clôture non faite"])
     # 2026-12-09 (0.4.8 lot 27) : every user request of the project's sessions reaches the
@@ -355,16 +358,23 @@ def main(argv=None):
     cmd = argv[0]
     rest = argv[1:]
     project = os.path.abspath(os.getcwd())
+    session = None
     i = 0
     while i < len(rest):
         if rest[i] == "--project" and i + 1 < len(rest):
             project = os.path.abspath(rest[i + 1])
             i += 2
+        elif rest[i] == "--session" and i + 1 < len(rest):
+            session = rest[i + 1]
+            i += 2
         else:
             sys.stderr.write(USAGE_MSG + "\n")
             return 2
+    if cmd == "verify" and session is not None:
+        sys.stderr.write(USAGE_MSG + "\n")  # verify has no session: it checks the whole manifest
+        return 2
     if cmd == "seal":
-        code, lines = seal(project)
+        code, lines = seal(project, session)
     else:
         code, lines = verify_manifest(project)
     print("\n".join(lines))

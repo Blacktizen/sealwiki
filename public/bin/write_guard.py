@@ -154,29 +154,6 @@ def main() -> int:
     command = None
     if tool_name == "Bash":
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
-        try:
-            journal_guard.check_segment_cap(command)
-        except journal_guard.TooManySegments as e:
-            reason = f"sealwiki: refused: {e}"
-            print(json.dumps({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason
-                }
-            }))
-            return 0
-        except Exception as e:
-            reason = f"sealwiki: write guard error: {e}"
-            print(json.dumps({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason
-                }
-            }))
-            return 0
-
         # P5: git-only commands are never blocked
         if command and is_git_only(command):
             return 0

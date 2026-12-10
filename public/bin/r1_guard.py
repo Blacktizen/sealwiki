@@ -235,8 +235,20 @@ def exempt(command, entry):
         return False
 
 
-def reason(missing):
-    return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault <project vault> --title T --field Decision=D, then finish."
+def reason(missing, folder=""):
+    # 2026-12-10 (lot 43): the message names the REAL vault of the project (vault_locate.resolve,
+    # the same path the close uses); "<project vault>" stays only when no vault is found. It also
+    # says the entry is always allowed: at the bac (scenario vaultext, 10/12) the vault sat outside
+    # the folder, the user had forbidden writing outside it, and Claude refused the entry — lost gesture.
+    vault = ""
+    if folder:
+        try:
+            import vault_locate
+            _root, vault = vault_locate.resolve(folder)
+        except Exception:
+            vault = ""
+    return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(
+        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, then finish. The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
 
 
 def has_vault(folder):
@@ -458,13 +470,13 @@ def run_hook(text):
     if payload.get("stop_hook_active"):
         os.makedirs(session_log.sessions_root(), exist_ok=True)
         stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-        line = stamp + " " + session + " " + reason(missing) + "\n"
+        line = stamp + " " + session + " " + reason(missing, payload.get("cwd") or "") + "\n"
         target = os.path.join(session_log.sessions_root(), "r1-missing.log")
         with open(target, "a") as handle:
             handle.write(line)
         persist_missing(payload, entries, session, missing)
         return ""
-    text = reason(missing)
+    text = reason(missing, payload.get("cwd") or "")
     folders = [payload.get("cwd") or ""] + gesture_folders(entries)
     if not any(has_vault(folder) for folder in folders if folder):
         text += " No project vault here: attach this folder to a project first (rattacher : python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "vault_new.py") + " --root <folder> --name <name>, or a .memoire file naming the vault)."

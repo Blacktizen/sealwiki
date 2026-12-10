@@ -5,13 +5,15 @@
 **A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.4.8-blue)
+![version](https://img.shields.io/badge/version-0.5.0-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![network](https://img.shields.io/badge/network-none-brightgreen)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero network · zero AI calls
+
+0.5 is lighter: 26 763 → 18 250 lines, 14 modules removed, same memory bench (196/196).
 
 [Quick start](#-quick-start) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [How it keeps memory complete](#-how-it-keeps-your-memory-complete) · [Report a problem](#-young-and-improving-with-every-release) · [Français](#-en-français)
 
@@ -20,8 +22,8 @@ Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero netw
 <p align="center"><img src="docs/demo.svg" alt="sealwiki demo: start banner, R1 blocks a commit without a journal entry, a tampered journal is detected" width="860"></p>
 
 > [!IMPORTANT]
-> The vault is only updated at the close (*clôture*). Before leaving, say **"close the session"**,
-> or run `sealwiki.py close --check`, then `sealwiki.py close --seal`.
+> **One thing to remember: say "close" before you leave.** The close saves the session into the project's
+> memory. Any language works ("close", "clôture", "cierra", "schließen"…), or type `/sealwiki:close`.
 
 ---
 
@@ -44,7 +46,11 @@ Inside Claude Code:
 /plugin install sealwiki@sealwiki
 ```
 
-Restart the session. That's it. Open a project folder: sealwiki asks once whether it is a new or an existing project and creates its `vault/`. Before leaving, say **"close the session"** or type **`/sealwiki:close`**.
+Restart Claude Code. That's it.
+
+1. **Open any project folder.** No memory yet? Say it is a new project and sealwiki builds its `vault/` for you (otherwise it asks you once, in plain words).
+2. **Work as usual.** Every change and every decision goes into the project's journal.
+3. **Say "close" before leaving.** The session is saved and sealed. Tomorrow, Claude starts where you stopped.
 
 Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line per component, with the exact fix for every FAIL.
 
@@ -53,12 +59,10 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 
 ## 👀 What you see
 
-At the start of every session, three short lines tell you where your memory is and what to do:
+At the start of every session, one line tells you it is on, where your memory is, and what to do:
 
 ```
-🟢 sealwiki is on and keeps this project's memory (vault ~/code/my-app/vault): the vault is only updated at the close, run it before leaving.
-⚠️ Before leaving: say “close the session” or type /sealwiki:close (close --check then close --seal; status: /sealwiki:doctor).
-Unplug: claude plugin disable sealwiki@sealwiki
+🦭 sealwiki 0.5.0 · on — project memory: ~/code/my-app/vault · say “close” to save the session
 ```
 
 🟢 everything is plugged in · 🟠 something needs fixing, followed by one 🔴 line per problem with its fix.
@@ -87,6 +91,30 @@ vault/
 | Dependencies / network  | services, packages                         | **none**                                      |
 
 Use sealwiki when the memory must be **reliable**: decisions you will be held to, long projects, several sessions or several assistants on the same code.
+
+## 📊 Measured against the others
+
+Same scripted project played by the same agent (Claude Code on a local model): 8 separate sessions, 15 facts
+of which 3 change along the way (port, database, delivery date), then 10 questions in a fresh session —
+current values, the order of two decisions, and one trap with no answer. Question types borrowed from
+LongMemEval (recall, knowledge update, temporal order, abstention); this is **not** a LongMemEval run.
+
+| Memory | Score | Time | Install |
+|---|---|---|---|
+| **sealwiki 0.4.9** | **10/10** | 324 s | plugin, Python stdlib only |
+| basic-memory 1.1.0 | 10/10 | 722 s | 465 MB of Python packages + `uv` + MCP server |
+| claude-mem 17.3.2 ¹ | 9/10 | 321 s | node + bun + background worker + AI summariser |
+| CLAUDE.md written at each close | 9/10 | 284 s | nothing |
+| Claude Code alone (built-in memory) | 9/10 | 259 s | nothing |
+
+¹ Run isolated with its summariser forced to a free model; it did not start, so claude-mem ran without its main
+feature. Sessions, questions and grader: [`bench/compare/`](bench/compare) · 10 Dec 2026 · one run each, small sample: read it as a sign,
+not a ranking.
+
+**Blind exam, harder:** 8 sessions where one key reason was only *said*, never written in any file (why not
+SQLite). An outside model (GPT) graded three anonymous answer sheets with its own scale: **sealwiki 9.5/10 — the
+only one to recall the spoken reason**; CLAUDE.md at each close 9.5/10 (partial on it); Claude Code alone 8.5/10
+("I don't know"). Files: [`bench/compare/`](bench/compare).
 
 ## 🛡️ How it keeps your memory complete
 
@@ -150,7 +178,7 @@ sealwiki est une mémoire de projet pour Claude Code, en Markdown + Git : un jou
 
 **Installer** (dans Claude Code) : `/plugin marketplace add Blacktizen/sealwiki`, puis `/plugin install sealwiki@sealwiki`, puis redémarrer la session.
 
-**À savoir** : le vault ne se met à jour qu'à la clôture. Avant de partir, dites « clos la session » ou tapez `/sealwiki:close` (état : `/sealwiki:doctor`). Les messages sont en français sur un système français (`SEALWIKI_LANG=fr` pour l'imposer). Le bandeau du démarrage le rappelle : 🟢 tout est branché, 🟠 quelque chose à corriger (une ligne 🔴 par problème, avec la correction).
+**À retenir** : dites « clôture » avant de partir (toute langue marche) : la session est enregistrée dans la mémoire du projet. Ou tapez `/sealwiki:close` (état : `/sealwiki:doctor`). Les messages sont en français sur un système français (`SEALWIKI_LANG=fr` pour l'imposer). Le bandeau du démarrage le rappelle : 🟢 tout est branché, 🟠 quelque chose à corriger (une ligne 🔴 par problème, avec la correction).
 
 **La première ligne** du démarrage dit que sealwiki est branché et où est le vault.
 
