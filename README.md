@@ -13,6 +13,8 @@
 
 Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero network · zero AI calls
 
+0.5 is lighter: 26 763 → 18 250 lines, 14 modules removed, same memory bench (196/196).
+
 [Quick start](#-quick-start) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [How it keeps memory complete](#-how-it-keeps-your-memory-complete) · [Report a problem](#-young-and-improving-with-every-release) · [Français](#-en-français)
 
 </div>
