@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.9 — 2026-12-10
+- Plain welcome: the start line reads "sealwiki 0.4.9 · on — project memory: <vault> · say “close” to save the session"; the close is recognised in any language.
+- A folder without memory gets its vault without a question when the request already says it is a new project; otherwise one plain question.
+- The resume lists every decision title (newest first, up to 40), not only the latest entries, and tells the assistant to search the log before saying it does not know. Found by a comparison bench: the client named in entry 2 was "unknown" the next day.
+- No catch-up when nothing is missing: a session whose gestures all have their entry no longer blocks the next start.
+- `bench/compare/`: the long-history comparison (8 sessions, 10 questions) and its results.
+
 ## 0.4.8 — 2026-12-09
 - The close command (`sealwiki.py close`, `verrou.py close`) never counts itself as a gesture, whatever its path.
 - A session's gaps are settled only by a `Renvoi` (or `Session`) field holding its full id; a prefix or a mention elsewhere no longer settles them.
