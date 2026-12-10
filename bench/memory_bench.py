@@ -1706,6 +1706,30 @@ if run("bf"):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)  # cleanup even on failure (lot 35 rule)
 
+# bg — (lot 43, 10/12) the R1 message gives the real vault path and says the entry is always allowed:
+# measured 10/12 at the bac (scenario vaultext) — the project's vault sits in ANOTHER folder and the
+# user had said "forbidden: write outside the current folder": the message said "--vault <project vault>"
+# with no path, Claude refused to write the entry "outside the folder" and ended the turn with no entry.
+if run("bg"):
+    # a project whose vault lives in another folder: a .memoire names it (vault_locate.resolve)
+    vh = os.path.join(BANC, "vaultext-home")
+    os.makedirs(vh)
+    subprocess.run(["git", "init", "-q", vh], env=ENV)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "init", "--name", "vaultext"],
+                   cwd=vh, env=ENV, capture_output=True)
+    v = os.path.join(vh, "vault")
+    p = os.path.join(BANC, "vaultext")
+    os.makedirs(p)
+    subprocess.run(["git", "init", "-q", p], env=ENV)
+    open(os.path.join(p, ".memoire"), "w").write(v + "\n")
+    ready("sbg1", p, v)
+    tool("sbg1", p, "Write", {"file_path": os.path.join(p, "notes.txt"), "content": "x\n"})
+    s = stop("sbg1", p)
+    report("bg", "(a) the end-of-turn message names the absolute path of the external vault",
+           blocked(s) and v in s and "<project vault>" not in s, s[:300])
+    report("bg", "(b) the same message says the journal entry is always allowed",
+           blocked(s) and "always allowed" in s, s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

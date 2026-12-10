@@ -38,6 +38,8 @@ TABLE = {
     ", puis la même commande avec close --seal": ", then the same command with close --seal",
     # 2026-12-10 (lot 40) : le message de cloture cite la forme avec --session.
     " --session ID (ID : la session qu'on cl\\u00f4ture)": " --session ID (ID: the session being closed)",
+    # 2026-12-10 (lot 43) : le message R1 dit que l'entree de journal est la memoire du projet, toujours permise.
+    "l'entr\\u00e9e de journal est la m\\u00e9moire de ce projet : elle est toujours permise, m\\u00eame quand le vault est hors du dossier ou qu'\\u00e9crire ailleurs est interdit.": "The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden.",
     "Débrancher : claude plugin disable sealwiki@sealwiki": "Unplug: claude plugin disable sealwiki@sealwiki",
     "(réactiver : claude plugin enable sealwiki@sealwiki).": "(plug back: claude plugin enable sealwiki@sealwiki).",
     "Branché : R1 (une entrée de journal par geste), journal scellé, reprise au démarrage, ": "On: R1 (one journal entry per gesture), sealed journal, resume at start, ",
