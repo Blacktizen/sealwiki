@@ -159,24 +159,35 @@ def _command_starts(masked):
     return starts
 
 
-def _resolve(text):
+def _prepare(text):
+    """(mask, heredoc spans, single-quote spans, depth_after, conditional starts) of a command
+    text; None at the least doubt: unterminated quotes, unreadable heredoc, eval/source, dot."""
     masked, closed = quote_mask.scan(text)
     if not closed:
-        return text
+        return None
     # a heredoc body is data; an unreadable one is the least doubt.
     regions_q = shell_vars.heredoc_regions(text)
     if regions_q is None:
-        return text
+        return None
     masked = shell_vars.blank_quoted_bodies(masked, regions_q)
     text_q = shell_vars.blank_quoted_bodies(text, regions_q)
     # a command that may re-read its own text: nothing is resolved at all
     if EVAL_SOURCE_RE.search(text_q) is not None:
-        return text
+        return None
     if DOT_HEAD_RE.search(masked) is not None:
-        return text
-
+        return None
     regions = [(a, b) for a, b, _q in regions_q]
     quotes = _single_quote_spans(text)
+    depth = _depth_after(masked)
+    conditional = _conditional_starts(masked)
+    return masked, regions, quotes, depth, conditional
+
+
+def _resolve(text):
+    prepared = _prepare(text)
+    if prepared is None:
+        return text
+    masked, regions, quotes, depth, conditional = prepared
 
     def in_body(i):
         for a, b in regions:
@@ -189,9 +200,6 @@ def _resolve(text):
             if a <= i < b:
                 return True
         return False
-
-    depth = _depth_after(masked)
-    conditional = _conditional_starts(masked)
 
     # the plain top-level assignments, alone on their simple command
     candidates = []
@@ -275,6 +283,155 @@ def resolve(text):
         return text
 
 
+# 2026-12-11 (lot 45): for the RECOGNITION of a sealwiki command only. A variable assigned in
+# the same command, whose value ($(...), backticks, quotes included) carries a path to
+# sealwiki.py, journal_add.py or verrou.py, is worth that path: "S=$(ls .../sealwiki.py ...);
+# python3 \"$S\" close --check" is the closing it really runs. The first such path in the value
+# is taken. Same guards as resolve(): one binding at the top level, uses only as $NAME/${NAME}
+# after the binding, never in a heredoc body or single quotes. A value without a sealwiki script
+# path is never touched -- a real write through a computed variable stays a write.
+SCRIPT_VALUE_RE = re.compile(r"[A-Za-z0-9_./+,:@%~\-]*(?:sealwiki|journal_add|journal-ajout|verrou)\.py")
+ASSIGN_NAME_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
+
+
+def _value_span(text, i):
+    """Index just after the value of an assignment whose '=' ends at i: $( ... ) balanced,
+    a backtick / double / single quoted span, or a plain literal; None at the least doubt."""
+    n = len(text)
+    if i >= n:
+        return None
+    if text.startswith("$(", i):
+        j = i + 2
+        depth = 1
+        while j < n:
+            c = text[j]
+            if c == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if c == "'":
+                k = text.find("'", j + 1)
+                if k == -1:
+                    return None
+                j = k + 1
+                continue
+            if c == '"':
+                k = quote_mask.region_end(text, j + 1, "dquote")
+                if k == -1:
+                    return None
+                j = k
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    return j + 1
+            j += 1
+        return None
+    if text[i] == '"' or text[i] == "`":
+        # region_end wants the index just after the opening character
+        k = quote_mask.region_end(text, i + 1, "dquote" if text[i] == '"' else "tick")
+        return None if k == -1 else k
+    if text[i] == "'":
+        k = text.find("'", i + 1)
+        return None if k == -1 else k + 1
+    m = VALUE_RE.match(text, i)
+    return None if m is None else m.end()
+
+
+def _resolve_scripts(text):
+    prepared = _prepare(text)
+    if prepared is None:
+        return text
+    masked, regions, quotes, depth, conditional = prepared
+
+    def in_body(i):
+        for a, b in regions:
+            if a <= i < b:
+                return True
+        return False
+
+    def in_single(i):
+        for a, b in quotes:
+            if a <= i < b:
+                return True
+        return False
+
+    # every top-level assignment, alone on its simple command (or an env prefix before it);
+    # the name keeps its script path only when it is bound exactly once in the whole command
+    assigns = {}
+    for s in _command_starts(masked):
+        m = ASSIGN_NAME_RE.match(masked, s)
+        if m is None:
+            continue
+        if s > 0 and depth[s - 1] != 0:
+            continue  # inside a subshell or a loop: not this command's binding
+        if in_body(m.start(1)):
+            continue  # an assignment written in a heredoc body is never one
+        if s in conditional:
+            continue  # after && or || the assignment may never run
+        e = _value_span(text, m.end())
+        if e is None:
+            continue
+        if ALONE_RE.match(masked, e) is None and not masked[e:e + 1] in (" ", "\t"):
+            continue  # the value is not alone on its command
+        found = SCRIPT_VALUE_RE.search(text[m.end():e])
+        assigns.setdefault(m.group(1), []).append(
+            (found.group(0) if found else None, m.start(1), e))
+
+    replacements = []
+    for name, entries in assigns.items():
+        if len(entries) != 1 or entries[0][0] is None:
+            continue  # two bindings, or a value with no sealwiki script path
+        path, a_start, a_end = entries[0]
+        token = re.compile(r"(?<![\w])" + re.escape(name) + r"(?![\w])")
+        usages = []
+        blocked = False
+        for m in token.finditer(text):
+            p = m.start()
+            if a_start <= p < a_end:
+                continue  # the binding itself, value included
+            if in_body(p) or in_single(p):
+                blocked = True  # data of a body, or never expanded by the shell
+                break
+            before = text[p - 1] if p > 0 else ""
+            if before == "$":
+                span = (p - 1, m.end())
+            elif text[p - 2:p] == "${" and text[m.end():m.end() + 1] == "}":
+                span = (p - 2, m.end() + 1)
+            else:
+                span = None
+            if span is not None:
+                if p < a_end:
+                    blocked = True  # a use before the binding
+                    break
+                usages.append(span)
+            else:
+                blocked = True  # any other occurrence of the name
+                break
+        if blocked:
+            continue
+        for start_u, end_u in usages:
+            replacements.append((start_u, end_u, path))
+
+    replacements.sort(key=lambda r: r[0], reverse=True)
+    for start_u, end_u, value in replacements:
+        text = text[:start_u] + value + text[end_u:]
+    return text
+
+
+def resolve_scripts(text):
+    """(lot 45) Replace $NAME and ${NAME} by the sealwiki script path carried by NAME's
+    single assignment in the same command; at the least doubt, or on any internal error,
+    the command is returned unchanged."""
+    try:
+        if not isinstance(text, str):
+            return text
+        return _resolve_scripts(text)
+    except Exception:
+        return text
+
+
 def _autotest():
     fixtures = [
         ("S=/tmp/x; cp /tmp/a $S/g", "S=/tmp/x; cp /tmp/a /tmp/x/g"),
@@ -320,6 +477,36 @@ def _autotest():
         else:
             print("FAIL fixture {}: expected={} got={} code={}".format(
                 idx, repr(expected), repr(got), proc.returncode))
+            all_pass = False
+    # lot 45: resolve_scripts works on the text it is given (recognition only)
+    script_fixtures = [
+        ('S=$(ls /a/b/sealwiki.py 2>/dev/null || echo ~/x/sealwiki.py); python3 "$S" close --check 2>&1 | tail -15; git status --short',
+         'S=$(ls /a/b/sealwiki.py 2>/dev/null || echo ~/x/sealwiki.py); python3 "/a/b/sealwiki.py" close --check 2>&1 | tail -15; git status --short'),
+        ('B=$(echo /a/public/bin/journal_add.py); python3 "$B" --vault v --title t',
+         'B=$(echo /a/public/bin/journal_add.py); python3 "/a/public/bin/journal_add.py" --vault v --title t'),
+        ('S=`echo /a/verrou.py`; python3 $S close --check',
+         'S=`echo /a/verrou.py`; python3 /a/verrou.py close --check'),
+        ('S="$(echo /a/sealwiki.py)"; python3 ${S} close',
+         'S="$(echo /a/sealwiki.py)"; python3 /a/sealwiki.py close'),
+        # a value with no sealwiki script path is never touched: a real write stays a write
+        ('F=$(echo /p/vrai.txt); echo x > "$F"',
+         'F=$(echo /p/vrai.txt); echo x > "$F"'),
+        # two bindings: the value is not known
+        ('S=$(echo /a/sealwiki.py); S=/b; python3 "$S" close',
+         'S=$(echo /a/sealwiki.py); S=/b; python3 "$S" close'),
+        # a use inside single quotes is never expanded by the shell
+        ('S=$(echo /a/sealwiki.py); echo \'$S\'',
+         'S=$(echo /a/sealwiki.py); echo \'$S\''),
+        # an unbalanced $( is the least doubt
+        ('S=$(ls /a/sealwiki.py; python3 "$S" close',
+         'S=$(ls /a/sealwiki.py; python3 "$S" close'),
+    ]
+    for idx, (fixture, expected) in enumerate(script_fixtures, 1):
+        got = resolve_scripts(fixture)
+        if got == expected:
+            print("PASS script {}: expected={} got={}".format(idx, repr(expected), repr(got)))
+        else:
+            print("FAIL script {}: expected={} got={}".format(idx, repr(expected), repr(got)))
             all_pass = False
     return 0 if all_pass else 1
 

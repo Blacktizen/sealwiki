@@ -186,8 +186,11 @@ def is_log_call(command):
     # 2026-12-10 (lot 44): the variables assigned in the same command are replaced by their
     # value before the call is judged: "J=.../journal_add.py; python3 $J --vault v" is the
     # journal call it really runs. A name not assigned in the command stays as it was.
+    # 2026-12-11 (lot 45): a COMPUTED value counts too: "B=$(echo .../public/bin/journal_add.py);
+    # python3 "$B" --vault v" is the journal call it really runs (safe_vars.resolve_scripts).
     import safe_vars
-    return bool(LOG_CALL.search(effective_command(safe_vars.resolve(command))))
+    command = safe_vars.resolve_scripts(safe_vars.resolve(command))
+    return bool(LOG_CALL.search(effective_command(command)))
 
 
 # 2026-12-09 (0.4.8 lot 20): the closing command never counts as a gesture, whatever folder it was
@@ -247,8 +250,11 @@ def is_close_command(command, depth=3):
     # 2026-12-10 (lot 44): "S=.../sealwiki.py; python3 $S close --check" is the closing too --
     # the variables assigned in the same command are replaced by their value before the segment
     # is judged (safe_vars.resolve). A name not assigned in the command stays as it was.
+    # 2026-12-11 (lot 45): a COMPUTED value counts too: "S=$(ls .../sealwiki.py ...); python3
+    # \"$S\" close --check | tail -15; git status --short" is the closing it really runs
+    # (safe_vars.resolve_scripts); the rest of the command is a read.
     import safe_vars
-    command = safe_vars.resolve(command)
+    command = safe_vars.resolve_scripts(safe_vars.resolve(command))
     if _close_segment(command):
         return True
     if depth <= 0:

@@ -1760,6 +1760,38 @@ if run("bh"):
     report("bh", "(c) F=p/vrai.txt; echo x > $F without entry is still listed",
            c != 0 and "vrai.txt" in o, "code=" + str(c) + " " + o[:300])
 
+# bi — (lot 45, 11/12) a sealwiki call run through a COMPUTED variable is not a gesture: measured
+# 10/12 on a virgin Claude closing its session — S=$(ls <path>/sealwiki.py 2>/dev/null || echo
+# ~/x/sealwiki.py); python3 "$S" close --check ... | tail -15; git status --short counted as a
+# gesture to journalize, so the closing did not pass on the first try. A variable assigned in the
+# same command, whose value ($(...), backticks, quotes included) carries a path to sealwiki.py,
+# journal_add.py or verrou.py, is worth that path for the recognition; the rest of the command
+# (ls, tail, git status) is a read. A real write through a computed variable stays a gesture.
+if run("bi"):
+    p, v = mkproj("computedvar")
+    ready("sbi", p, v)
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    # (a) close --check run through a computed $S lists nothing
+    tool("sbi", p, "Bash", {"command": 'S=$(ls %s 2>/dev/null || echo ~/x/sealwiki.py); python3 "$S" close --check --project %s --session sbi 2>&1 | tail -15; git status --short'
+                            % (os.path.join(BIN, "sealwiki.py"), p)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbi")
+    report("bi", "(a) close --check run through a computed $S lists nothing",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (b) journal_add and close chained through $B and $P are not a gesture
+    tool("sbi", p, "Bash", {"command": "B=%s; P=%s; python3 $B/journal_add.py --vault $P/vault --title t --field Decision=d && python3 $B/sealwiki.py close --check --project $P"
+                            % (BIN, p)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbi")
+    report("bi", "(b) journal_add and close chained through $B and $P are not a gesture",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (c) a real write through a computed $F, no entry: still a gesture, vrai.txt stays owed
+    tool("sbi", p, "Bash", {"command": 'F=$(echo %s/vrai.txt); echo x > "$F"' % p})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbi")
+    report("bi", "(c) F=$(echo p/vrai.txt); echo x > \"$F\" without entry is still owed",
+           c != 0 and "write:" in o and os.path.exists(os.path.join(p, "vrai.txt")),
+           "code=" + str(c) + " " + o[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
