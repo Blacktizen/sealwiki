@@ -1886,6 +1886,109 @@ if run("bk"):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)  # cleanup even on failure (lot 35 rule)
 
+# bl — what a background task writes is not put on the next call (2026-12-11, lot 49):
+# while a background task is OPEN for a later call of the session (its backgroundOutputPath is
+# missing, holds no "[exited with code " line yet, or was last modified at or after the call's ts),
+# the snap_writes of that call that its command does not name itself belong to the task, not to
+# the call. What the command names stays its own. The launch stays a gesture named by its command.
+if run("bl"):
+    p, v = mkproj("bgtask")
+    open(os.path.join(p, "gen.sh"), "w").write("echo made > out/r1.txt\n")
+    sys.path.insert(0, BIN)
+    import datetime
+    import session_event
+    import session_log
+    saved = {k: os.environ.get(k) for k in ("SEALWIKI_HOME", "SEALWIKI_SESSIONS", "SEALWIKI_ANCHORS")}
+    os.environ["SEALWIKI_HOME"] = ENV["SEALWIKI_HOME"]
+    os.environ.pop("SEALWIKI_SESSIONS", None)
+    os.environ.pop("SEALWIKI_ANCHORS", None)
+    try:
+        t0 = datetime.datetime.now().astimezone()
+
+        def iso(dt):
+            return dt.isoformat(timespec="seconds")
+
+        def bl_call(session, call_id, command, ts, response=None, snap=None):
+            """One Bash call written straight into the session log: the two lines, with the
+            response the real Claude Code sends for a background launch, and the snap_writes
+            the two instantanes recorded around the call."""
+            base = {"session_id": session, "cwd": p, "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash", "tool_use_id": call_id, "tool_input": {"command": command}}
+            before = session_event.build(base, ts, v, [])
+            before["snap_tried"] = True  # the real hook marks both lines of a Bash call
+            session_log.append(session, before)
+            after = dict(base, hook_event_name="PostToolUse",
+                         tool_response=response or {"stdout": "", "stderr": "", "exit": 0})
+            entry = session_event.build(after, ts, v, [])
+            entry["snap_tried"] = True
+            if snap is not None:
+                entry["snap_writes"] = snap
+            session_log.append(session, entry)
+
+        out1 = os.path.join(BANC, "t1.output")
+        bg_resp = {"stdout": "", "stderr": "", "exit": 0,
+                   "backgroundTaskId": "t1", "backgroundOutputPath": out1}
+        t1 = iso(t0)
+        t2 = iso(t0 + datetime.timedelta(minutes=1))
+        r1path = os.path.join(p, "out", "r1.txt")
+
+        # (a) the task is open (no "[exited with code " line yet): git status, framed by two
+        # snapshots that saw r1.txt, is not blamed for it; the entry naming gen.sh settles the launch
+        open(out1, "w").write("en cours\n")
+        ready("sbl1", p, v)
+        bl_call("sbl1", "bg1a", "bash gen.sh", t1, response=bg_resp)
+        cmd_a = jadd(v, "lancement gen.sh", "Decision=lancement bash gen.sh solde")
+        subprocess.run(cmd_a, shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+        bl_call("sbl1", "jra", cmd_a, iso(t0 + datetime.timedelta(seconds=30)))
+        bl_call("sbl1", "bg2a", "git status", t2, snap=[r1path])
+        c, o = sw("close", "--check", "--project", p, "--session", "sbl1")
+        report("bl", "(a) r1.txt seen by git status while the task is open is not put on the call",
+               "r1.txt" not in o, "code=" + str(c) + " " + o[:300])
+
+        # (b) the task finished one hour BEFORE the call's ts ("[exited with code 0]" line, old mtime):
+        # r1.txt is still the call's own write
+        open(out1, "w").write("en cours\n[exited with code 0]\n")
+        done = (t0 + datetime.timedelta(minutes=1)).timestamp() - 3600
+        os.utime(out1, (done, done))
+        ready("sbl2", p, v)
+        bl_call("sbl2", "bg1b", "bash gen.sh", t1, response=bg_resp)
+        cmd_b = jadd(v, "lancement gen.sh bis", "Decision=lancement bash gen.sh solde")
+        subprocess.run(cmd_b, shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+        bl_call("sbl2", "jrb", cmd_b, iso(t0 + datetime.timedelta(seconds=30)))
+        bl_call("sbl2", "bg2b", "git status", t2, snap=[r1path])
+        c, o = sw("close", "--check", "--project", p, "--session", "sbl2")
+        report("bl", "(b) r1.txt is still listed when the task ended an hour before the call",
+               c != 0 and "r1.txt" in o, "code=" + str(c) + " " + o[:300])
+
+        # (c) the task is open again: the write the command names (own.txt) stays its own,
+        # r1.txt seen by the same snapshots is rendered to the task
+        open(out1, "w").write("en cours\n")
+        ready("sbl3", p, v)
+        bl_call("sbl3", "bg1c", "bash gen.sh", t1, response=bg_resp)
+        cmd_c = jadd(v, "lancement gen.sh ter", "Decision=lancement bash gen.sh solde")
+        subprocess.run(cmd_c, shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+        bl_call("sbl3", "jrc", cmd_c, iso(t0 + datetime.timedelta(seconds=30)))
+        bl_call("sbl3", "bg2c", "echo x > out/own.txt", t2,
+                snap=[os.path.join(p, "out", "own.txt"), r1path])
+        c, o = sw("close", "--check", "--project", p, "--session", "sbl3")
+        report("bl", "(c) own.txt stays the call's write, r1.txt is rendered to the open task",
+               c != 0 and "own.txt" in o and "r1.txt" not in o, "code=" + str(c) + " " + o[:300])
+
+        # (d) no entry naming gen.sh: the launch itself stays a gesture, named by its command
+        open(out1, "w").write("en cours\n")
+        ready("sbl4", p, v)
+        bl_call("sbl4", "bg1d", "bash gen.sh", t1, response=bg_resp)
+        bl_call("sbl4", "bg2d", "git status", t2, snap=[r1path])
+        c, o = sw("close", "--check", "--project", p, "--session", "sbl4")
+        report("bl", "(d) without an entry naming gen.sh, the launch bash gen.sh is still listed",
+               c != 0 and "gen.sh" in o, "code=" + str(c) + " " + o[:300])
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

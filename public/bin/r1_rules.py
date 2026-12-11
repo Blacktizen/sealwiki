@@ -666,12 +666,108 @@ def write_display(path):
     return name
 
 
+# 2026-12-11 (lot 49): the line Claude Code writes at the end of a background task's output file.
+BACKGROUND_EXIT_MARK = "[exited with code "
+
+
+def _ts_epoch(ts):
+    try:
+        import datetime
+        return datetime.datetime.fromisoformat(str(ts)).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def background_tasks(entries):
+    """[(tool_use_id, backgroundOutputPath, ts)]: the Bash calls this session launched in the
+    background (2026-12-11, lot 49). The tool_after line's response carries backgroundTaskId and
+    backgroundOutputPath, exactly as real Claude Code sends them for a run_in_background call."""
+    found = []
+    for entry in entries:
+        if entry.get("event") != "tool_after":
+            continue
+        response = entry.get("response")
+        if not isinstance(response, str) or "backgroundOutputPath" not in response:
+            continue
+        try:
+            payload = json.loads(response)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        path = payload.get("backgroundOutputPath")
+        call_id = entry.get("id")
+        if isinstance(path, str) and path and call_id:
+            found.append((call_id, path, entry.get("ts", "")))
+    return found
+
+
+def task_open(path, ts):
+    """True while a background task is still OPEN for a call at time ts (2026-12-11, lot 49):
+    its output file is missing, holds no "[exited with code " line yet, or was last modified at
+    or after ts (the task finished during or after the call, so its writes could be in the call's
+    snapshots)."""
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return True
+    try:
+        with open(path, "r", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return True
+    if BACKGROUND_EXIT_MARK not in text:
+        return True
+    epoch = _ts_epoch(ts)
+    return epoch is None or mtime >= epoch
+
+
+def task_open_for(path, launch_ts, ts):
+    """True when the task launched at launch_ts is open for a call at ts (2026-12-11, lot 49):
+    a task launched AFTER the call is not this call's concern."""
+    e_launch, e_call = _ts_epoch(launch_ts), _ts_epoch(ts)
+    if e_launch is not None and e_call is not None and e_launch > e_call:
+        return False
+    return task_open(path, ts)
+
+
+def _named_by_command(command, path, cwd):
+    """True when a command names this write itself: a redirection or a target the command text
+    resolves (shell_writes.terminal_writes), or the path -- absolute or relative to cwd -- carried
+    as an argument (2026-12-11, lot 49)."""
+    if not isinstance(command, str) or not command:
+        return False
+    try:
+        import shell_writes
+        if path in shell_writes.terminal_writes(command, cwd):
+            return True
+    except Exception:
+        pass
+    if path in command:
+        return True
+    try:
+        rel = os.path.relpath(path, cwd) if cwd else path
+    except ValueError:
+        rel = ""
+    return bool(rel) and rel in command
+
+
 def snapshot_writes(entries):
     """{tool_use_id: [absolute paths]}: what the two snapshots of each finished Bash call found
     (session_log + snap_writes, 2026-12-08, 0.4.2 lot 3). Only paths R1 counts as writes are kept.
     A call whose snapshots ran and saw no change keeps an EMPTY list here: membership in the dict
     says the call was framed, which is what tells an unknown target apart from a write
-    (2026-12-08, 0.4.2 lot 4)."""
+    (2026-12-08, 0.4.2 lot 4).
+    2026-12-11 (lot 49): while a background task of the session is OPEN for a call, the paths its
+    snapshots saw that the command does not name itself are RENDERED TO THE TASK: they are not
+    this call's writes (the real session: a background gen.sh wrote runc-p051-dist/setup.txt and
+    every short call framed around it was blamed for those files). What the command names stays
+    its own. The launch itself stays a gesture, judged by its command (opaque_call, bg_launch)."""
+    commands = {}
+    for entry, command in executed_commands(entries):
+        if entry.get("id"):
+            commands[entry.get("id")] = command
+    tasks = background_tasks(entries)
     found = {}
     for entry in entries:
         if entry.get("event") != "tool_after":
@@ -682,6 +778,12 @@ def snapshot_writes(entries):
             continue
         kept = [path for path in paths
                 if isinstance(path, str) and path and counts_as_write(path, entry.get("cwd", ""))]
+        if kept and tasks:
+            ts = entry.get("ts", "")
+            if any(task_open_for(path, launch_ts, ts) for _tid, path, launch_ts in tasks):
+                command = commands.get(call_id, "")
+                cwd = entry.get("cwd", "")
+                kept = [path for path in kept if _named_by_command(command, path, cwd)]
         found[call_id] = kept
     return found
 
@@ -848,7 +950,7 @@ def transparent_call(command, cwd, depth=3):
     return True
 
 
-def opaque_call(entry, command, snap):
+def opaque_call(entry, command, snap, bg_launch=False):
     """A finished Bash call that nothing framed and nothing else saw (2026-12-08, 0.4.2 lot 12).
 
     True when: the call is not a key of snapshot_writes (its two instantanes are missing, unreadable
@@ -865,8 +967,10 @@ def opaque_call(entry, command, snap):
         return False
     if not entry.get("snap_tried"):
         return False  # no snapshot was ever attempted for this call: an old session, not opaque
-    if entry.get("id") in snap:
+    if entry.get("id") in snap and not bg_launch:
         return False  # the two snapshots ran: they saw what the call changed
+    # 2026-12-11 (lot 49): a call launched in the background hides what its task runs even when
+    # framed -- the task keeps writing after the snapshots. It stays a gesture named by its command.
     if is_log_call(command):
         return False  # a call that carries a journal entry is not a gesture
     cwd = entry.get("cwd", "")
@@ -1210,6 +1314,9 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     # what the snapshots of each finished Bash call saw on the disk (lot 12): membership in this
     # dict is what says the call WAS framed -- a call that was never framed is judged by its name
     snap = snapshot_writes(entries)
+    # 2026-12-11 (lot 49): a call launched in the background is judged by its command even framed:
+    # its task keeps writing after the two snapshots, so the snapshots never saw what it ran
+    bg_launches = {call_id for call_id, _path, _ts in background_tasks(entries)}
 
     # in log order: ("git", gesture, minute), ("write", "", minute) for the single write line,
     # ("said", excerpt, minute) -- the minute of the gesture's own event lets an entry naming
@@ -1270,7 +1377,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                 pending.append(("git", ref_text, minute))
                 if pending_since is None:
                     pending_since = entry.get("ts")
-            if not ref_texts and opaque_call(entry, command, snap):
+            if not ref_texts and opaque_call(entry, command, snap,
+                                             bg_launch=entry.get("id") in bg_launches):
                 # the call was never framed by its two snapshots -- too slow, too big, the instantane
                 # gone or unreadable -- and nothing else saw what it did: the command is opaque and
                 # is noted by its own name, never by a silence (2026-12-08, 0.4.2 lot 12)
