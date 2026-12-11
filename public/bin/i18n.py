@@ -114,6 +114,8 @@ TABLE = {
     "Écriture dans le vault refusée : relis d'abord ": "Write to the vault refused: first reread ",
     " avec l'outil Read (exigé après le démarrage, /clear ou une compaction).": " with the Read tool (required after start-up, /clear or a compaction).",
     ") : à relire avec l'outil Read avant toute écriture dans le vault.": "): reread it with the Read tool before any write to the vault.",
+    # 2026-12-11 (lot 51) : l'overview montre en entier au demarrage est marque comme lu.
+    ") : montre en entier — la lecture est comptee, aucune relecture exigee.": "): shown in full — the read counts, no reread required.",
     "Pages du vault modifiées depuis la dernière clôture scellée :": "Vault pages changed since the last sealed close:",
     "REPRISE BLOQUÉE : la chaîne du journal est cassée, la reprise normale n'est pas injectée.": "RESUME BLOCKED: the journal chain is broken, the normal resume is not injected.",
     "REFUS : entrée vide : il faut un titre et au moins un --field avec du contenu ": "REFUSED: empty entry: a title and at least one --field with content are needed ",

@@ -2023,6 +2023,44 @@ if run("bm"):
     report("bm", "(b) a known project exists: the start-up still asks the new-or-existing question",
            "projet existant" in s3 or "existing project" in s3, s3[:300])
 
+# bn — the read mark counts for the VAULT (any folder attached to it), and an overview shown
+# whole at start-up counts as read (lot 51, 11/12)
+if run("bn"):
+    # vault V: an overview longer than the 3000 chars the start-up shows
+    pV, vV = mkproj("vaultV")
+    with open(os.path.join(vV, "overview.md"), "w", encoding="utf-8") as f:
+        f.write("# V - where we stand\n" + "ligne de memoire V. " * 300 + "\n")
+    # two folders attached to the same vault V by .memoire
+    A = os.path.join(BANC, "attA")
+    B = os.path.join(BANC, "attB")
+    os.makedirs(A)
+    os.makedirs(B)
+    with open(os.path.join(A, ".memoire"), "w", encoding="utf-8") as f:
+        f.write(pV + "\n")
+    with open(os.path.join(B, ".memoire"), "w", encoding="utf-8") as f:
+        f.write(pV + "\n")
+    # (a) start in A, Read V/overview.md from A, then journal_add to V from B: not refused
+    # (the command names the REAL path of the vault, as a real session does: the bench temp dir is a symlink)
+    start("sbn1", A)
+    tool("sbn1", A, "Read", {"file_path": os.path.join(vV, "overview.md")})
+    st = tool("sbn1", B, "Bash", {"command": jadd(os.path.realpath(vV), "entree depuis B", "Decision=entree ecrite depuis B")})
+    report("bn", "(a) a read in A counts for a write from B (same vault V): not refused", st != "deny", st)
+    # (b) vault W with a 200-char overview: the start-up shows it whole -> journal_add allowed without Read
+    pW, vW = mkproj("vaultW")
+    with open(os.path.join(vW, "overview.md"), "w", encoding="utf-8") as f:
+        f.write("# W - where we stand\n" + "x" * 177 + "\n")
+    start("sbn2", pW)
+    st = tool("sbn2", pW, "Bash", {"command": jadd(os.path.realpath(vW), "entree sans Read", "Decision=demarre seulement")})
+    report("bn", "(b) overview shown whole at start-up: journal_add allowed without Read", st != "deny", st)
+    # (c) vault V (overview > 3000): a session started without Read is refused
+    start("sbn3", A)
+    st = tool("sbn3", A, "Bash", {"command": jadd(os.path.realpath(vV), "tentative sans lecture", "Decision=tentative")})
+    report("bn", "(c) overview longer than the start-up shows: journal_add refused without Read", st == "deny", st)
+    # (d) the read of sbn1 covers its own session only: sbn4 (started, no Read) is refused for V
+    start("sbn4", A)
+    st = tool("sbn4", B, "Bash", {"command": jadd(os.path.realpath(vV), "tentative sbn4 depuis B", "Decision=tentative")})
+    report("bn", "(d) the read of session sbn1 does not cover session sbn4: refused", st == "deny", st)
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
