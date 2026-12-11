@@ -2137,6 +2137,20 @@ if run("bo"):
     report("bo", "(e) close --check still lists the commit after the requests entry",
            c5 != 0 and "fix-bo" in o5, "code=" + str(c5) + " " + o5[-300:])
 
+# bp — (lot 53, 11/12) sed -i with -e: the scripts of -e are not files. The vibe-coder command
+# "sed -i '' -e 's/background: #f5f1e8;/background: #000;/' -e 's/color: #222;/color: #fff;/' index.html"
+# writes index.html only: one entry naming index.html settles the close.
+if run("bp"):
+    p, v = mkproj("sedscripts")
+    with open(os.path.join(p, "index.html"), "w", encoding="utf-8") as f:
+        f.write("<html><style>body { background: #f5f1e8; color: #222; }</style></html>\n")
+    ready("sbp1", p, v)
+    tool("sbp1", p, "Bash", {"command": "sed -i '' -e 's/background: #f5f1e8;/background: #000;/' -e 's/color: #222;/color: #fff;/' index.html"})
+    tool("sbp1", p, "Bash", {"command": jadd(os.path.realpath(v), "couleur du site", "Decision=write: index.html")})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbp1")
+    report("bp", "sed -i -e writes index.html only: an entry naming it closes the session",
+           c == 0, "code=" + str(c) + " " + o[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
