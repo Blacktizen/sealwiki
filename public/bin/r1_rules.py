@@ -1387,6 +1387,21 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     pending_since = entry.get("ts")
         if is_log_call(command):
             if pending_since is not None and landed is not None:
+                # 2026-12-11 (lot 54): a written path OUTSIDE the project of the journal call's
+                # cwd is settled in the project of the PATH itself: the entry counts for that
+                # path when landed() judges the call from the path's own folder -- the vault of
+                # that project if it has one, any named vault otherwise (measured 11/12: an
+                # entry naming tout8.sh, written in the vault of the file's own project, was
+                # refused because the session cwd was another project). A path INSIDE the cwd
+                # project stays settled exactly as before (0.4.2 lot 5); git gestures untouched.
+                outside = []
+                if write_paths and isinstance(entry, dict):
+                    import vault_locate
+                    cwd_root, cwd_vault = vault_locate.resolve(entry.get("cwd", ""))
+                    if cwd_vault and cwd_root:
+                        cwd_abs = os.path.realpath(os.path.normpath(cwd_root))
+                        outside = [p for p in write_paths
+                                   if not os.path.realpath(os.path.normpath(p)).startswith(cwd_abs + os.sep)]
                 if landed(command, entry, pending_since):
                     import entry_scope  # an entry settles only what it names (2026-12-03, 2026-12-08)
                     named = entry_named(entry, command)
@@ -1394,7 +1409,10 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     # turn ("Gestes du tour (auto)") settles the gestures it lists -- never a
                     # decision said in the conversation.
                     auto = isinstance(entry, dict) and entry.get("auto_entry") is True
-                    write_paths = entry_scope.settle(write_paths, named)
+                    # lot 54: only the paths INSIDE the cwd project settle here; an outside path
+                    # is settled below, judged from the folder of the file written
+                    write_paths = (entry_scope.settle([p for p in write_paths if p not in outside], named)
+                                   + [p for p in write_paths if p in outside])
                     # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
                     # pending gestures settles neither of them alone (an entry saying
                     # "auth alpha committed" must not settle the commit auth beta either).
@@ -1420,6 +1438,29 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                     pending_since = pending_since if pending else None
+                if outside:
+                    # lot 54: each outside path settles only if the entry lands where the FILE
+                    # lives: landed() judged with the cwd replaced by the nearest existing folder
+                    # of the path -- the vault of that project if it has one, any named vault
+                    # otherwise. The path settles only when the entry names it (entry_scope).
+                    import entry_scope
+                    named = entry_named(entry, command)
+                    for path in list(outside):
+                        if path not in write_paths:
+                            continue
+                        folder = os.path.dirname(os.path.realpath(os.path.normpath(path)))
+                        while folder and not os.path.isdir(folder):
+                            parent = os.path.dirname(folder)
+                            if parent == folder:
+                                break
+                            folder = parent
+                        alt = dict(entry)
+                        alt["cwd"] = folder
+                        if landed(command, alt, pending_since) and not entry_scope.settle([path], named):
+                            write_paths.remove(path)
+                    if not write_paths:
+                        pending = [item for item in pending if item[0] != "write"]
+                        pending_since = pending_since if pending else None
     if named_minutes and pending:
         # 2026-12-09 (0.4.7): an entry naming this session settles every gesture of this
         # session dated at its minute or before -- the renvoi of a whole session.

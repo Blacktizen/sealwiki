@@ -2151,6 +2151,53 @@ if run("bp"):
     report("bp", "sed -i -e writes index.html only: an entry naming it closes the session",
            c == 0, "code=" + str(c) + " " + o[-300:])
 
+# bq — (lot 54, 11/12) a write outside the project of the session cwd is settled in the vault
+# of ITS OWN project: the entry is judged from the folder of the written file, not from the cwd.
+# "libre" is a plain folder (no vault, no .memoire of its own) inside project B; the session
+# cwd is project A. (A folder under no project at all is not a write path: counts_as_write
+# requires a vault ancestor -- so the free folder sits inside B to reproduce the measured case.)
+if run("bq"):
+    pa, va = mkproj("bqA")
+    pb, vb = mkproj("bqB")
+    pc, vc = mkproj("bqC")
+    libre = os.path.join(pb, "libre")
+    os.makedirs(libre)
+    # (a) write libre/t8.sh (path written through ..), entry in vb naming it: no block
+    ready("sbq1", pa, va)
+    tool("sbq1", pa, "Bash", {"command": "echo x > " + os.path.join(pa, "..", "bqB", "libre", "t8.sh")})
+    tool("sbq1", pa, "Bash", {"command": jadd(vb, "tout8 ecrit", "Decision=write: t8.sh")})
+    s = stop("sbq1", pa)
+    report("bq", "(a) a write outside the cwd project is settled in its own project's vault",
+           not blocked(s), s[:300])
+    # (b) write inside the cwd project, entry in vb naming it: still blocks (0.4.2 lot 5)
+    ready("sbq2", pa, va)
+    tool("sbq2", pa, "Bash", {"command": "echo x > " + os.path.join(pa, "in.txt")})
+    tool("sbq2", pa, "Bash", {"command": jadd(vb, "in ecrit", "Decision=write: in.txt")})
+    s = stop("sbq2", pa)
+    report("bq", "(b) a write inside the cwd project stays settled only in its own vault",
+           blocked(s), s[:300])
+    # (c) write in project C, entry in B's vault naming it: still blocks
+    ready("sbq3", pa, va)
+    tool("sbq3", pa, "Bash", {"command": "echo x > " + os.path.join(pc, "c.txt")})
+    tool("sbq3", pa, "Bash", {"command": jadd(vb, "c ecrit", "Decision=write: c.txt")})
+    s = stop("sbq3", pa)
+    report("bq", "(c) a write in project C is not settled by a sibling project's vault",
+           blocked(s), s[:300])
+    # (d) write in project C, entry in C's vault naming it: no block
+    ready("sbq4", pa, va)
+    tool("sbq4", pa, "Bash", {"command": "echo x > " + os.path.join(pc, "c2.txt")})
+    tool("sbq4", pa, "Bash", {"command": jadd(vc, "c2 ecrit", "Decision=write: c2.txt")})
+    s = stop("sbq4", pa)
+    report("bq", "(d) a write in project C is settled in project C's vault",
+           not blocked(s), s[:300])
+    # (e) write libre/t9.sh, entry in vb naming autre.txt (not t9.sh): still blocks
+    ready("sbq5", pa, va)
+    tool("sbq5", pa, "Bash", {"command": "echo x > " + os.path.join(libre, "t9.sh")})
+    tool("sbq5", pa, "Bash", {"command": jadd(vb, "autre ecrit", "Decision=write: autre.txt")})
+    s = stop("sbq5", pa)
+    report("bq", "(e) an entry counts only for the path it names",
+           blocked(s), s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
