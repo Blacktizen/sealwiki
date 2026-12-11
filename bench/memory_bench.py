@@ -2197,6 +2197,15 @@ if run("bq"):
     s = stop("sbq5", pa)
     report("bq", "(e) an entry counts only for the path it names",
            blocked(s), s[:300])
+    # (f) (lot 54b) write pc/c3.txt from cwd pa, entry in va (the cwd project's OWN vault)
+    # naming c3.txt: the ordinary settle still settles it -- the lot 54 rule only ADDS
+    # settlements, it never removes one (regression measured 11/12 on the lot 54 commit).
+    ready("sbq6", pa, va)
+    tool("sbq6", pa, "Bash", {"command": "echo x > " + os.path.join(pc, "c3.txt")})
+    tool("sbq6", pa, "Bash", {"command": jadd(va, "c3 ecrit", "Decision=write: c3.txt")})
+    s = stop("sbq6", pa)
+    report("bq", "(f) an entry in the cwd vault still settles an outside write (no regression)",
+           not blocked(s), s[:300])
 
 # br — (lot 55, 11/12) when a guard refuses one part of a chained Bash command, Claude Code
 # runs NONE of the parts: the refusal text must say "RIEN de cette commande..." and name the

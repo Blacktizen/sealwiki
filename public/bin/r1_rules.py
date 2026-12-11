@@ -1387,13 +1387,15 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     pending_since = entry.get("ts")
         if is_log_call(command):
             if pending_since is not None and landed is not None:
-                # 2026-12-11 (lot 54): a written path OUTSIDE the project of the journal call's
-                # cwd is settled in the project of the PATH itself: the entry counts for that
-                # path when landed() judges the call from the path's own folder -- the vault of
-                # that project if it has one, any named vault otherwise (measured 11/12: an
-                # entry naming tout8.sh, written in the vault of the file's own project, was
-                # refused because the session cwd was another project). A path INSIDE the cwd
-                # project stays settled exactly as before (0.4.2 lot 5); git gestures untouched.
+                # 2026-12-11 (lot 54, corrected by lot 54b): a written path OUTSIDE the project
+                # of the journal call's cwd may ALSO be settled in the project of the PATH
+                # itself: the entry counts for that path when landed() judges the call from the
+                # path's own folder -- the vault of that project if it has one, any named vault
+                # otherwise (measured 11/12: an entry naming tout8.sh, written in the vault of
+                # the file's own project, was refused because the session cwd was another
+                # project). This judgement only ADDS settlements: the ordinary settle still
+                # applies to ALL written paths exactly as before lot 54 (0.4.2 lot 5); git
+                # gestures untouched.
                 outside = []
                 if write_paths and isinstance(entry, dict):
                     import vault_locate
@@ -1409,10 +1411,10 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     # turn ("Gestes du tour (auto)") settles the gestures it lists -- never a
                     # decision said in the conversation.
                     auto = isinstance(entry, dict) and entry.get("auto_entry") is True
-                    # lot 54: only the paths INSIDE the cwd project settle here; an outside path
-                    # is settled below, judged from the folder of the file written
-                    write_paths = (entry_scope.settle([p for p in write_paths if p not in outside], named)
-                                   + [p for p in write_paths if p in outside])
+                    # lot 54b: the ordinary settle applies to ALL written paths, exactly as
+                    # before lot 54 (no regression); the outside judgement below only ADDS a
+                    # settlement for an outside path this settle left unsettled
+                    write_paths = entry_scope.settle(write_paths, named)
                     # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
                     # pending gestures settles neither of them alone (an entry saying
                     # "auth alpha committed" must not settle the commit auth beta either).
@@ -1439,10 +1441,12 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                         pending = [item for item in pending if item[0] != "write"]
                     pending_since = pending_since if pending else None
                 if outside:
-                    # lot 54: each outside path settles only if the entry lands where the FILE
-                    # lives: landed() judged with the cwd replaced by the nearest existing folder
-                    # of the path -- the vault of that project if it has one, any named vault
-                    # otherwise. The path settles only when the entry names it (entry_scope).
+                    # lot 54 (kept by lot 54b as an ADDITION only): each outside path STILL
+                    # UNSETTLED after the ordinary settle may settle here, judged from where
+                    # the FILE lives: landed() with the cwd replaced by the nearest existing
+                    # folder of the path -- the vault of that project if it has one, any named
+                    # vault otherwise. The path settles only when the entry names it
+                    # (entry_scope). A path the ordinary settle already settled is skipped.
                     import entry_scope
                     named = entry_named(entry, command)
                     for path in list(outside):
