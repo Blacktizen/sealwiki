@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 — 2026-12-11
+- Fewer false blocks: sealwiki called through a variable (`S=…/sealwiki.py`, `S=$(ls …)`, `"$S"`) is not a gesture; `grep … | sed` without `-i` and runs that only write under the scratchpad are reads.
+- No lost answers: a question ("why had we decided…?") is not a decision, and the block message asks to write the entry then give the full answer again.
+- Copying the text the block message shows settles the gesture.
+- Memory bench 221/221 (one case per fix, red before, green after), hooks green.
+
 ## 0.5.0 — 2026-12-10
 - Lighter: the shell-command guesser is replaced by a short rule (`journal_guard.py`, ~230 lines). It reads only the obvious writes (`>`, `>>`, `tee`, `rm`, `mv`, `cp`, `ln`, `touch`, `chmod`, `sed -i`). Anything else is left to the before/after snapshots, which see what really changed. 14 modules removed, −8 500 lines (26 763 → 18 250).
 - Why: from 04/12 to 10/12 the guesser refused 49 commands, about 46 of them wrongly (`gh pr create --body "113/113"`, `cd … && git commit`), and never stopped a real mistake.

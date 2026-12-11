@@ -43,13 +43,14 @@ NOISE_PREFIXES = (
 
 HEAD = re.compile(r"^## \[\d{4}-\d\d-\d\d \d\d:\d\d\] (.*)$")
 
-USAGE_MSG = "usage: requests_record.py --notice | --autotest"
+USAGE_MSG = "usage: requests_record.py --notice | --autotest | --hook"
 NOTICE = (
-    "NAME      requests_record.py - record(project) appends one \"Demandes de la session\" entry per session of the project that holds user requests newer than the last requests entry for that session; called by close --seal before the manifest is computed.\n"
-    "READS     --project vault, vault/log.md, the session journals under the sessions root (prompt events only).\n"
+    "NAME      requests_record.py - record(project, sessions) appends one \"Demandes de la session\" entry per session that holds user requests newer than the last requests entry for that session; called by close --seal before the manifest is computed (all sessions of the project since the last sealed close); called as --hook by the SessionEnd hook, for the session that just ended; called by verrou.py start, for the project's dead sessions only (a living session is never touched).\n"
+    "READS     --project vault, vault/log.md, the session journals under the sessions root (prompt events only); --hook reads the hook JSON on stdin (session_id, cwd).\n"
     "WRITES    one entry per concerned session through journal_add.py, with fields Demandes-de (full session id), Jusqu-a (seq of the last prompt event kept) and Demandes (texts, numbered, separated by a middle dot). Such an entry never settles a gesture or a decision.\n"
     "EXAMPLE   python3 requests_record.py --autotest\n"
     "PITFALLS  2026-12-09 (0.4.8 lot 27) the field is never named Session or Renvoi : those two fields settle every gap of a session (close_check.py), and a requests entry must settle nothing.\n"
+    "          2026-12-11 (0.5.1 lot 52) --hook always exits 0 and prints nothing on stdout: a failing hook must never block the end of a session; errors go to stderr.\n"
 )
 
 
@@ -117,10 +118,13 @@ def _written_until(log_text):
     return until
 
 
-def record(project):
+def record(project, sessions=None):
     """Append one requests entry per session of project holding new user requests.
+    `sessions` (2026-12-11, lot 52): an explicit list of session ids — only those sessions
+    are recorded, whatever the age of their journal (the SessionEnd hook and start-up pass
+    it; the cutoff of sessions_for_project would skip a session dead since long). Without
+    it, nothing changes: the sessions of the project since the last sealed close.
     Return the number of entries written."""
-    import close_scope  # lazy import: close_scope never imports this module
     project = os.path.abspath(project)
     vault = vault_locate.resolve(project)[1]
     if not vault:
@@ -133,7 +137,12 @@ def record(project):
         log_text = ""
     until = _written_until(log_text)
     written = 0
-    for session in close_scope.sessions_for_project(project):
+    if sessions is None:
+        import close_scope  # lazy import: close_scope never imports this module
+        candidates = close_scope.sessions_for_project(project)
+    else:
+        candidates = list(sessions)
+    for session in candidates:
         fresh = [(seq, body) for (seq, body) in _requests_of(session)
                  if seq > until.get(session, -1)]
         if not fresh:
@@ -310,6 +319,24 @@ def _autotest():
     return 0 if failures == 0 else 1
 
 
+def _hook():
+    """SessionEnd hook (2026-12-11, lot 52): record the requests of the session that just
+    ended, so they reach the vault even when the user never says "close". Reads the hook
+    JSON on stdin (session_id, cwd), prints nothing on stdout, errors on stderr, and always
+    exits 0: a hook must never block the end of a session."""
+    try:
+        payload = json.loads(sys.stdin.read())
+        session = payload.get("session_id") if isinstance(payload, dict) else None
+        cwd = payload.get("cwd") if isinstance(payload, dict) else None
+        if not isinstance(session, str) or not session.strip() \
+                or not isinstance(cwd, str) or not cwd.strip():
+            return 0
+        record(cwd, [session])
+    except Exception as exc:  # a broken hook must never block the end of a session
+        sys.stderr.write("requests_record --hook: " + str(exc) + "\n")
+    return 0
+
+
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
@@ -318,6 +345,8 @@ def main(argv=None):
         return 0
     if argv == ["--autotest"]:
         return _autotest()
+    if argv == ["--hook"]:
+        return _hook()
     sys.stderr.write(USAGE_MSG + "\n")
     return 2
 

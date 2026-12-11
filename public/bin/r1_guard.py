@@ -248,7 +248,7 @@ def reason(missing, folder=""):
         except Exception:
             vault = ""
     return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(
-        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, then finish. The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
+        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, then give your full answer again (the user sees only your last message). The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
 
 
 def has_vault(folder):
@@ -479,7 +479,17 @@ def run_hook(text):
     text = reason(missing, payload.get("cwd") or "")
     folders = [payload.get("cwd") or ""] + gesture_folders(entries)
     if not any(has_vault(folder) for folder in folders if folder):
-        text += " No project vault here: attach this folder to a project first (rattacher : python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "vault_new.py") + " --root <folder> --name <name>, or a .memoire file naming the vault)."
+        # 2026-12-11 (lot 50): the command is given EXACT — the real folder from the payload and its
+        # name, never a "<folder>" placeholder nobody can run. With no known project there is nothing
+        # to attach the folder to: the memory is created now, then the entry is written.
+        import projets_connus
+        folder = payload.get("cwd") or ""
+        commande = ("python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "vault_new.py")
+                    + " --root " + folder + " --name " + os.path.basename(os.path.normpath(folder)))
+        if not projets_connus.known():
+            text += " No project vault here and no known project: create it now with " + commande + ", then write the entry."
+        else:
+            text += " No project vault here: attach this folder to a project first (rattacher : " + commande + ", or a .memoire file naming the vault)."
     return json.dumps({"decision": "block", "reason": text})
 
 

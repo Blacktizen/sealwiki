@@ -330,6 +330,16 @@ def names_gesture(gesture: str, text: str, shared=None, extra=None) -> bool:
         verb = _gesture_verb(tokens)
         low = text.lower()
 
+        # 2026-12-11 (lot 47) : le texte que close --check MONTRE solde le geste qu'il a montre.
+        # L'affichage coupe un geste long a 120 caracteres ; une entree qui recopie mot pour mot
+        # ce texte montre (espaces reduits a un) nomme exactement le geste demande, meme quand la
+        # coupe tombe au milieu d'un mot et que les mots distinctifs tombent apres la coupe.
+        # Mesure 11/12 sur une vraie session : l'entree recopiant le texte montre laissait le
+        # geste du; une seconde entree etait necessaire.
+        shown = " ".join(tokens)[:120]
+        if shown and shown.lower() in " ".join(text.split()).lower():
+            return True
+
         distinctive = _distinctive_words(_gesture_piece(tokens, gesture, verb), verb)
         if extra:
             distinctive = distinctive + [w for w in extra if isinstance(w, str) and w]

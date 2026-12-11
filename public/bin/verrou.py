@@ -41,9 +41,28 @@ def _write_json(path, obj):
         json.dump(obj, f, ensure_ascii=False)
 
 
-def read_marked(root, session):
-    d = _read_json(os.path.join(_sealwiki(root), "overview-lu.json"))
-    return d is not None and session in d
+def _overview_lu_path(session):
+    # lot 51 (11/12): the read mark is stored per VAULT, in one file per session, next to the
+    # session journals — a read done from any folder attached to the vault counts for every folder
+    # attached to the same vault (two worktrees, a banc folder, .memoire pointing at the vault).
+    return os.path.join(session_log.sessions_root(), "overview-lu", session + ".json")
+
+
+def read_marked(vault, session):
+    d = _read_json(_overview_lu_path(session))
+    return d is not None and os.path.realpath(vault) in d
+
+
+def mark_read(vault, session):
+    d = _read_json(_overview_lu_path(session)) or {}
+    d[os.path.realpath(vault)] = now()
+    _write_json(_overview_lu_path(session), d)
+
+
+def clear_read(vault, session):
+    d = _read_json(_overview_lu_path(session)) or {}
+    d.pop(os.path.realpath(vault), None)
+    _write_json(_overview_lu_path(session), d)
 
 
 ALIVE_MINUTES = 30
@@ -151,18 +170,27 @@ def _cmd_start():
         except Exception:
             pass
 
-        lu_path = os.path.join(_sealwiki(root), "overview-lu.json")
-        lu = _read_json(lu_path) or {}
-        lu.pop(session_id, None)
-        _write_json(lu_path, lu)
+        clear_read(vault, session_id)  # the mark is reset at start-up, /clear and compaction (as before)
 
         c = catchup(root, vault, session_id)
         if c:
             _write_json(os.path.join(_sealwiki(root), "rattrapage.json"), c)
 
+        # lot 52 (11/12) : un utilisateur parti sans dire "close" -- les demandes des
+        # sessions deja mortes du projet vont au vault au demarrage suivant ; une session
+        # vivante n'est jamais touchee (c'est son propre crochet SessionEnd qui l'enregistre).
+        others = sessions_of(root, session_id)
+        try:
+            import requests_record
+            dead = [name for (_mtime, name, alive) in others if not alive]
+            if dead:
+                requests_record.record(root, dead)
+        except Exception:
+            pass
+
         lines = []
         now_ts = datetime.datetime.now().timestamp()
-        for mtime, name, alive in sessions_of(root, session_id):
+        for mtime, name, alive in others:
             if not alive:
                 continue
             n = int((now_ts - mtime) / 60)
@@ -193,12 +221,20 @@ def _cmd_start():
                 + overview_path(vault) + " avec l'outil Read, puis python3 " + vpath + " close --project " + root + "."
             )
 
-        lines.append("OVERVIEW (" + overview_path(vault) + ") : à relire avec l'outil Read avant toute écriture dans le vault.")
+        overview_text = ""
         try:
             with open(overview_path(vault), "r", encoding="utf-8") as f:
-                lines.append(f.read()[:3000])
+                overview_text = f.read()
         except FileNotFoundError:
             pass
+        if overview_text and len(overview_text) <= 3000:
+            # lot 51 (11/12): the whole overview is shown at start-up -> it counts as read for this session
+            lines.append("OVERVIEW (" + overview_path(vault) + ") : montre en entier — la lecture est comptee, aucune relecture exigee.")
+            mark_read(vault, session_id)
+        else:
+            lines.append("OVERVIEW (" + overview_path(vault) + ") : à relire avec l'outil Read avant toute écriture dans le vault.")
+        if overview_text:
+            lines.append(overview_text[:3000])
 
         texte = "\n".join(lines)
         out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": texte}}
@@ -226,10 +262,7 @@ def _cmd_pre():
             if raw:
                 abs_p = os.path.join(cwd, raw) if not os.path.isabs(raw) else raw
                 if os.path.realpath(abs_p) == os.path.realpath(overview_path(vault)):
-                    lu_path = os.path.join(_sealwiki(root), "overview-lu.json")
-                    lu = _read_json(lu_path) or {}
-                    lu[session_id] = now()
-                    _write_json(lu_path, lu)
+                    mark_read(vault, session_id)
                     return
 
         import verrou_ferme  # a gap left at a second Stop blocks writes and gestures (2026-12-03)
@@ -238,7 +271,7 @@ def _cmd_pre():
             print(refus)
             return
 
-        if targets_vault(payload, vault) and not read_marked(root, session_id):
+        if targets_vault(payload, vault) and not read_marked(vault, session_id):
             out = {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -319,7 +352,7 @@ def _cmd_close(args):
     session = os.path.splitext(os.path.basename(max(matches, key=os.path.getmtime)))[0]
 
     # etape 1
-    if not read_marked(root, session):
+    if not read_marked(vault, session):
         print("REFUS : overview non relue dans cette session : lis " + overview_path(vault) + " avec l'outil Read.")
         sys.exit(1)
 
@@ -392,8 +425,8 @@ def _cmd_close(args):
 
 def _cmd_notice():
     print("NAME: verrou.py")
-    print("READS: .sealwiki/overview-lu.json .sealwiki/rattrapage.json vault/overview.md vault/log.md")
-    print("WRITES: .sealwiki/overview-lu.json .sealwiki/rattrapage.json vault/log.md")
+    print("READS: <sessions>/overview-lu/<session>.json .sealwiki/rattrapage.json vault/overview.md vault/log.md sessions/*/*.jsonl (start: the project's sessions, to tell a dead one from a living one — lot 52)")
+    print("WRITES: <sessions>/overview-lu/<session>.json .sealwiki/rattrapage.json vault/log.md (start: one requests entry per dead session, through requests_record.record — lot 52; close: the closing entry)")
     print("EXAMPLE: verrou.py start | pre | stop | close [--project DIR] | --notice | --autotest")
 
 
@@ -435,7 +468,8 @@ def _autotest_body(tmp):
     os.makedirs(vide, exist_ok=True)
 
     with open(os.path.join(vault_dir, "overview.md"), "w", encoding="utf-8") as f:
-        f.write("# demo\nREPERE-AUTOTEST\n")
+        # lot 51 (11/12): longer than 3000 chars — the start-up does NOT mark it read (epreuve 2 stays real)
+        f.write("# demo\nREPERE-AUTOTEST\n" + "ligne de demonstration. " * 200 + "\n")
     with open(os.path.join(vault_dir, "log.md"), "w", encoding="utf-8") as f:
         f.write("# Log\n")
 
@@ -563,6 +597,22 @@ def _autotest_body(tmp):
     c7 = catchup(root_real, vault_real, "z9")
     ok7 = bool(c7) and any("b.txt" in g for g in c7.get("gestes", []))
     results.append(("PASS" if ok7 else "FAIL", 7, "catchup garde le rattrapage et nomme b.txt", repr(c7)[:140]))
+
+    # Epreuve 8 (lot 51, 11/12) : un overview montre EN ENTIER au demarrage est lu :
+    # l'ecriture dans le vault est permise sans Read.
+    proj8 = os.path.join(tmp, "proj8")
+    vault8 = os.path.join(proj8, "vault")
+    os.makedirs(vault8, exist_ok=True)
+    with open(os.path.join(vault8, "overview.md"), "w", encoding="utf-8") as f:
+        f.write("# court\nREPERE-COURT\n")
+    with open(os.path.join(vault8, "log.md"), "w", encoding="utf-8") as f:
+        f.write("# Log\n")
+    START8 = json.dumps({"hook_event_name": "SessionStart", "session_id": "a8", "cwd": proj8, "source": "startup"})
+    WRITE8 = json.dumps({"hook_event_name": "PreToolUse", "session_id": "a8", "cwd": proj8, "tool_name": "Write", "tool_use_id": "w8", "tool_input": {"file_path": os.path.join(vault8, "notes.md"), "content": "x"}})
+    out8s, _, _ = _run_sub(["start"], stdin_data=START8, env=env)
+    out8, _, _ = _run_sub(["pre"], stdin_data=WRITE8, env=env)
+    ok8 = "REPERE-COURT" in out8s and out8.strip() == ""
+    results.append(("PASS" if ok8 else "FAIL", 8, "start marks a whole-shown overview: write allowed without Read", repr(out8[:60])))
 
     all_pass = True
     for status, num, expected, obtained in results:

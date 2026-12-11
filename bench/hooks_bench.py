@@ -84,7 +84,10 @@ def run(sc):
 if run("a"):
     d = os.path.join(BANC, "hors-projet"); os.makedirs(d)
     s = start("sa", d)
-    report("a", "le démarrage hors projet demande « Je la crée (nouveau projet) ou c'est un projet existant ? »", "nouveau projet) ou c'est un projet existant" in s, s[:300])
+    # 2026-12-11 (lot 50): sans projet connu, il n'y a rien a confondre avec un projet existant —
+    # le demarrage cree la memoire sans question, avec la commande exacte (vrai dossier, son nom).
+    report("a", "le demarrage hors projet, sans projet connu, donne la commande exacte sans question",
+           "vault_new.py --root " + d + " --name hors-projet" in s and "projet existant" not in s, s[:300])
     report("a", "le message visible annonce sealwiki branché", "sealwiki branché" in s or "garde-fous" in s, s[:300])
     report("a", "rien n'est créé tout seul", not os.path.exists(os.path.join(d, "vault")))
 

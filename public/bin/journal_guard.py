@@ -23,7 +23,9 @@ READER_HEADS = {"cat", "head", "tail", "less", "more", "wc", "grep", "egrep", "f
                 "readlink", "realpath", "basename", "dirname", "test", "[", "echo", "printf", "cut",
                 "sort", "tr", "comm", "join", "paste", "uniq", "pwd", "date", "which", "true"}
 GIT_READERS = {"add", "commit", "diff", "log", "status", "show", "rev-parse", "blame", "shortlog",
-               "describe", "ls-files", "branch"}
+               "describe", "ls-files", "branch",
+               # 2026-12-11 (lot 47): git archive hands its archive to a pipe and writes nothing here
+               "archive"}
 ALL_ARGS = {"rm", "unlink", "touch", "truncate", "tee", "mv"}   # every operand is written
 MODE_FIRST = {"chmod", "chown", "chgrp"}                        # the first operand is a mode
 LAST_ARG = {"cp", "ln", "install", "rsync"}                     # the destination is written
@@ -151,7 +153,12 @@ def strict_reader(head, args):
     if head in READER_HEADS:
         return not (head == "sort" and any(a.startswith(("-o", "--output")) for a in args))
     if head == "sed":
-        return "-n" in args and not any(a.startswith(("-i", "--in-place")) for a in args)
+        # 2026-12-11 (lot 47): sed without -i prints and writes nothing — it is a read even without
+        # -n, even at the end of a pipe ("grep -n x f.txt | sed -E 's/a/b/'").
+        return not any(a.startswith(("-i", "--in-place")) for a in args)
+    if head == "awk":
+        # awk reads, unless its own program redirects to a file ({print > "f"})
+        return not any(">" in a for a in args)
     if head == "find":
         return not any(a in ("-delete", "-exec", "-execdir", "-ok", "-fprint") for a in args)
     if head == "git":
@@ -198,8 +205,23 @@ def _targets(tokens):
         if head == "rsync" and "--remove-source-files" in rest:
             found += ops[:-1]
     elif head == "sed" and any(a.startswith(("-i", "--in-place")) for a in rest[1:]):
-        ops = [a for a in ops if a]  # BSD sed -i '' leaves an empty suffix
-        found += ops[1:] if not any(a in ("-e", "--expression") for a in rest) else ops
+        # 2026-12-11 (lot 53): the scripts of -e/--expression/-f/--file are arguments of the
+        # option, not files. The files written are the operands left after each argument that
+        # follows -e/--expression/-f/--file, after the glued -e<script>/--expression=<script>
+        # forms, and — when no -e or -f is present — after the first operand (the script).
+        # BSD sed -i '' leaves an empty suffix: ignored, as before.
+        keep, skip_next, scripted = [], False, False
+        for a in rest[1:]:
+            if skip_next:
+                skip_next = False
+            elif a in ("-e", "--expression", "-f", "--file"):
+                scripted = True
+                skip_next = True
+            elif a.startswith(("-e", "--expression", "-f", "--file")):
+                scripted = True  # glued form: the script is inside the argument itself
+            elif a and not a.startswith("-"):
+                keep.append(a)
+        found += keep if scripted else keep[1:]
     return found
 
 
@@ -252,6 +274,11 @@ def run_autotest():
         ("gh pr create with 113/113 free", B('gh pr create --body "banc 113/113, voir vault/log.md"') == []),
         ("grep in log.md free", B("grep -n x vault/log.md | head") == []),
         ("sed -i on a file is a write", W("sed -i '' s/a/b/ f.txt") == [os.path.join(d, "f.txt")]),
+        ("sed -i -e names index.html only", W("sed -i '' -e 's/background: #f5f1e8;/background: #000;/' -e 's/color: #222;/color: #fff;/' index.html") == [os.path.join(d, "index.html")]),
+        ("sed -i.bak names f.txt only", W("sed -i.bak 's/x/y/' f.txt") == [os.path.join(d, "f.txt")]),
+        ("sed -i -e names a.txt and b.txt", W("sed -i -e 's/x/y/' a.txt b.txt") == [os.path.join(d, "a.txt"), os.path.join(d, "b.txt")]),
+        ("sed -i -f names c.txt only", W("sed -i -f regles.sed c.txt") == [os.path.join(d, "c.txt")]),
+        ("sed -n with a script writes nothing", W("sed -n 's/x/y/p' f.txt") == []),
         ("cp a b writes b only", W("cp a b") == [os.path.join(d, "b")]),
         ("2>/dev/null is no write", W("ls 2>/dev/null") == []),
         ("a variable target is unknown", W('echo x > "$OUT"') == ["<unknown>"]),

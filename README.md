@@ -2,10 +2,12 @@
 
 # 🔏 sealwiki
 
+**Claude Code forgets everything between sessions. sealwiki keeps every decision, and proves it.**
+
 **A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.5.0-blue)
+![version](https://img.shields.io/badge/version-0.5.1-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![network](https://img.shields.io/badge/network-none-brightgreen)
@@ -15,7 +17,7 @@ Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero netw
 
 0.5 is lighter: 26 763 → 18 250 lines, 14 modules removed, same memory bench (196/196).
 
-[Quick start](#-quick-start) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [How it keeps memory complete](#-how-it-keeps-your-memory-complete) · [Report a problem](#-young-and-improving-with-every-release) · [Français](#-en-français)
+[Quick start](#-quick-start) · [How it works](#%EF%B8%8F-how-it-works) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [How it keeps memory complete](#-how-it-keeps-your-memory-complete) · [Report a problem](#-young-and-improving-with-every-release) · [FAQ](#-faq) · [Français](#-en-français)
 
 </div>
 
@@ -62,7 +64,7 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 At the start of every session, one line tells you it is on, where your memory is, and what to do:
 
 ```
-🦭 sealwiki 0.5.0 · on — project memory: ~/code/my-app/vault · say “close” to save the session
+🦭 sealwiki 0.5.1 · on — project memory: ~/code/my-app/vault · say “close” to save the session
 ```
 
 🟢 everything is plugged in · 🟠 something needs fixing, followed by one 🔴 line per problem with its fix.
@@ -77,6 +79,17 @@ vault/
 ├── log.md             the sealed journal (append-only, SHA-256 chained)
 ├── 02-decisions/      04-pitfalls/   05-reference/
 └── SCHEMA.md          the rules of the vault
+```
+
+## ⚙️ How it works
+
+```
+  you work with Claude            sealwiki checks                 next session
+ ─────────────────────     ─────────────────────────────     ─────────────────────
+  commit, write, decide ──▶ no journal entry? the turn  ──▶  Claude starts with the
+                            waits until it is written        overview, open todos and
+  say "close"           ──▶ nothing missing? the journal     latest decisions, read
+                            is sealed (SHA-256 chain)        from your Markdown files
 ```
 
 ## 🤔 Why sealwiki
@@ -116,6 +129,11 @@ SQLite). An outside model (GPT) graded three anonymous answer sheets with its ow
 only one to recall the spoken reason**; CLAUDE.md at each close 9.5/10 (partial on it); Claude Code alone 8.5/10
 ("I don't know"). Files: [`bench/compare/`](bench/compare).
 
+**Rerun on a fresh Claude Code (11 Dec, sealwiki 0.5.1, five memories):** same sessions and questions, anonymous
+sheets in [`bench/compare/blind-exam/answer-sheets-v5.md`](bench/compare/blind-exam/answer-sheets-v5.md) (key at the
+end). Against the answer key: sealwiki, CLAUDE.md and basic-memory 10/10, claude-mem 9/10, Claude Code alone
+7.5/10 — our grading; an outside grading by GPT will replace it.
+
 ## 🛡️ How it keeps your memory complete
 
 - **Gestures are seen:** commits, pushes, tags, files written by a tool, by the terminal or by an MCP tool, and what a terminal command really changed (two snapshots of the project frame it, even when it `cd`s elsewhere); failed calls and sessions killed mid-call too. Without its entry, the end of the turn is blocked, then further writes, then the close.
@@ -154,6 +172,26 @@ The journal format is documented in [`docs/FORMAT.md`](docs/FORMAT.md). [`tools/
 ```
 python3 tools/verify_log.py vault/log.md      # OK … chain intact   |   BROKEN entry N was rewritten
 ```
+
+## ❓ FAQ
+
+**Where is my memory?** In a `vault/` folder of your project: plain Markdown, in your own Git repository.
+
+**What if I forget to close?** Your requests, changes and decisions reach the journal as you go. The close checks that nothing is missing and seals the session: say "close" before leaving, Claude reminds you.
+
+**Does it send my code or notes anywhere?** No. No network, no model call, no telemetry.
+
+**Why was my turn blocked?** Something changed (a commit, a file, a decision) without a journal entry. The message gives the exact command to copy; then Claude repeats its answer.
+
+**Windows?** Not yet (it needs `fcntl`). macOS and Linux, Python 3.10+.
+
+**How do I turn it off?** `claude plugin disable sealwiki@sealwiki` (back on: `claude plugin enable sealwiki@sealwiki`).
+
+## 🚧 When not to use it
+
+- You want an assistant that silently summarises everything: sealwiki asks for a journal entry instead.
+- A decision only said in conversation is kept when it is phrased as a decision ("we go with…", "from now on…"); a hint between the lines is not.
+- The seal proves the journal was not edited afterwards; it is not signed by a third party. Push the vault to a remote for an off-site copy.
 
 ## 🧰 Commands
 

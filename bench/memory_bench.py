@@ -1730,6 +1730,427 @@ if run("bg"):
     report("bg", "(b) the same message says the journal entry is always allowed",
            blocked(s) and "always allowed" in s, s[:300])
 
+# bh — (lot 44, 10/12) a sealwiki call run through a variable is not a gesture: measured 10/12
+# on a real session — S=<path to sealwiki.py>; python3 $S close --check ... counted as a gesture
+# to journalize, while the same command with the path written out is never one (0.4.8). The
+# variables assigned in the same command (NOM=value, at the head or after ; or &&) are replaced
+# by their value in the words that use them before a sealwiki command is judged. A real write
+# through a variable stays a gesture.
+if run("bh"):
+    p, v = mkproj("varclose")
+    ready("sbh", p, v)
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    # (a) close --check run through $S lists nothing
+    tool("sbh", p, "Bash", {"command": "P=%s; S=%s; PYTHONPYCACHEPREFIX=$P python3 $S close --check --project %s --session sbh 2>&1 | grep -v AVERT | tail -4"
+                            % (os.path.join(BANC, "pyc"), os.path.join(BIN, "sealwiki.py"), p)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbh")
+    report("bh", "(a) close --check run through $S lists nothing",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (b) journal_add run through $J is not a gesture
+    tool("sbh", p, "Bash", {"command": "J=%s; python3 $J --vault %s --title t --field Decision=d"
+                            % (os.path.join(BIN, "journal_add.py"), v)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbh")
+    report("bh", "(b) journal_add run through $J is not a gesture",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (c) a real write through a variable, no entry: still a gesture
+    tool("sbh", p, "Bash", {"command": "F=%s/vrai.txt; echo x > $F" % p})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbh")
+    report("bh", "(c) F=p/vrai.txt; echo x > $F without entry is still listed",
+           c != 0 and "vrai.txt" in o, "code=" + str(c) + " " + o[:300])
+
+# bi — (lot 45, 11/12) a sealwiki call run through a COMPUTED variable is not a gesture: measured
+# 10/12 on a virgin Claude closing its session — S=$(ls <path>/sealwiki.py 2>/dev/null || echo
+# ~/x/sealwiki.py); python3 "$S" close --check ... | tail -15; git status --short counted as a
+# gesture to journalize, so the closing did not pass on the first try. A variable assigned in the
+# same command, whose value ($(...), backticks, quotes included) carries a path to sealwiki.py,
+# journal_add.py or verrou.py, is worth that path for the recognition; the rest of the command
+# (ls, tail, git status) is a read. A real write through a computed variable stays a gesture.
+if run("bi"):
+    p, v = mkproj("computedvar")
+    ready("sbi", p, v)
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    # (a) close --check run through a computed $S lists nothing
+    tool("sbi", p, "Bash", {"command": 'S=$(ls %s 2>/dev/null || echo ~/x/sealwiki.py); python3 "$S" close --check --project %s --session sbi 2>&1 | tail -15; git status --short'
+                            % (os.path.join(BIN, "sealwiki.py"), p)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbi")
+    report("bi", "(a) close --check run through a computed $S lists nothing",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (b) journal_add and close chained through $B and $P are not a gesture
+    tool("sbi", p, "Bash", {"command": "B=%s; P=%s; python3 $B/journal_add.py --vault $P/vault --title t --field Decision=d && python3 $B/sealwiki.py close --check --project $P"
+                            % (BIN, p)})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbi")
+    report("bi", "(b) journal_add and close chained through $B and $P are not a gesture",
+           c == 0, "code=" + str(c) + " " + o[:300])
+
+    # (c) a real write through a computed $F, no entry: still a gesture, vrai.txt stays owed
+    tool("sbi", p, "Bash", {"command": 'F=$(echo %s/vrai.txt); echo x > "$F"' % p})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbi")
+    report("bi", "(c) F=$(echo p/vrai.txt); echo x > \"$F\" without entry is still owed",
+           c != 0 and "write:" in o and os.path.exists(os.path.join(p, "vrai.txt")),
+           "code=" + str(c) + " " + o[:300])
+
+# bj — a question is not a decision said; the block message asks to give the answer again
+if run("bj"):
+    # (a) two questions in the prompt, no entry: no "decision said" gesture
+    p, v = mkproj("questions")
+    ready("sbj1", p, v)
+    prompt("sbj1", p, "R1 : Quel est le port ? R2 : Pourquoi avait-on decide de ne pas utiliser SQLite ?")
+    c, o = sw("close", "--check", "--project", p, "--session", "sbj1")
+    report("bj", "(a) questions in the prompt are not decisions said",
+           "decision said" not in o, "code=" + str(c) + " " + o[:300])
+
+    # (b) a question followed by a decision: the decision is still seen
+    p, v = mkproj("question_answer")
+    ready("sbj2", p, v)
+    prompt("sbj2", p, "Pourquoi avait-on decide X ? On garde SQLite.")
+    c, o = sw("close", "--check", "--project", p, "--session", "sbj2")
+    report("bj", "(b) the sentence after a question still gives a decision said",
+           c != 0 and "decision said" in o, "code=" + str(c) + " " + o[:300])
+
+    # (c) the block message asks to give the full answer again
+    p, v = mkproj("blockmsg")
+    ready("sbj3", p, v)
+    prompt("sbj3", p, "OK, we decided: we go with SQLite, not JSON.")
+    s = stop("sbj3", p)
+    report("bj", "(c) the block message asks to give the full answer again",
+           blocked(s) and "give your full answer again" in s and "then finish" not in s, s[:300])
+
+# bk — (lot 47, 11/12) a read-only pipe and a run that writes only the scratchpad are not gestures;
+# the text close --check SHOWS settles the gesture it showed: measured 11/12 on a real session with
+# 0.5 — "cd <proj> && grep -n TOK= lancer.sh | sed -E 's/sk-ant-[^\"]+/<masque>/'" was held a gesture
+# to journalize (sed without -i is a read, at the end of a pipe too); a bench run whose every write
+# lands under the scratchpad (O=..., a for loop, git archive | tar -x -C $T, cp) was one too; and an
+# entry copying word for word the 120-character text R1 showed did not settle the gesture it was
+# asked for — a second entry was needed.
+if run("bk"):
+    p, v = mkproj("readpipe")
+    scratch = os.path.join(BANC, "scratch47")
+    os.makedirs(os.path.join(p, "bench"))
+    open(os.path.join(p, "bench", "monscript.py"), "w").write("print('x')\n")
+    open(os.path.join(p, "mk.py"), "w").write("open('long.txt', 'w').write('x')\n")
+    open(os.path.join(p, "mk1.py"), "w").write("open('e1.txt', 'w').write('x')\n")
+    open(os.path.join(p, "mk2.py"), "w").write("open('e2.txt', 'w').write('x')\n")
+    for name in ("f", "f.txt", "e47a.dat", "e47b.dat"):
+        open(os.path.join(p, name), "w").write("a\n")
+    subprocess.run(["git", "-C", p, "add", "-A"], env=ENV)   # HEAD holds bench/monscript.py
+    subprocess.run(["git", "-C", p, "commit", "-q", "-m", "base"], env=ENV)
+    ready("sbk", p, v)
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    try:
+        # (a) grep piped into sed without -i and without redirection: a read, at the pipe end too
+        tool("sbk", p, "Bash", {"command": "cd %s && grep -n x f.txt | sed -E 's/a/b/'" % p})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(a) grep piped into sed without -i lists nothing",
+               c == 0, "code=" + str(c) + " " + o[:300])
+
+        # (b) the real command 2, adapted to the bench scratchpad: variables assigned in the command,
+        # a for loop of bench runs writing only $O, git archive | tar -x -C $T, cp into $T/bench.
+        # Every write it names lands under the scratchpad folder: not a gesture.
+        cmd_b = ("O=%s/v44.out; P=%s/pyc; for c in \"bench/memory_bench.py . bh\" \"bench/hooks_bench.py\"; "
+                 "do PYTHONPYCACHEPREFIX=$P python3 $c </dev/null > $O 2>&1; echo \"$c rc=$?\"; "
+                 "tail -1 $O | cut -c1-90; done; T=%s/old47; mkdir -p $T && git archive HEAD bench | "
+                 "tar -x -C $T && cp bench/monscript.py $T/bench/" % (scratch, scratch, scratch))
+        tool("sbk", p, "Bash", {"command": cmd_b})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(b) the run writing only under the scratchpad lists nothing",
+               c == 0, "code=" + str(c) + " " + o[:300])
+
+        # (c) a 169-character command whose only distinctive words (python3, mk.py) sit AFTER the
+        # 120-character cut: the entry copies the shown text word for word — the gesture is settled.
+        cmd_c = "cat < f | tr a b | sed -n 1p | wc -l | " * 4 + "python3 mk.py"
+        tool("sbk", p, "Bash", {"command": cmd_c})
+        tool("sbk", p, "Bash", {"command": jadd(v, "note longue", "Decision=" + cmd_c[:120])})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(c) the entry copying the 120-character shown text settles the long gesture",
+               len(cmd_c) > 150 and os.path.exists(os.path.join(p, "long.txt")) and c == 0,
+               "len=%d code=%d %s" % (len(cmd_c), c, o[:300]))
+
+        # (d) sed -i on a file of the project, no entry: still a gesture (must stay green)
+        tool("sbk", p, "Bash", {"command": "cd %s && sed -i.bak 's/a/b/' f.txt" % p})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(d) sed -i.bak on f.txt without entry is still listed",
+               c != 0 and "f.txt" in o, "code=" + str(c) + " " + o[:300])
+
+        # (e) two long gestures, an entry copying the shown text of the first only: the second stays owed
+        cmd_e1 = "cat < e47a.dat | tr a b | sed -n 1p | wc -l | " * 3 + "python3 mk1.py"
+        cmd_e2 = "cat < e47b.dat | tr a b | sed -n 1p | wc -l | " * 3 + "python3 mk2.py"
+        tool("sbk", p, "Bash", {"command": cmd_e1})
+        tool("sbk", p, "Bash", {"command": cmd_e2})
+        tool("sbk", p, "Bash", {"command": jadd(v, "geste long 1", "Decision=" + cmd_e1[:120])})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(e) the entry copying the first shown text leaves the second gesture owed",
+               c != 0 and "e47b.dat" in o and "e47a.dat" not in o, "code=" + str(c) + " " + o[:300])
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)  # cleanup even on failure (lot 35 rule)
+
+# bl — what a background task writes is not put on the next call (2026-12-11, lot 49):
+# while a background task is OPEN for a later call of the session (its backgroundOutputPath is
+# missing, holds no "[exited with code " line yet, or was last modified at or after the call's ts),
+# the snap_writes of that call that its command does not name itself belong to the task, not to
+# the call. What the command names stays its own. The launch stays a gesture named by its command.
+if run("bl"):
+    p, v = mkproj("bgtask")
+    open(os.path.join(p, "gen.sh"), "w").write("echo made > out/r1.txt\n")
+    sys.path.insert(0, BIN)
+    import datetime
+    import session_event
+    import session_log
+    saved = {k: os.environ.get(k) for k in ("SEALWIKI_HOME", "SEALWIKI_SESSIONS", "SEALWIKI_ANCHORS")}
+    os.environ["SEALWIKI_HOME"] = ENV["SEALWIKI_HOME"]
+    os.environ.pop("SEALWIKI_SESSIONS", None)
+    os.environ.pop("SEALWIKI_ANCHORS", None)
+    try:
+        t0 = datetime.datetime.now().astimezone()
+
+        def iso(dt):
+            return dt.isoformat(timespec="seconds")
+
+        def bl_call(session, call_id, command, ts, response=None, snap=None):
+            """One Bash call written straight into the session log: the two lines, with the
+            response the real Claude Code sends for a background launch, and the snap_writes
+            the two instantanes recorded around the call."""
+            base = {"session_id": session, "cwd": p, "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash", "tool_use_id": call_id, "tool_input": {"command": command}}
+            before = session_event.build(base, ts, v, [])
+            before["snap_tried"] = True  # the real hook marks both lines of a Bash call
+            session_log.append(session, before)
+            after = dict(base, hook_event_name="PostToolUse",
+                         tool_response=response or {"stdout": "", "stderr": "", "exit": 0})
+            entry = session_event.build(after, ts, v, [])
+            entry["snap_tried"] = True
+            if snap is not None:
+                entry["snap_writes"] = snap
+            session_log.append(session, entry)
+
+        out1 = os.path.join(BANC, "t1.output")
+        bg_resp = {"stdout": "", "stderr": "", "exit": 0,
+                   "backgroundTaskId": "t1", "backgroundOutputPath": out1}
+        t1 = iso(t0)
+        t2 = iso(t0 + datetime.timedelta(minutes=1))
+        r1path = os.path.join(p, "out", "r1.txt")
+
+        # (a) the task is open (no "[exited with code " line yet): git status, framed by two
+        # snapshots that saw r1.txt, is not blamed for it; the entry naming gen.sh settles the launch
+        open(out1, "w").write("en cours\n")
+        ready("sbl1", p, v)
+        bl_call("sbl1", "bg1a", "bash gen.sh", t1, response=bg_resp)
+        cmd_a = jadd(v, "lancement gen.sh", "Decision=lancement bash gen.sh solde")
+        subprocess.run(cmd_a, shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+        bl_call("sbl1", "jra", cmd_a, iso(t0 + datetime.timedelta(seconds=30)))
+        bl_call("sbl1", "bg2a", "git status", t2, snap=[r1path])
+        c, o = sw("close", "--check", "--project", p, "--session", "sbl1")
+        report("bl", "(a) r1.txt seen by git status while the task is open is not put on the call",
+               "r1.txt" not in o, "code=" + str(c) + " " + o[:300])
+
+        # (b) the task finished one hour BEFORE the call's ts ("[exited with code 0]" line, old mtime):
+        # r1.txt is still the call's own write
+        open(out1, "w").write("en cours\n[exited with code 0]\n")
+        done = (t0 + datetime.timedelta(minutes=1)).timestamp() - 3600
+        os.utime(out1, (done, done))
+        ready("sbl2", p, v)
+        bl_call("sbl2", "bg1b", "bash gen.sh", t1, response=bg_resp)
+        cmd_b = jadd(v, "lancement gen.sh bis", "Decision=lancement bash gen.sh solde")
+        subprocess.run(cmd_b, shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+        bl_call("sbl2", "jrb", cmd_b, iso(t0 + datetime.timedelta(seconds=30)))
+        bl_call("sbl2", "bg2b", "git status", t2, snap=[r1path])
+        c, o = sw("close", "--check", "--project", p, "--session", "sbl2")
+        report("bl", "(b) r1.txt is still listed when the task ended an hour before the call",
+               c != 0 and "r1.txt" in o, "code=" + str(c) + " " + o[:300])
+
+        # (c) the task is open again: the write the command names (own.txt) stays its own,
+        # r1.txt seen by the same snapshots is rendered to the task
+        open(out1, "w").write("en cours\n")
+        ready("sbl3", p, v)
+        bl_call("sbl3", "bg1c", "bash gen.sh", t1, response=bg_resp)
+        cmd_c = jadd(v, "lancement gen.sh ter", "Decision=lancement bash gen.sh solde")
+        subprocess.run(cmd_c, shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+        bl_call("sbl3", "jrc", cmd_c, iso(t0 + datetime.timedelta(seconds=30)))
+        bl_call("sbl3", "bg2c", "echo x > out/own.txt", t2,
+                snap=[os.path.join(p, "out", "own.txt"), r1path])
+        c, o = sw("close", "--check", "--project", p, "--session", "sbl3")
+        report("bl", "(c) own.txt stays the call's write, r1.txt is rendered to the open task",
+               c != 0 and "own.txt" in o and "r1.txt" not in o, "code=" + str(c) + " " + o[:300])
+
+        # (d) no entry naming gen.sh: the launch itself stays a gesture, named by its command
+        open(out1, "w").write("en cours\n")
+        ready("sbl4", p, v)
+        bl_call("sbl4", "bg1d", "bash gen.sh", t1, response=bg_resp)
+        bl_call("sbl4", "bg2d", "git status", t2, snap=[r1path])
+        c, o = sw("close", "--check", "--project", p, "--session", "sbl4")
+        report("bl", "(d) without an entry naming gen.sh, the launch bash gen.sh is still listed",
+               c != 0 and "gen.sh" in o, "code=" + str(c) + " " + o[:300])
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+# bm — (lot 50, 11/12) first project without memory: measured 11/12 at night on a real virgin
+# Claude (the "user who reads nothing" run): fresh HOME, a folder without a vault. The start-up
+# asks "new project or existing?" and the user never answers; R1 blocks every turn with a
+# "<folder>" placeholder nobody can run — 0 of 3 requests logged, no commit journalised. With no
+# known project there is nothing to confuse the folder with: the memory is created without a
+# question, and R1 gives the exact command (the real folder, its name).
+if run("bm"):
+    d = os.path.join(BANC, "monappli")
+    os.makedirs(d)
+    subprocess.run(["git", "init", "-q", d], env=ENV)
+    # the full bench opened projects before this case: empty the known list so that (a) and (c)
+    # test the measured condition — no vault here AND no known project.
+    pj = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    if os.path.exists(pj):
+        os.remove(pj)
+    # (a) fresh SEALWIKI_HOME (no projets.json): the start-up gives the complete create command
+    # (real folder, its name) and no "new or existing" question.
+    s1 = start("sbm1", d)
+    report("bm", "(a) no known project: the start-up creates the memory without a question, with the exact command",
+           "vault_new.py --root " + d + " --name monappli" in s1
+           and "projet existant" not in s1 and "existing project" not in s1, s1[:300])
+    # (c) R1 blocks a commit in that folder (still no known project): the reason gives the exact
+    # command, never the "<folder>" placeholder.
+    tool("sbm2", d, "Bash", {"command": "echo x > todo.py && git add todo.py && git commit -q -m todo"})
+    s2 = stop("sbm2", d)
+    report("bm", "(c) R1 block without a vault and no known project: the reason gives the exact command",
+           blocked(s2) and "--root " + d + " --name monappli" in s2 and "<folder>" not in s2, s2[:300])
+    # (b) another project is known (opened once): the start-up keeps asking the single question.
+    p2, v2 = mkproj("autre")
+    start("sbm3", p2)  # verrou start records the project as known
+    s3 = start("sbm4", d)
+    report("bm", "(b) a known project exists: the start-up still asks the new-or-existing question",
+           "projet existant" in s3 or "existing project" in s3, s3[:300])
+
+# bn — the read mark counts for the VAULT (any folder attached to it), and an overview shown
+# whole at start-up counts as read (lot 51, 11/12)
+if run("bn"):
+    # vault V: an overview longer than the 3000 chars the start-up shows
+    pV, vV = mkproj("vaultV")
+    with open(os.path.join(vV, "overview.md"), "w", encoding="utf-8") as f:
+        f.write("# V - where we stand\n" + "ligne de memoire V. " * 300 + "\n")
+    # two folders attached to the same vault V by .memoire
+    A = os.path.join(BANC, "attA")
+    B = os.path.join(BANC, "attB")
+    os.makedirs(A)
+    os.makedirs(B)
+    with open(os.path.join(A, ".memoire"), "w", encoding="utf-8") as f:
+        f.write(pV + "\n")
+    with open(os.path.join(B, ".memoire"), "w", encoding="utf-8") as f:
+        f.write(pV + "\n")
+    # (a) start in A, Read V/overview.md from A, then journal_add to V from B: not refused
+    # (the command names the REAL path of the vault, as a real session does: the bench temp dir is a symlink)
+    start("sbn1", A)
+    tool("sbn1", A, "Read", {"file_path": os.path.join(vV, "overview.md")})
+    st = tool("sbn1", B, "Bash", {"command": jadd(os.path.realpath(vV), "entree depuis B", "Decision=entree ecrite depuis B")})
+    report("bn", "(a) a read in A counts for a write from B (same vault V): not refused", st != "deny", st)
+    # (b) vault W with a 200-char overview: the start-up shows it whole -> journal_add allowed without Read
+    pW, vW = mkproj("vaultW")
+    with open(os.path.join(vW, "overview.md"), "w", encoding="utf-8") as f:
+        f.write("# W - where we stand\n" + "x" * 177 + "\n")
+    start("sbn2", pW)
+    st = tool("sbn2", pW, "Bash", {"command": jadd(os.path.realpath(vW), "entree sans Read", "Decision=demarre seulement")})
+    report("bn", "(b) overview shown whole at start-up: journal_add allowed without Read", st != "deny", st)
+    # (c) vault V (overview > 3000): a session started without Read is refused
+    start("sbn3", A)
+    st = tool("sbn3", A, "Bash", {"command": jadd(os.path.realpath(vV), "tentative sans lecture", "Decision=tentative")})
+    report("bn", "(c) overview longer than the start-up shows: journal_add refused without Read", st == "deny", st)
+    # (d) the read of sbn1 covers its own session only: sbn4 (started, no Read) is refused for V
+    start("sbn4", A)
+    st = tool("sbn4", B, "Bash", {"command": jadd(os.path.realpath(vV), "tentative sbn4 depuis B", "Decision=tentative")})
+    report("bn", "(d) the read of session sbn1 does not cover session sbn4: refused", st == "deny", st)
+
+# bo — (lot 52, 11/12) every user request reaches the vault without a close: the SessionEnd hook
+# records this session's requests (requests_record.py --hook), start-up records the requests of the
+# project's dead sessions (verrou.py start), a living session is never touched, no request twice.
+if run("bo"):
+    p, v = mkproj("noclose")
+
+    def bo_hook(session):
+        r = subprocess.run([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"],
+                           input=json.dumps({"session_id": session, "cwd": p}),
+                           capture_output=True, text=True, env=ENV, cwd=p)
+        return r.returncode, r.stdout, r.stderr
+
+    def bo_entries(log_text, session):
+        """Requests entries of a log.md naming this session."""
+        out, cur = [], None
+        for line in log_text.split("\n"):
+            if line.startswith("## ["):
+                if cur is not None and "Demandes-de: " + session in cur:
+                    out.append(cur)
+                cur = line + "\n" if "Demandes de la session" in line else None
+            elif cur is not None:
+                cur += line
+        if cur is not None and "Demandes-de: " + session in cur:
+            out.append(cur)
+        return out
+
+    # (a) two requests, then the end-of-session hook for sbo1: one entry holding both requests
+    prompt("sbo1", p, "ajoute un bouton")
+    prompt("sbo1", p, "change la couleur")
+    rc, out, err = bo_hook("sbo1")
+    log = open(os.path.join(v, "log.md")).read()
+    ent = bo_entries(log, "sbo1")
+    report("bo", "(a) requests_record --hook records both requests of sbo1 at the session end",
+           rc == 0 and out == "" and len(ent) == 1
+           and "ajoute un bouton" in ent[0] and "change la couleur" in ent[0],
+           "rc=" + str(rc) + " stdout=" + repr(out[:80]) + " entries=" + str(len(ent)) + " " + err[:200])
+
+    # (b) the same hook run a second time: never a duplicate entry for sbo1
+    rc2, out2, err2 = bo_hook("sbo1")
+    log = open(os.path.join(v, "log.md")).read()
+    ent2 = bo_entries(log, "sbo1")
+    report("bo", "(b) a second --hook run for sbo1 adds no duplicate entry",
+           len(ent2) == len(ent),
+           "rc=" + str(rc2) + " count=" + str(len(ent2)) + " vs " + str(len(ent)))
+
+    # (c) the close --seal of the project: still exactly one requests entry for sbo1
+    c3, o3 = sw("close", "--seal", "--project", p)
+    log = open(os.path.join(v, "log.md")).read()
+    ent3 = bo_entries(log, "sbo1")
+    report("bo", "(c) close --seal leaves exactly one requests entry for sbo1",
+           c3 == 0 and len(ent3) == 1,
+           "code=" + str(c3) + " count=" + str(len(ent3)) + " " + o3[:200])
+
+    # (d) start-up records the requests of the dead session sbo2 (journal 2 h old, no end event),
+    # not those of the living sbo3
+    prompt("sbo2", p, "relance le build")
+    logs2 = glob.glob(os.path.join(HOME, ".sealwiki", "sessions", "*", "sbo2.jsonl"))
+    if logs2:
+        old = time.time() - 2 * 3600
+        os.utime(logs2[0], (old, old))
+    prompt("sbo3", p, "ajoute un logo")
+    start("sbo4", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("bo", "(d) start-up records the requests of the dead sbo2, not those of the living sbo3",
+           "relance le build" in log and "ajoute un logo" not in log,
+           "sbo2=" + str("relance le build" in log) + " sbo3=" + str("ajoute un logo" in log))
+
+    # (e) a requests entry settles nothing: close --check still lists the commit of sbo5
+    ready("sbo5", p, v)
+    prompt("sbo5", p, "commit le correctif")
+    tool("sbo5", p, "Bash", {"command": "echo x > fix.txt && git add fix.txt && git commit -qm fix-bo"})
+    bo_hook("sbo5")
+    c5, o5 = sw("close", "--check", "--project", p)
+    report("bo", "(e) close --check still lists the commit after the requests entry",
+           c5 != 0 and "fix-bo" in o5, "code=" + str(c5) + " " + o5[-300:])
+
+# bp — (lot 53, 11/12) sed -i with -e: the scripts of -e are not files. The vibe-coder command
+# "sed -i '' -e 's/background: #f5f1e8;/background: #000;/' -e 's/color: #222;/color: #fff;/' index.html"
+# writes index.html only: one entry naming index.html settles the close.
+if run("bp"):
+    p, v = mkproj("sedscripts")
+    with open(os.path.join(p, "index.html"), "w", encoding="utf-8") as f:
+        f.write("<html><style>body { background: #f5f1e8; color: #222; }</style></html>\n")
+    ready("sbp1", p, v)
+    tool("sbp1", p, "Bash", {"command": "sed -i '' -e 's/background: #f5f1e8;/background: #000;/' -e 's/color: #222;/color: #fff;/' index.html"})
+    tool("sbp1", p, "Bash", {"command": jadd(os.path.realpath(v), "couleur du site", "Decision=write: index.html")})
+    c, o = sw("close", "--check", "--project", p, "--session", "sbp1")
+    report("bp", "sed -i -e writes index.html only: an entry naming it closes the session",
+           c == 0, "code=" + str(c) + " " + o[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
