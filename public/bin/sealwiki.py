@@ -28,6 +28,11 @@ NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
               "Sinon, pose UNE question, dans sa langue et en mots simples : "
               "« Ce dossier n'a pas encore de mémoire. Je la crée (nouveau projet) ou c'est un projet existant ? ». "
               "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
+# 2026-12-11 (lot 50): when no project is known, there is no existing project to confuse the folder
+# with — the question serves nothing: the memory is created right away, with the exact command.
+NO_PROJECT_SANS = ("sealwiki : le dossier %s n'a pas encore de m\u00e9moire de projet. "
+                   "Aucun projet connu : cr\u00e9e la m\u00e9moire sans rien demander : "
+                   "python3 %s --root %s --name %s, puis fais sa demande.")
 USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice | --autotest"
 
 NOTICE = (
@@ -370,13 +375,19 @@ def _doctor_hook():
             ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
                      "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :\n"
                      + premiere)
-            context = ordre + "\n" + NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)
             import projets_connus  # la liste des projets connus parle à l'assistant hors projet (2026-12-04)
             connus = projets_connus.known()
+            # 2026-12-11 (lot 50): sans projet connu, il n'y a rien a confondre avec un projet
+            # existant — la question ne sert a rien : la memoire se cree sans rien demander,
+            # avec la commande complete (vrai dossier, nom du dossier).
             if connus:
+                context = ordre + "\n" + NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)
                 context += "\n" + "\n".join(
                     ["Projets connus :"]
                     + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", "")) for p in connus])
+            else:
+                context = ordre + "\n" + NO_PROJECT_SANS % (cwd, os.path.join(BIN, "vault_new.py"), cwd,
+                                                            os.path.basename(os.path.normpath(cwd)))
             print(json.dumps({"systemMessage": system_message,
                               "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}, ensure_ascii=False))
             return 0
@@ -662,7 +673,9 @@ def _run_autotest():
             msg = ""
         # 2026-12-08 (lot 6) : le bandeau neuf porte le nom de l'outil ; l'épreuve suit l'interface validée
         # (même précédent qu'0.2.15, commit 6d2b2da, quand la pastille est entrée dans le bandeau).
-        ok4 = out.returncode == 0 and "nouveau projet) ou c'est un projet existant" in out.stdout and inn.returncode == 0 and msg.lstrip("🟢🟠 ").startswith("🦭 sealwiki · branché")
+        # 2026-12-11 (lot 50): hors projet, sans projet connu, le message donne la commande exacte
+        # (vrai dossier, nom du dossier) et ne pose plus la question nouveau/existant.
+        ok4 = out.returncode == 0 and "vault_new.py --root " + empty + " --name VIDE" in out.stdout and "projet existant" not in out.stdout and inn.returncode == 0 and msg.lstrip("🟢🟠 ").startswith("🦭 sealwiki · branché")
         report(4, ok4, "rien hors projet, JSON dans un projet, code 0", "codes " + str(out.returncode) + "/" + str(inn.returncode))
 
         # 5: an unknown subcommand is refused with exit 2.

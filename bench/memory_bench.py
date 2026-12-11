@@ -1989,6 +1989,40 @@ if run("bl"):
             else:
                 os.environ[key] = value
 
+# bm — (lot 50, 11/12) first project without memory: measured 11/12 at night on a real virgin
+# Claude (the "user who reads nothing" run): fresh HOME, a folder without a vault. The start-up
+# asks "new project or existing?" and the user never answers; R1 blocks every turn with a
+# "<folder>" placeholder nobody can run — 0 of 3 requests logged, no commit journalised. With no
+# known project there is nothing to confuse the folder with: the memory is created without a
+# question, and R1 gives the exact command (the real folder, its name).
+if run("bm"):
+    d = os.path.join(BANC, "monappli")
+    os.makedirs(d)
+    subprocess.run(["git", "init", "-q", d], env=ENV)
+    # the full bench opened projects before this case: empty the known list so that (a) and (c)
+    # test the measured condition — no vault here AND no known project.
+    pj = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    if os.path.exists(pj):
+        os.remove(pj)
+    # (a) fresh SEALWIKI_HOME (no projets.json): the start-up gives the complete create command
+    # (real folder, its name) and no "new or existing" question.
+    s1 = start("sbm1", d)
+    report("bm", "(a) no known project: the start-up creates the memory without a question, with the exact command",
+           "vault_new.py --root " + d + " --name monappli" in s1
+           and "projet existant" not in s1 and "existing project" not in s1, s1[:300])
+    # (c) R1 blocks a commit in that folder (still no known project): the reason gives the exact
+    # command, never the "<folder>" placeholder.
+    tool("sbm2", d, "Bash", {"command": "echo x > todo.py && git add todo.py && git commit -q -m todo"})
+    s2 = stop("sbm2", d)
+    report("bm", "(c) R1 block without a vault and no known project: the reason gives the exact command",
+           blocked(s2) and "--root " + d + " --name monappli" in s2 and "<folder>" not in s2, s2[:300])
+    # (b) another project is known (opened once): the start-up keeps asking the single question.
+    p2, v2 = mkproj("autre")
+    start("sbm3", p2)  # verrou start records the project as known
+    s3 = start("sbm4", d)
+    report("bm", "(b) a known project exists: the start-up still asks the new-or-existing question",
+           "projet existant" in s3 or "existing project" in s3, s3[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

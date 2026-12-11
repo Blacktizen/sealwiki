@@ -128,6 +128,12 @@ TABLE = {
     "« Ce dossier n'a pas encore de mémoire. Je la crée (nouveau projet) ou c'est un projet existant ? »": "“This folder has no memory yet. Should I create it (new project) or is this an existing project?”",
     "Existant : écrire dans ": "Existing: write in ",
     " le chemin absolu du vault de ce projet (une ligne).": " the absolute path of this project's vault (one line).",
+    # 2026-12-11 (lot 50): premier projet sans memoire — sans projet connu, la memoire se cree
+    # sans question, avec la commande exacte ; fragments du message neuf.
+    "sealwiki : le dossier ": "sealwiki: the folder ",
+    "n'a pas encore de m\u00e9moire de projet. ": "has no project memory yet. ",
+    "Aucun projet connu : cr\u00e9e la m\u00e9moire sans rien demander : python3 ": "No project known here: create the memory without asking: python3 ",
+    ", puis fais sa demande.": ", then do what they asked.",
     "Projets connus :": "Known projects:",
     "sealwiki branché : garde-fous ": "sealwiki on: guards ",
     " actifs (": " active (",
