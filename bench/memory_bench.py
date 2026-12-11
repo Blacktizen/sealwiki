@@ -2061,6 +2061,82 @@ if run("bn"):
     st = tool("sbn4", B, "Bash", {"command": jadd(os.path.realpath(vV), "tentative sbn4 depuis B", "Decision=tentative")})
     report("bn", "(d) the read of session sbn1 does not cover session sbn4: refused", st == "deny", st)
 
+# bo — (lot 52, 11/12) every user request reaches the vault without a close: the SessionEnd hook
+# records this session's requests (requests_record.py --hook), start-up records the requests of the
+# project's dead sessions (verrou.py start), a living session is never touched, no request twice.
+if run("bo"):
+    p, v = mkproj("noclose")
+
+    def bo_hook(session):
+        r = subprocess.run([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"],
+                           input=json.dumps({"session_id": session, "cwd": p}),
+                           capture_output=True, text=True, env=ENV, cwd=p)
+        return r.returncode, r.stdout, r.stderr
+
+    def bo_entries(log_text, session):
+        """Requests entries of a log.md naming this session."""
+        out, cur = [], None
+        for line in log_text.split("\n"):
+            if line.startswith("## ["):
+                if cur is not None and "Demandes-de: " + session in cur:
+                    out.append(cur)
+                cur = line + "\n" if "Demandes de la session" in line else None
+            elif cur is not None:
+                cur += line
+        if cur is not None and "Demandes-de: " + session in cur:
+            out.append(cur)
+        return out
+
+    # (a) two requests, then the end-of-session hook for sbo1: one entry holding both requests
+    prompt("sbo1", p, "ajoute un bouton")
+    prompt("sbo1", p, "change la couleur")
+    rc, out, err = bo_hook("sbo1")
+    log = open(os.path.join(v, "log.md")).read()
+    ent = bo_entries(log, "sbo1")
+    report("bo", "(a) requests_record --hook records both requests of sbo1 at the session end",
+           rc == 0 and out == "" and len(ent) == 1
+           and "ajoute un bouton" in ent[0] and "change la couleur" in ent[0],
+           "rc=" + str(rc) + " stdout=" + repr(out[:80]) + " entries=" + str(len(ent)) + " " + err[:200])
+
+    # (b) the same hook run a second time: never a duplicate entry for sbo1
+    rc2, out2, err2 = bo_hook("sbo1")
+    log = open(os.path.join(v, "log.md")).read()
+    ent2 = bo_entries(log, "sbo1")
+    report("bo", "(b) a second --hook run for sbo1 adds no duplicate entry",
+           len(ent2) == len(ent),
+           "rc=" + str(rc2) + " count=" + str(len(ent2)) + " vs " + str(len(ent)))
+
+    # (c) the close --seal of the project: still exactly one requests entry for sbo1
+    c3, o3 = sw("close", "--seal", "--project", p)
+    log = open(os.path.join(v, "log.md")).read()
+    ent3 = bo_entries(log, "sbo1")
+    report("bo", "(c) close --seal leaves exactly one requests entry for sbo1",
+           c3 == 0 and len(ent3) == 1,
+           "code=" + str(c3) + " count=" + str(len(ent3)) + " " + o3[:200])
+
+    # (d) start-up records the requests of the dead session sbo2 (journal 2 h old, no end event),
+    # not those of the living sbo3
+    prompt("sbo2", p, "relance le build")
+    logs2 = glob.glob(os.path.join(HOME, ".sealwiki", "sessions", "*", "sbo2.jsonl"))
+    if logs2:
+        old = time.time() - 2 * 3600
+        os.utime(logs2[0], (old, old))
+    prompt("sbo3", p, "ajoute un logo")
+    start("sbo4", p)
+    log = open(os.path.join(v, "log.md")).read()
+    report("bo", "(d) start-up records the requests of the dead sbo2, not those of the living sbo3",
+           "relance le build" in log and "ajoute un logo" not in log,
+           "sbo2=" + str("relance le build" in log) + " sbo3=" + str("ajoute un logo" in log))
+
+    # (e) a requests entry settles nothing: close --check still lists the commit of sbo5
+    ready("sbo5", p, v)
+    prompt("sbo5", p, "commit le correctif")
+    tool("sbo5", p, "Bash", {"command": "echo x > fix.txt && git add fix.txt && git commit -qm fix-bo"})
+    bo_hook("sbo5")
+    c5, o5 = sw("close", "--check", "--project", p)
+    report("bo", "(e) close --check still lists the commit after the requests entry",
+           c5 != 0 and "fix-bo" in o5, "code=" + str(c5) + " " + o5[-300:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

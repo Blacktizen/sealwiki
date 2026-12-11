@@ -176,9 +176,21 @@ def _cmd_start():
         if c:
             _write_json(os.path.join(_sealwiki(root), "rattrapage.json"), c)
 
+        # lot 52 (11/12) : un utilisateur parti sans dire "close" -- les demandes des
+        # sessions deja mortes du projet vont au vault au demarrage suivant ; une session
+        # vivante n'est jamais touchee (c'est son propre crochet SessionEnd qui l'enregistre).
+        others = sessions_of(root, session_id)
+        try:
+            import requests_record
+            dead = [name for (_mtime, name, alive) in others if not alive]
+            if dead:
+                requests_record.record(root, dead)
+        except Exception:
+            pass
+
         lines = []
         now_ts = datetime.datetime.now().timestamp()
-        for mtime, name, alive in sessions_of(root, session_id):
+        for mtime, name, alive in others:
             if not alive:
                 continue
             n = int((now_ts - mtime) / 60)
@@ -413,8 +425,8 @@ def _cmd_close(args):
 
 def _cmd_notice():
     print("NAME: verrou.py")
-    print("READS: <sessions>/overview-lu/<session>.json .sealwiki/rattrapage.json vault/overview.md vault/log.md")
-    print("WRITES: <sessions>/overview-lu/<session>.json .sealwiki/rattrapage.json vault/log.md")
+    print("READS: <sessions>/overview-lu/<session>.json .sealwiki/rattrapage.json vault/overview.md vault/log.md sessions/*/*.jsonl (start: the project's sessions, to tell a dead one from a living one — lot 52)")
+    print("WRITES: <sessions>/overview-lu/<session>.json .sealwiki/rattrapage.json vault/log.md (start: one requests entry per dead session, through requests_record.record — lot 52; close: the closing entry)")
     print("EXAMPLE: verrou.py start | pre | stop | close [--project DIR] | --notice | --autotest")
 
 
