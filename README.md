@@ -176,10 +176,15 @@ python3 tools/verify_log.py vault/log.md      # OK … chain intact   |   BROKEN
 ## ❓ FAQ
 
 **Where is my memory?** In a `vault/` folder of your project: plain Markdown, in your own Git repository.
+
 **What if I forget to close?** Nothing is lost: the next start-up sees the unsealed session and says what to do.
+
 **Does it send my code or notes anywhere?** No. No network, no model call, no telemetry.
+
 **Why was my turn blocked?** Something changed (a commit, a file, a decision) without a journal entry. The message gives the exact command to copy; then Claude repeats its answer.
+
 **Windows?** Not yet (it needs `fcntl`). macOS and Linux, Python 3.10+.
+
 **How do I turn it off?** `claude plugin disable sealwiki@sealwiki` (back on: `claude plugin enable sealwiki@sealwiki`).
 
 ## 🚧 When not to use it
