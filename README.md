@@ -177,7 +177,7 @@ python3 tools/verify_log.py vault/log.md      # OK … chain intact   |   BROKEN
 
 **Where is my memory?** In a `vault/` folder of your project: plain Markdown, in your own Git repository.
 
-**What if I forget to close?** Nothing is lost: the next start-up sees the unsealed session and says what to do.
+**What if I forget to close?** Changes and decisions are journaled as you go. Your requests are saved at the close, so say "close" before leaving: Claude reminds you.
 
 **Does it send my code or notes anywhere?** No. No network, no model call, no telemetry.
 
