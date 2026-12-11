@@ -248,7 +248,7 @@ def reason(missing, folder=""):
         except Exception:
             vault = ""
     return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(
-        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, then finish. The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
+        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, then give your full answer again (the user sees only your last message). The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
 
 
 def has_vault(folder):

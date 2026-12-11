@@ -1028,8 +1028,10 @@ def said_decision(text):
     read at its two ends -- 1500 characters each -- never in the middle (2026-12-08, lot 14,
     bounded by lot 18), but a sentence reporting what someone else wrote
     ("l'utilisateur ecrit", "il a ecrit", "the user writes"...) is reported speech, not a
-    decision said by the user; a sentence starting with "si "/"if " is a conditional and a
-    sentence containing "je veux que tu"/"i want you to" is a request: neither is a decision."""
+    decision said by the user; a sentence starting with "si "/"if " is a conditional, a sentence
+    containing "je veux que tu"/"i want you to" is a request, and a sentence ending with "?" is a
+    question: none is a decision (2026-12-11, lot 46); the other sentences of the same text are
+    still read."""
     if not isinstance(text, str) or not text:
         return ""
     for line in text.splitlines():
@@ -1050,6 +1052,8 @@ def said_decision(text):
         lo, hi = _sentence_bounds(body, match.start())
         sentence = body[lo:hi].strip()
         lowered = sentence.lower()
+        if sentence.endswith("?"):
+            continue  # a question is not a decision said (2026-12-11, lot 46)
         if lowered.startswith("si ") or lowered.startswith("if "):
             continue  # a conditional is not a decision
         if "je veux que tu" in lowered or "i want you to" in lowered:

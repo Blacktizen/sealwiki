@@ -1792,6 +1792,32 @@ if run("bi"):
            c != 0 and "write:" in o and os.path.exists(os.path.join(p, "vrai.txt")),
            "code=" + str(c) + " " + o[:300])
 
+# bj — a question is not a decision said; the block message asks to give the answer again
+if run("bj"):
+    # (a) two questions in the prompt, no entry: no "decision said" gesture
+    p, v = mkproj("questions")
+    ready("sbj1", p, v)
+    prompt("sbj1", p, "R1 : Quel est le port ? R2 : Pourquoi avait-on decide de ne pas utiliser SQLite ?")
+    c, o = sw("close", "--check", "--project", p, "--session", "sbj1")
+    report("bj", "(a) questions in the prompt are not decisions said",
+           "decision said" not in o, "code=" + str(c) + " " + o[:300])
+
+    # (b) a question followed by a decision: the decision is still seen
+    p, v = mkproj("question_answer")
+    ready("sbj2", p, v)
+    prompt("sbj2", p, "Pourquoi avait-on decide X ? On garde SQLite.")
+    c, o = sw("close", "--check", "--project", p, "--session", "sbj2")
+    report("bj", "(b) the sentence after a question still gives a decision said",
+           c != 0 and "decision said" in o, "code=" + str(c) + " " + o[:300])
+
+    # (c) the block message asks to give the full answer again
+    p, v = mkproj("blockmsg")
+    ready("sbj3", p, v)
+    prompt("sbj3", p, "OK, we decided: we go with SQLite, not JSON.")
+    s = stop("sbj3", p)
+    report("bj", "(c) the block message asks to give the full answer again",
+           blocked(s) and "give your full answer again" in s and "then finish" not in s, s[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
