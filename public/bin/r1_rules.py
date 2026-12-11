@@ -748,6 +748,9 @@ def reads_only(command):
 INLINE_CODE = {"sh": "-c", "bash": "-c", "zsh": "-c", "python": "-c", "python3": "-c",
                "perl": "-e", "node": "-e", "ruby": "-e"}
 DIR_HEADS = ("mkdir", "rmdir")
+# 2026-12-11 (lot 47): a shell loop cut on ; && | arrives as a header, a body, a closing word
+LOOP_HEADS = ("for", "while", "until", "case", "select")
+CONTROL_WORDS = ("do", "done", "then", "else", "elif", "fi", "esac", "end")
 
 
 def transparent_call(command, cwd, depth=3):
@@ -775,27 +778,66 @@ def transparent_call(command, cwd, depth=3):
         if not tokens:
             continue
         head = os.path.basename(tokens[0])
+        if head in LOOP_HEADS:
+            # 2026-12-11 (lot 47): a loop header ("for c in a b") runs nothing by itself; a gesture
+            # written inside the loop stays visible in the pieces that follow it.
+            if gesture_in(piece):
+                return False
+            continue
+        if head in CONTROL_WORDS:
+            # "do python3 $c > $O", "done", "fi": the control word carries the real command after it
+            tokens = tokens[1:]
+            while tokens and ASSIGNMENT.match(tokens[0]):
+                tokens = tokens[1:]
+            if not tokens:
+                continue
+            head = os.path.basename(tokens[0])
         if head == "cd" or journal_guard._strict_reader(head, tokens[1:]):
             continue
         if head in INLINE_CODE:
             args = tokens[1:]
             flag = INLINE_CODE[head]
-            if flag not in args or args.index(flag) + 1 >= len(args):
-                return False  # an interpreter run on a file: the file is what it really runs
-            code = args[args.index(flag) + 1]
-            # the code is read RAW here: its own quotes would be masked by gesture_in, and a
-            # gesture written inside them (os.system('git commit -m x')) must stay visible
-            if any(re.search(pattern, code) for pattern in GESTURES):
-                return False  # the inline code runs a gesture
-            if head in ("sh", "bash", "zsh") and not transparent_call(code, cwd, depth - 1):
-                return False
-            continue
+            if flag in args and args.index(flag) + 1 < len(args):
+                code = args[args.index(flag) + 1]
+                # the code is read RAW here: its own quotes would be masked by gesture_in, and a
+                # gesture written inside them (os.system('git commit -m x')) must stay visible
+                if any(re.search(pattern, code) for pattern in GESTURES):
+                    return False  # the inline code runs a gesture
+                if head in ("sh", "bash", "zsh") and not transparent_call(code, cwd, depth - 1):
+                    return False
+                continue
+            # 2026-12-11 (lot 47): an interpreter run on a file is judged on the writes the piece
+            # names ("python3 $c > $O" writing only the scratchpad is transparent); a run naming no
+            # target ("bash gen.sh") still hides what it really runs and stays a gesture.
         if head in DIR_HEADS:
             for op in [a for a in tokens[1:] if not a.startswith("-")]:
                 t = journal_guard.resolve(op, assigns)
                 if "$" in t or "`" in t or counts_as_write(t, cwd):
                     return False  # a folder made inside the project stays a gesture
             continue
+        if head == "tar":
+            # 2026-12-11 (lot 47): "git archive HEAD | tar -x -C $T" extracts where -C says; the
+            # piece names that folder, so it is judged like any other named target. An extraction
+            # with no -C lands in the folder it runs in and stays a gesture.
+            args = tokens[1:]
+            extracting = any(a in ("--extract", "--get")
+                             or (a.startswith("-") and not a.startswith("--") and "x" in a)
+                             for a in args)
+            if extracting:
+                dest = ""
+                for i, a in enumerate(args):
+                    if a == "-C" and i + 1 < len(args):
+                        dest = args[i + 1]
+                    elif a.startswith("-C") and len(a) > 2:
+                        dest = a[2:]
+                    elif a.startswith("--directory="):
+                        dest = a.split("=", 1)[1]
+                if not dest:
+                    return False  # extracted into the folder it runs in
+                t = journal_guard.resolve(journal_guard.uq(dest), assigns)
+                if "$" in t or "`" in t or counts_as_write(t, cwd):
+                    return False
+                continue
         try:
             targets = journal_guard.write_targets("Bash", {"command": piece}, cwd, assigns)
         except Exception:

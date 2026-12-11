@@ -23,7 +23,9 @@ READER_HEADS = {"cat", "head", "tail", "less", "more", "wc", "grep", "egrep", "f
                 "readlink", "realpath", "basename", "dirname", "test", "[", "echo", "printf", "cut",
                 "sort", "tr", "comm", "join", "paste", "uniq", "pwd", "date", "which", "true"}
 GIT_READERS = {"add", "commit", "diff", "log", "status", "show", "rev-parse", "blame", "shortlog",
-               "describe", "ls-files", "branch"}
+               "describe", "ls-files", "branch",
+               # 2026-12-11 (lot 47): git archive hands its archive to a pipe and writes nothing here
+               "archive"}
 ALL_ARGS = {"rm", "unlink", "touch", "truncate", "tee", "mv"}   # every operand is written
 MODE_FIRST = {"chmod", "chown", "chgrp"}                        # the first operand is a mode
 LAST_ARG = {"cp", "ln", "install", "rsync"}                     # the destination is written
@@ -151,7 +153,12 @@ def strict_reader(head, args):
     if head in READER_HEADS:
         return not (head == "sort" and any(a.startswith(("-o", "--output")) for a in args))
     if head == "sed":
-        return "-n" in args and not any(a.startswith(("-i", "--in-place")) for a in args)
+        # 2026-12-11 (lot 47): sed without -i prints and writes nothing — it is a read even without
+        # -n, even at the end of a pipe ("grep -n x f.txt | sed -E 's/a/b/'").
+        return not any(a.startswith(("-i", "--in-place")) for a in args)
+    if head == "awk":
+        # awk reads, unless its own program redirects to a file ({print > "f"})
+        return not any(">" in a for a in args)
     if head == "find":
         return not any(a in ("-delete", "-exec", "-execdir", "-ok", "-fprint") for a in args)
     if head == "git":

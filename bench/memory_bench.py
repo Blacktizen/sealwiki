@@ -1818,6 +1818,74 @@ if run("bj"):
     report("bj", "(c) the block message asks to give the full answer again",
            blocked(s) and "give your full answer again" in s and "then finish" not in s, s[:300])
 
+# bk — (lot 47, 11/12) a read-only pipe and a run that writes only the scratchpad are not gestures;
+# the text close --check SHOWS settles the gesture it showed: measured 11/12 on a real session with
+# 0.5 — "cd <proj> && grep -n TOK= lancer.sh | sed -E 's/sk-ant-[^\"]+/<masque>/'" was held a gesture
+# to journalize (sed without -i is a read, at the end of a pipe too); a bench run whose every write
+# lands under the scratchpad (O=..., a for loop, git archive | tar -x -C $T, cp) was one too; and an
+# entry copying word for word the 120-character text R1 showed did not settle the gesture it was
+# asked for — a second entry was needed.
+if run("bk"):
+    p, v = mkproj("readpipe")
+    scratch = os.path.join(BANC, "scratch47")
+    os.makedirs(os.path.join(p, "bench"))
+    open(os.path.join(p, "bench", "monscript.py"), "w").write("print('x')\n")
+    open(os.path.join(p, "mk.py"), "w").write("open('long.txt', 'w').write('x')\n")
+    open(os.path.join(p, "mk1.py"), "w").write("open('e1.txt', 'w').write('x')\n")
+    open(os.path.join(p, "mk2.py"), "w").write("open('e2.txt', 'w').write('x')\n")
+    for name in ("f", "f.txt", "e47a.dat", "e47b.dat"):
+        open(os.path.join(p, name), "w").write("a\n")
+    subprocess.run(["git", "-C", p, "add", "-A"], env=ENV)   # HEAD holds bench/monscript.py
+    subprocess.run(["git", "-C", p, "commit", "-q", "-m", "base"], env=ENV)
+    ready("sbk", p, v)
+    ENV["SEALWIKI_SNAP_LIMIT"] = "0"  # the two instantanes never ran: the state of the real session
+    try:
+        # (a) grep piped into sed without -i and without redirection: a read, at the pipe end too
+        tool("sbk", p, "Bash", {"command": "cd %s && grep -n x f.txt | sed -E 's/a/b/'" % p})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(a) grep piped into sed without -i lists nothing",
+               c == 0, "code=" + str(c) + " " + o[:300])
+
+        # (b) the real command 2, adapted to the bench scratchpad: variables assigned in the command,
+        # a for loop of bench runs writing only $O, git archive | tar -x -C $T, cp into $T/bench.
+        # Every write it names lands under the scratchpad folder: not a gesture.
+        cmd_b = ("O=%s/v44.out; P=%s/pyc; for c in \"bench/memory_bench.py . bh\" \"bench/hooks_bench.py\"; "
+                 "do PYTHONPYCACHEPREFIX=$P python3 $c </dev/null > $O 2>&1; echo \"$c rc=$?\"; "
+                 "tail -1 $O | cut -c1-90; done; T=%s/old47; mkdir -p $T && git archive HEAD bench | "
+                 "tar -x -C $T && cp bench/monscript.py $T/bench/" % (scratch, scratch, scratch))
+        tool("sbk", p, "Bash", {"command": cmd_b})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(b) the run writing only under the scratchpad lists nothing",
+               c == 0, "code=" + str(c) + " " + o[:300])
+
+        # (c) a 169-character command whose only distinctive words (python3, mk.py) sit AFTER the
+        # 120-character cut: the entry copies the shown text word for word — the gesture is settled.
+        cmd_c = "cat < f | tr a b | sed -n 1p | wc -l | " * 4 + "python3 mk.py"
+        tool("sbk", p, "Bash", {"command": cmd_c})
+        tool("sbk", p, "Bash", {"command": jadd(v, "note longue", "Decision=" + cmd_c[:120])})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(c) the entry copying the 120-character shown text settles the long gesture",
+               len(cmd_c) > 150 and os.path.exists(os.path.join(p, "long.txt")) and c == 0,
+               "len=%d code=%d %s" % (len(cmd_c), c, o[:300]))
+
+        # (d) sed -i on a file of the project, no entry: still a gesture (must stay green)
+        tool("sbk", p, "Bash", {"command": "cd %s && sed -i.bak 's/a/b/' f.txt" % p})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(d) sed -i.bak on f.txt without entry is still listed",
+               c != 0 and "f.txt" in o, "code=" + str(c) + " " + o[:300])
+
+        # (e) two long gestures, an entry copying the shown text of the first only: the second stays owed
+        cmd_e1 = "cat < e47a.dat | tr a b | sed -n 1p | wc -l | " * 3 + "python3 mk1.py"
+        cmd_e2 = "cat < e47b.dat | tr a b | sed -n 1p | wc -l | " * 3 + "python3 mk2.py"
+        tool("sbk", p, "Bash", {"command": cmd_e1})
+        tool("sbk", p, "Bash", {"command": cmd_e2})
+        tool("sbk", p, "Bash", {"command": jadd(v, "geste long 1", "Decision=" + cmd_e1[:120])})
+        c, o = sw("close", "--check", "--project", p, "--session", "sbk")
+        report("bk", "(e) the entry copying the first shown text leaves the second gesture owed",
+               c != 0 and "e47b.dat" in o and "e47a.dat" not in o, "code=" + str(c) + " " + o[:300])
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)  # cleanup even on failure (lot 35 rule)
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
