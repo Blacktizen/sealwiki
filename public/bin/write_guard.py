@@ -179,6 +179,10 @@ def main() -> int:
         if len(hits) > 3:
             paths_str += f" (+{len(hits) - 3} more)"
         reason = f"sealwiki: refused: protected paths touched: {paths_str}"
+        import refus_chaine  # a refused chained command says nothing of it ran (lot 55, 11/12)
+        reason = refus_chaine.explain(
+            reason, tool_name, tool_input,
+            lambda part: bool(journal_guard.touched("Bash", {"command": part}, protected, cwd)))
         print(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",

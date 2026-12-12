@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2 — 2026-12-12
+- Smoother R1: a gesture already named as settled is not claimed again; a write in another project is settled in that project's vault; a refused chained command says that nothing of it ran.
+- No regression: memory bench 250/250 (no case removed), blank-Claude bac 17/17 and 9/9, blocked turns 3 → 2.
+- You can forget to close: requests and gestures are kept in the vault without a close (since 0.5.1); closing still seals the session.
+- Measured on httpx and django: new machine → sealwiki 24/24 vs built-in memory 0–3/24; previous values 18/18 vs 0/18 for a one-off CLAUDE.md (see README).
+
 ## 0.5.1 — 2026-12-11
 - Fewer false blocks: sealwiki called through a variable (`S=…/sealwiki.py`, `S=$(ls …)`, `"$S"`) is not a gesture; `grep … | sed` without `-i` and runs that only write under the scratchpad are reads.
 - No lost answers: a question ("why had we decided…?") is not a decision, and the block message asks to write the entry then give the full answer again.

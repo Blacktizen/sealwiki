@@ -2151,6 +2151,146 @@ if run("bp"):
     report("bp", "sed -i -e writes index.html only: an entry naming it closes the session",
            c == 0, "code=" + str(c) + " " + o[-300:])
 
+# bq — (lot 54, 11/12) a write outside the project of the session cwd is settled in the vault
+# of ITS OWN project: the entry is judged from the folder of the written file, not from the cwd.
+# "libre" is a plain folder (no vault, no .memoire of its own) inside project B; the session
+# cwd is project A. (A folder under no project at all is not a write path: counts_as_write
+# requires a vault ancestor -- so the free folder sits inside B to reproduce the measured case.)
+if run("bq"):
+    pa, va = mkproj("bqA")
+    pb, vb = mkproj("bqB")
+    pc, vc = mkproj("bqC")
+    libre = os.path.join(pb, "libre")
+    os.makedirs(libre)
+    # (a) write libre/t8.sh (path written through ..), entry in vb naming it: no block
+    ready("sbq1", pa, va)
+    tool("sbq1", pa, "Bash", {"command": "echo x > " + os.path.join(pa, "..", "bqB", "libre", "t8.sh")})
+    tool("sbq1", pa, "Bash", {"command": jadd(vb, "tout8 ecrit", "Decision=write: t8.sh")})
+    s = stop("sbq1", pa)
+    report("bq", "(a) a write outside the cwd project is settled in its own project's vault",
+           not blocked(s), s[:300])
+    # (b) write inside the cwd project, entry in vb naming it: still blocks (0.4.2 lot 5)
+    ready("sbq2", pa, va)
+    tool("sbq2", pa, "Bash", {"command": "echo x > " + os.path.join(pa, "in.txt")})
+    tool("sbq2", pa, "Bash", {"command": jadd(vb, "in ecrit", "Decision=write: in.txt")})
+    s = stop("sbq2", pa)
+    report("bq", "(b) a write inside the cwd project stays settled only in its own vault",
+           blocked(s), s[:300])
+    # (c) write in project C, entry in B's vault naming it: still blocks
+    ready("sbq3", pa, va)
+    tool("sbq3", pa, "Bash", {"command": "echo x > " + os.path.join(pc, "c.txt")})
+    tool("sbq3", pa, "Bash", {"command": jadd(vb, "c ecrit", "Decision=write: c.txt")})
+    s = stop("sbq3", pa)
+    report("bq", "(c) a write in project C is not settled by a sibling project's vault",
+           blocked(s), s[:300])
+    # (d) write in project C, entry in C's vault naming it: no block
+    ready("sbq4", pa, va)
+    tool("sbq4", pa, "Bash", {"command": "echo x > " + os.path.join(pc, "c2.txt")})
+    tool("sbq4", pa, "Bash", {"command": jadd(vc, "c2 ecrit", "Decision=write: c2.txt")})
+    s = stop("sbq4", pa)
+    report("bq", "(d) a write in project C is settled in project C's vault",
+           not blocked(s), s[:300])
+    # (e) write libre/t9.sh, entry in vb naming autre.txt (not t9.sh): still blocks
+    ready("sbq5", pa, va)
+    tool("sbq5", pa, "Bash", {"command": "echo x > " + os.path.join(libre, "t9.sh")})
+    tool("sbq5", pa, "Bash", {"command": jadd(vb, "autre ecrit", "Decision=write: autre.txt")})
+    s = stop("sbq5", pa)
+    report("bq", "(e) an entry counts only for the path it names",
+           blocked(s), s[:300])
+    # (f) (lot 54b) write pc/c3.txt from cwd pa, entry in va (the cwd project's OWN vault)
+    # naming c3.txt: the ordinary settle still settles it -- the lot 54 rule only ADDS
+    # settlements, it never removes one (regression measured 11/12 on the lot 54 commit).
+    ready("sbq6", pa, va)
+    tool("sbq6", pa, "Bash", {"command": "echo x > " + os.path.join(pc, "c3.txt")})
+    tool("sbq6", pa, "Bash", {"command": jadd(va, "c3 ecrit", "Decision=write: c3.txt")})
+    s = stop("sbq6", pa)
+    report("bq", "(f) an entry in the cwd vault still settles an outside write (no regression)",
+           not blocked(s), s[:300])
+
+# br — (lot 55, 11/12) when a guard refuses one part of a chained Bash command, Claude Code
+# runs NONE of the parts: the refusal text must say "RIEN de cette commande..." and name the
+# refused part, so the other parts get re-run in a separate call. Only the text changes.
+if run("br"):
+    try:
+        p, v = mkproj("chainrefus")
+        with open(os.path.join(v, "overview.md"), "w", encoding="utf-8") as f:
+            f.write("# chainrefus - where we stand\n" + "ligne de memoire R. " * 300 + "\n")
+
+        def br_pre(session, name, inp):
+            payload = {"session_id": session, "cwd": p, "hook_event_name": "PreToolUse",
+                       "tool_name": name, "tool_use_id": "tbr", "tool_input": inp,
+                       "transcript_path": ""}
+            return fire("PreToolUse", payload, p)
+
+        def br_reason(out):
+            """The permissionDecisionReason of a refusal in hook output ('' when none)."""
+            for chunk in out.split("\n"):
+                chunk = chunk.strip()
+                if not chunk:
+                    continue
+                try:
+                    d = json.loads(chunk)
+                except Exception:
+                    continue
+                r = d.get("hookSpecificOutput", {}).get("permissionDecisionReason")
+                if r:
+                    return r
+            return ""
+
+        ANCIEN = "Write to the vault refused"  # the old verrou text (the bench runs SEALWIKI_LANG=en)
+        prot = os.path.join(os.path.realpath(HOME), ".sealwiki", "sessions", "br.txt")
+
+        # (a) chained command refused by the reading gate: the text says nothing of it ran,
+        # names the journal_add part as refused, and lists "echo a" among the parts to re-run
+        start("sbr1", p)
+        cmd_a = ("echo a > " + os.path.join(p, "notes.txt") + "; "
+                 + jadd(os.path.realpath(v), "entree chainee", "Decision=les deux parties"))
+        out_a = br_pre("sbr1", "Bash", {"command": cmd_a})
+        ra = br_reason(out_a)
+        ia = ra.find("RIEN de cette commande")
+        report("br", "(a) chained Bash refused by the reading gate: text says RIEN ran, names the journal_add part",
+               '"deny"' in out_a and ia >= 0 and "journal_add.py" in ra[ia:] and "echo a" in ra[ia:],
+               out_a[:300])
+
+        # (b) the journal_add call alone: refusal, text exactly the old one (no chained line)
+        start("sbr2", p)
+        out_b = br_pre("sbr2", "Bash", {"command": jadd(os.path.realpath(v), "entree seule", "Decision=une partie")})
+        rb = br_reason(out_b)
+        report("br", "(b) single-part command refused: the text is exactly the old one",
+               '"deny"' in out_b and rb.startswith(ANCIEN) and "RIEN de cette commande" not in rb,
+               out_b[:300])
+
+        # (c) same session as (a), after a Read of the overview: the chained command runs (gate unchanged)
+        tool("sbr1", p, "Read", {"file_path": os.path.join(v, "overview.md")})
+        st_c = tool("sbr1", p, "Bash", {"command": cmd_a})
+        report("br", "(c) after reading the overview, the chained command of (a) is not refused",
+               st_c != "deny", st_c)
+
+        # (d) chained command touching a protected session log: write_guard refuses; the text
+        # says nothing ran and names the echo part as the refused one
+        start("sbr3", p)
+        out_d = br_pre("sbr3", "Bash", {"command": "ls; echo x > " + prot})
+        rd = br_reason(out_d)
+        id_ = rd.find("RIEN de cette commande")
+        report("br", "(d) chained Bash touching a protected path: text says RIEN ran, names the echo part",
+               rd.startswith("sealwiki: refused: protected paths touched")
+               and id_ >= 0 and "echo x" in rd[id_:],
+               out_d[:300])
+
+        # (e) the Write tool on the same protected path: refusal, no chained-command line (not Bash)
+        out_e = br_pre("sbr3", "Write", {"file_path": prot, "content": "x"})
+        report("br", "(e) Write tool on a protected path: refusal without the chained-command line",
+               '"deny"' in out_e and "RIEN de cette commande" not in br_reason(out_e),
+               out_e[:300])
+
+        # (f) chained command with no vault target, session that has not read the overview: allowed
+        start("sbr4", p)
+        out_f = br_pre("sbr4", "Bash", {"command": "ls; echo a > " + os.path.join(p, "notes2.txt")})
+        report("br", "(f) chained Bash with no vault target: no refusal (gate unchanged)",
+               '"deny"' not in out_f, out_f[:300])
+    finally:
+        shutil.rmtree(BANC, ignore_errors=True)
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

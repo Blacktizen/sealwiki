@@ -272,12 +272,24 @@ def _cmd_pre():
             return
 
         if targets_vault(payload, vault) and not read_marked(vault, session_id):
+            import refus_chaine  # a refused chained command says nothing of it ran (lot 55, 11/12)
+
+            def _culprit(part):
+                sub = dict(payload)
+                sub_input = dict(tool_input) if isinstance(tool_input, dict) else {}
+                sub_input["command"] = part
+                sub["tool_input"] = sub_input
+                return targets_vault(sub, vault)
+
+            reason = refus_chaine.explain(
+                "Écriture dans le vault refusée : relis d'abord "
+                + overview_path(vault) + " avec l'outil Read (exigé après le démarrage, /clear ou une compaction).",
+                tool_name, tool_input, _culprit)
             out = {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "deny",
-                    "permissionDecisionReason": "Écriture dans le vault refusée : relis d'abord "
-                        + overview_path(vault) + " avec l'outil Read (exigé après le démarrage, /clear ou une compaction)."
+                    "permissionDecisionReason": reason
                 }
             }
             print(json.dumps(out, ensure_ascii=False))
