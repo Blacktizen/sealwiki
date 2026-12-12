@@ -7,7 +7,7 @@
 **A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.5.1-blue)
+![version](https://img.shields.io/badge/version-0.5.2-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![network](https://img.shields.io/badge/network-none-brightgreen)
@@ -15,7 +15,7 @@
 
 Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero network · zero AI calls
 
-0.5 is lighter: 26 763 → 18 250 lines, 14 modules removed, same memory bench (196/196).
+**Measured on real GitHub projects (httpx, django):** new machine or new teammate → sealwiki **24/24** decisions, Claude Code's built-in memory **0–3/24**. Previous values → sealwiki **18/18**, a one-off CLAUDE.md **0/18**.
 
 [Quick start](#-quick-start) · [How it works](#%EF%B8%8F-how-it-works) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [How it keeps memory complete](#-how-it-keeps-your-memory-complete) · [Report a problem](#-young-and-improving-with-every-release) · [FAQ](#-faq) · [Français](#-en-français)
 
@@ -64,7 +64,7 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 At the start of every session, one line tells you it is on, where your memory is, and what to do:
 
 ```
-🦭 sealwiki 0.5.1 · on — project memory: ~/code/my-app/vault · say “close” to save the session
+🦭 sealwiki 0.5.2 · on — project memory: ~/code/my-app/vault · say “close” to save the session
 ```
 
 🟢 everything is plugged in · 🟠 something needs fixing, followed by one 🔴 line per problem with its fix.
@@ -104,6 +104,22 @@ vault/
 | Dependencies / network  | services, packages                         | **none**                                      |
 
 Use sealwiki when the memory must be **reliable**: decisions you will be held to, long projects, several sessions or several assistants on the same code.
+
+## 📊 Measured on real projects (12 Dec 2026, sealwiki 0.5.2)
+
+Public repositories **httpx** and **django**, played by Claude Code on a local model: 8 sessions, 24 to 48 decisions
+of which some change along the way, then a quiz in a fresh session. Each memory runs isolated (no personal config).
+
+| What is asked | **sealwiki** | Claude Code built-in memory | CLAUDE.md committed once |
+|---|---|---|---|
+| Current decisions, same machine | **24/24 · 47/48** | 24/24 · 48/48 | 24/24 · 48/48 |
+| Current decisions, **new machine / teammate** | **24/24 · 47/48** | 3/24 · 0/48 | 24/24 · 48/48 |
+| **The value before the current one** (18 changed settings) | **18/18** | — | 0/18 |
+
+**What it means:** the memory travels with the repository, and it keeps the **history**, not only the last word.
+Honest limits: a user who commits CLAUDE.md after *every* session matches it (18/18 via `git log`), about 2× faster —
+sealwiki does that discipline for you. Inside one long session, Claude Code's own compaction already keeps
+everything (48/48 with or without sealwiki). One run each: a sign, not a ranking.
 
 ## 📊 Measured against the others
 
