@@ -7,7 +7,7 @@
 **A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.5.2-blue)
+![version](https://img.shields.io/badge/version-0.5.3-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![network](https://img.shields.io/badge/network-none-brightgreen)
@@ -64,7 +64,7 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 At the start of every session, one line tells you it is on, where your memory is, and what to do:
 
 ```
-🦭 sealwiki 0.5.2 · on — project memory: ~/code/my-app/vault · say “close” to save the session
+🦭 sealwiki 0.5.3 · on — project memory: ~/code/my-app/vault · say “close” to save the session
 ```
 
 🟢 everything is plugged in · 🟠 something needs fixing, followed by one 🔴 line per problem with its fix.

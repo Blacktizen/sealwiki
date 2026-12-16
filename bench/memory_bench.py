@@ -2207,6 +2207,63 @@ if run("bq"):
     report("bq", "(f) an entry in the cwd vault still settles an outside write (no regression)",
            not blocked(s), s[:300])
 
+# bs — code held by a heredoc or by quotes is data, never a file name; real writes stay seen; an entry
+# whose text comes from $(cat file) settles what it really wrote; the block message fits the reader
+if run("bs"):
+    snap_limit = ENV.pop("SEALWIKI_SNAP_LIMIT", None)  # left at 0 by earlier scenarios: here the snapshots run
+    JS = "const f = (a) => {await g(a)}; if (w > innerWidth) l.push(1); [...d.images].filter(i => !i.naturalWidth)"
+    p, v = mkproj("codetext")
+    ready("sbs1", p, v)
+    prompt("sbs1", p, "Check the page.")
+    tool("sbs1", p, "Bash", {"command": "python3 - <<'E'\nt = '" + JS + "'\nprint(len(t) > 3, \"don't\")\nE"})
+    tool("sbs1", p, "Bash", {"command": "echo --code='" + JS + "'"})
+    s = stop("sbs1", p)
+    report("bs", "(a) code in a heredoc or in quotes is not a written file", not blocked(s), s[:300])
+    prompt("sbs1", p, "Thanks, what is next?")
+    s = stop("sbs1", p)
+    report("bs", "(b) a later turn without any tool is not blocked", not blocked(s), s[:300])
+
+    p, v = mkproj("heredocfile")
+    ready("sbs2", p, v)
+    prompt("sbs2", p, "Write the page.")
+    tool("sbs2", p, "Bash", {"command": "cat > page.js <<'E'\n" + JS + "\nE"})
+    s = stop("sbs2", p)
+    report("bs", "(c) cat > page.js <<'E' blocks and names page.js alone", blocked(s) and "write: page.js. Run" in s, s[:300])
+    tool("sbs2", p, "Bash", {"command": "python3 - <<'E'\nopen('gen.txt', 'w').write('a => b')\nE"})
+    s = stop("sbs2", p)
+    report("bs", "(d) a file written by a heredoc script still blocks", blocked(s) and "write: page.js, gen.txt. Run" in s, s[:300])
+
+    # the entry's text comes from a file: the command never shows it, log.md does
+    note = os.path.join(BANC, "note.txt")
+    by_file = jadd(v, "Entry by file", "Decision=$(cat " + note + ")")
+    open(note, "w").write("only page.js")
+    prompt("sbs2", p, "Go on.")
+    tool("sbs2", p, "Bash", {"command": by_file})
+    s = stop("sbs2", p)
+    report("bs", "(e) an entry by $(cat file) settles what it names, and nothing else",
+           blocked(s) and "write: gen.txt. Run" in s, s[:300])
+    open(note, "w").write("and gen.txt")
+    prompt("sbs2", p, "Go on.")
+    tool("sbs2", p, "Bash", {"command": by_file})
+    s = stop("sbs2", p)
+    report("bs", "(f) the second entry by $(cat file) settles the rest", not blocked(s), s[:300])
+    prompt("sbs2", p, "Thanks.")
+    s = stop("sbs2", p)
+    report("bs", "(g) a logged gesture is not asked again on the next turn", not blocked(s), s[:300])
+
+    p, v = mkproj("reader")
+    ready("sbs3", p, v)
+    prompt("sbs3", p, "Write a file.")
+    tool("sbs3", p, "Bash", {"command": "echo x > seen.txt"})
+    for value, short in (("1", True), ("0", False)):
+        ENV["CLAUDE_CODE_SESSION_ATTENDED"] = value
+        s = stop("sbs3", p)
+        report("bs", "(h) attended=" + value + (": one short line, no repeated answer" if short else ": the full answer again"),
+               blocked(s) and ("do not repeat it" in s) == short and ("give your full answer again" in s) != short, s[:400])
+    del ENV["CLAUDE_CODE_SESSION_ATTENDED"]
+    if snap_limit is not None:
+        ENV["SEALWIKI_SNAP_LIMIT"] = snap_limit
+
 # br — (lot 55, 11/12) when a guard refuses one part of a chained Bash command, Claude Code
 # runs NONE of the parts: the refusal text must say "RIEN de cette commande..." and name the
 # refused part, so the other parts get re-run in a separate call. Only the text changes.

@@ -247,8 +247,15 @@ def reason(missing, folder=""):
             _root, vault = vault_locate.resolve(folder)
         except Exception:
             vault = ""
+    # 2026-12-11 (lot 46): under claude -p only the LAST message reaches the user, so the answer must be
+    # given again. 2026-12-16 (lot 58): in an attended session (the app, the terminal) every message is
+    # on screen, and repeating the answer showed it twice. Claude Code says which: 1 attended, 0 not.
+    if os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "1":
+        ending = "then end with one short line: the user already sees your answer above, do not repeat it."
+    else:
+        ending = "then give your full answer again (the user sees only your last message)."
     return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(
-        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, then give your full answer again (the user sees only your last message). The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
+        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, " + ending + " The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
 
 
 def has_vault(folder):

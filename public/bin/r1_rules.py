@@ -351,7 +351,35 @@ def entry_named(entry, command):
                 if isinstance(field, (list, tuple)) and len(field) == 2 and str(field[1]).strip():
                     parts.append(str(field[1]))
             return " ".join(parts)
-    return entry_text(command)
+    text = entry_text(command)
+    if isinstance(entry, dict) and ("$" in text or "`" in text):
+        text += " " + written_text(entry, command)
+    return text
+
+
+def written_text(entry, command):
+    """What log.md really holds for a journal call whose text the shell expanded, "" when not found.
+
+    2026-12-16 (lot 58): an entry given as --field "Decision=$(cat note.txt)" named every file in
+    log.md, but the command only showed "$(cat note.txt)": the same gestures were asked again at
+    every turn. Read by its title, in the vaults the call names, dated within 10 minutes of it."""
+    try:
+        import chain_rules
+        start = datetime.datetime.fromisoformat(entry["ts"])
+        start = (start.astimezone() if start.tzinfo else start).replace(second=0, microsecond=0, tzinfo=None)
+        title, found = title_of(command), []
+        for vault in log_vaults(command, entry.get("cwd", "")):
+            with open(os.path.join(entry.get("cwd", ""), vault, "log.md"), encoding="utf-8") as handle:
+                sealed = chain_rules.entries(handle.read())
+            for item in sealed:
+                head = re.match(r"## \[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.*)\n", item["body"])
+                if head and item["hash"] and head.group(2) == title:
+                    late = datetime.datetime.fromisoformat(head.group(1)) - start
+                    if datetime.timedelta(0) <= late <= datetime.timedelta(minutes=10):
+                        found.append(item["body"])
+        return " ".join(found)
+    except Exception:
+        return ""
 
 
 def log_vaults(command, cwd=""):

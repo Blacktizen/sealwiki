@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.3 — unreleased
+- Code is not a file name: JavaScript or Python held by a heredoc or by quotes (`=>`, `a > b`) no longer shows up as written files. The real target of `cat > file <<'E'`, files a script writes and heredocs run by `bash` are still seen.
+- More real writes seen: an apostrophe in a heredoc or a comment used to make the whole command unreadable, so its writes were missed.
+- A logged gesture is not asked again when the entry's text came from `$(cat file)`: the guard reads what `log.md` really holds.
+- After a block, an attended session (app, terminal) is asked for one short line; under `claude -p`, where only the last message is shown, the full answer is still asked for.
+- The start line and the MCP server show the right version again (0.5.2 still said 0.5.1).
+
 ## 0.5.2 — 2026-12-12
 - Smoother R1: a gesture already named as settled is not claimed again; a write in another project is settled in that project's vault; a refused chained command says that nothing of it ran.
 - No regression: memory bench 250/250 (no case removed), blank-Claude bac 17/17 and 9/9, blocked turns 3 → 2.

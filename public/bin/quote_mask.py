@@ -2,10 +2,13 @@
 """Masks the quoted text of a shell command the way the shell reads it."""
 
 import os
+import re
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1")
 
 
 def region_end(text, i, kind, level=0):
@@ -77,6 +80,12 @@ def region_end(text, i, kind, level=0):
                 if e == -1:
                     return -1
                 k = e
+            elif kind == "paren" and HEREDOC.match(text, k) and text[k - 1] != "<":
+                # 2026-12-16 (lot 58): in "$(cat <<'E' ... E)" the body is data, an apostrophe
+                # or a ) inside it closes nothing
+                m = HEREDOC.match(text, k)
+                last = re.compile(r"\n\t*" + re.escape(m.group(2)) + r"(?=\n|$)").search(text, m.end())
+                k = last.end() if last else m.end()
             elif kind == "paren" and text[k] == "#" and (
                 k == i or text[k - 1] in " \t\n;|&("
             ):

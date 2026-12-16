@@ -75,16 +75,17 @@ def terminal_writes(command: str, cwd: str, depth: int = 3) -> list[str]:
                 result.append(target)
 
         pieces = [command]
+        text, run_bodies = journal_guard.lift(command)  # code held by a heredoc is data (lot 58)
         if r1_rules.is_log_call(command) and shell_split is not None:
             # an entry written in the same command must not hide the writes beside it (2026-12-08)
-            pieces = [piece for piece in shell_split.split_segments(command)
-                      if not r1_rules.is_log_call(piece)]
+            pieces = [piece for piece in shell_split.split_segments(text)
+                      if not r1_rules.is_log_call(piece)] + run_bodies
         for piece in pieces:
             for target in journal_guard.write_targets("Bash", {"command": piece}, working_dir):
                 add(target)
 
         if depth > 0:
-            for payload in r1_rules.wrapped_payloads(command):
+            for payload in [w for t in [text] + run_bodies for w in r1_rules.wrapped_payloads(t)]:
                 for path in terminal_writes(payload, working_dir, depth - 1):
                     add(path)
 
