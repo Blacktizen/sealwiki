@@ -61,13 +61,14 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 
 ## 👀 What you see
 
-At the start of every session, one line tells you it is on, where your memory is, and what to do:
+At the start of every session, two lines: it is on, and how to save.
 
 ```
-🦭 sealwiki 0.5.3 · on — project memory: ~/code/my-app/vault · say “close” to save the session
+➡️ 🦭 sealwiki 0.5.3 is on ✅
+➡️ say “close” to save to the project memory
 ```
 
-🟢 everything is plugged in · 🟠 something needs fixing, followed by one 🔴 line per problem with its fix.
+Nothing else, unless something is broken: then a third line, `⚠️ to fix: …`, sends you to `/sealwiki:doctor`.
 Messages are in English, or in French on a French system (`SEALWIKI_LANG=en|fr` to choose).
 
 Your vault is plain Markdown you can read, diff and push — see a real one in [`examples/demo/vault`](examples/demo/vault):
@@ -232,9 +233,9 @@ sealwiki est une mémoire de projet pour Claude Code, en Markdown + Git : un jou
 
 **Installer** (dans Claude Code) : `/plugin marketplace add Blacktizen/sealwiki`, puis `/plugin install sealwiki@sealwiki`, puis redémarrer la session.
 
-**À retenir** : dites « clôture » avant de partir (toute langue marche) : la session est enregistrée dans la mémoire du projet. Ou tapez `/sealwiki:close` (état : `/sealwiki:doctor`). Les messages sont en français sur un système français (`SEALWIKI_LANG=fr` pour l'imposer). Le bandeau du démarrage le rappelle : 🟢 tout est branché, 🟠 quelque chose à corriger (une ligne 🔴 par problème, avec la correction).
+**À retenir** : dites « clôture » avant de partir (toute langue marche) : la session est enregistrée dans la mémoire du projet. Ou tapez `/sealwiki:close` (état : `/sealwiki:doctor`). Les messages sont en français sur un système français (`SEALWIKI_LANG=fr` pour l'imposer). Le démarrage le rappelle ; une ligne ⚠️ n'apparaît que si quelque chose est à réparer.
 
-**La première ligne** du démarrage dit que sealwiki est branché et où est le vault.
+**Au démarrage**, deux lignes : sealwiki est branché, et comment enregistrer. Le détail est dans `/sealwiki:doctor`.
 
 **OVERVIEW À REVOIR** : si des décisions sont journalisées depuis le dernier sceau et que `overview.md` n'a pas bougé, la clôture refuse ; il faut relire l'overview et la mettre d'accord avec les décisions.
 

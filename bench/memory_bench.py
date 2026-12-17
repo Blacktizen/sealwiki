@@ -981,6 +981,47 @@ if run("ao"):
     report("ao", "(b) the banner with no project open carries 'sealwiki ' + VERSION too",
            bool(ver) and ("sealwiki " + ver) in msg2, "ver=" + ver + " msg=" + msg2[:300])
 
+# bt — the welcome is two plain lines (17/12): no raw command, no path, no developer detail; a guard that
+# is off is still named; nothing is repeated after a compaction; the home folder never becomes a project;
+# a long overview is not shown twice.
+if run("bt"):
+    def hello(cwd, source="startup", **env):
+        q = subprocess.run([sys.executable, "-I", os.path.join(env.pop("bin", BIN), "sealwiki.py"), "doctor", "--hook"],
+                           input=json.dumps({"session_id": "sbt", "cwd": cwd, "hook_event_name": "SessionStart",
+                                             "source": source, "transcript_path": ""}),
+                           capture_output=True, text=True, env=dict(ENV, SEALWIKI_LANG="en", **env), cwd=cwd)
+        d = json.loads(q.stdout or "{}")
+        return d.get("systemMessage", ""), d.get("hookSpecificOutput", {}).get("additionalContext", "")
+    p, v = mkproj("welcome")
+    os.makedirs(os.path.join(p, ".sealwiki"), exist_ok=True)
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "w") as f:
+        f.write(json.dumps({"session": "old", "ts": "2026-01-01T10:00:00", "geste": "git commit -q -F secret-name.txt"}) + "\n")
+    msg, ctx = hello(p)
+    report("bt", "(a) in a project: two lines, on and how to save", len(msg.splitlines()) == 2 and "is on ✅" in msg and "close" in msg, msg)
+    report("bt", "(b) no raw command and no path in the welcome", "secret-name" not in msg and v not in msg and "python3" not in msg, msg)
+    report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --check" in ctx and "update overview.md" in ctx
+           and "n'importe" not in ctx and "utilisateur" not in ctx, ctx[:600])
+    fresh = os.path.join(BANC, "fresh-bt"); os.makedirs(fresh)
+    new, _ = hello(fresh, SEALWIKI_HOME=os.path.join(BANC, "home-bt"))
+    report("bt", "(c2) a brand-new folder: two lines, and how to save is said from the first session",
+           len(new.splitlines()) == 2 and "say “close”" in new, new)
+    msg, ctx = hello(p, "compact")
+    report("bt", "(d) after a compaction: no welcome, the close command stays", msg == "" and "✅" not in ctx and "close --check" in ctx, msg + ctx[:200])
+    copy = os.path.join(BANC, "copy-bt"); shutil.copytree(os.path.dirname(os.path.dirname(BIN)), copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
+    hj = os.path.join(copy, "hooks", "hooks.json")
+    hd = json.load(open(hj)); hd["hooks"].pop("Stop"); json.dump(hd, open(hj, "w"))
+    msg, _ = hello(p, bin=os.path.join(copy, "public", "bin"))
+    report("bt", "(e) a guard that is off is still named, with where to look", "to fix" in msg and "guards" in msg and "/sealwiki:doctor" in msg, msg)
+    house = os.path.join(BANC, "house"); os.makedirs(house)
+    msg, ctx = hello(house, HOME=house)
+    report("bt", "(f) the home folder is never turned into a project", "vault_new.py" not in ctx and "project folder" in msg, msg + ctx[:300])
+    with open(os.path.join(v, "overview.md"), "a") as f:
+        f.write("\n- MARK-LONG " + "word " * 900 + "\n")
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "start"],
+                       input=json.dumps({"session_id": "sbt2", "cwd": p, "hook_event_name": "SessionStart", "source": "startup"}),
+                       capture_output=True, text=True, env=ENV, cwd=p)
+    report("bt", "(g) a long overview is asked for, not shown twice", "overview.md" in q.stdout and "MARK-LONG" not in q.stdout, q.stdout[:300])
+
 # ap — (relecture 09/12, lot 22) three holes left by the lot 20-21 work: (a) a git wipe wrapped in
 # bash -c / sh -c / zsh -c / eval passed write_guard -- the text handed to a shell must be judged
 # like a direct command, recursively; (b) is_close_command matched sealwiki.py followed by close
@@ -1522,7 +1563,7 @@ if run("ba"):
     try:
         s1 = start("sba1", p)
         report("ba", "(a) in a project, the banner says the close saves the session in the project memory",
-               "dites « clôture »" in s1 and "mémoire du projet" in s1, s1[:300])
+               "« clôture » pour enregistrer" in s1 and "mémoire du projet" in s1, s1[:300])
         s2 = start("sba2", g)
         report("ba", "(b) in a git folder without a vault, a new project gets its memory without asking",
                "crée la mémoire sans rien demander" in s2 and "Avant tout autre geste" not in s2, s2[:300])

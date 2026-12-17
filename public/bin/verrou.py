@@ -230,11 +230,11 @@ def _cmd_start():
         if overview_text and len(overview_text) <= 3000:
             # lot 51 (11/12): the whole overview is shown at start-up -> it counts as read for this session
             lines.append("OVERVIEW (" + overview_path(vault) + ") : montre en entier — la lecture est comptee, aucune relecture exigee.")
+            lines.append(overview_text)
             mark_read(vault, session_id)
         else:
+            # 2026-12-17 : la reprise montre déjà cette page ; la répéter coûtait 3000 caractères pour rien.
             lines.append("OVERVIEW (" + overview_path(vault) + ") : à relire avec l'outil Read avant toute écriture dans le vault.")
-        if overview_text:
-            lines.append(overview_text[:3000])
 
         texte = "\n".join(lines)
         out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": texte}}
@@ -509,8 +509,8 @@ def _autotest_body(tmp):
         ctx = parsed["hookSpecificOutput"]["additionalContext"]
     except Exception:
         ctx = ""
-    ok1 = ok1 and "REPERE-AUTOTEST" in ctx and "MODE RATTRAPAGE" not in ctx
-    results.append(("PASS" if ok1 else "FAIL", 1, "REPERE-AUTOTEST present, MODE RATTRAPAGE absent", repr(ctx[:80])))
+    ok1 = ok1 and "OVERVIEW (" in ctx and "REPERE-AUTOTEST" not in ctx and "MODE RATTRAPAGE" not in ctx
+    results.append(("PASS" if ok1 else "FAIL", 1, "OVERVIEW a relire, sans son texte (la reprise le montre), MODE RATTRAPAGE absent", repr(ctx[:80])))
 
     # Epreuve 2 : pre WRITE deny, pre READ, pre WRITE allowed
     out2a, _, _ = _run_sub(["pre"], stdin_data=WRITE, env=env)

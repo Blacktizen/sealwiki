@@ -6,6 +6,10 @@
 - A logged gesture is not asked again when the entry's text came from `$(cat file)`: the guard reads what `log.md` really holds.
 - After a block, an attended session (app, terminal) is asked for one short line; under `claude -p`, where only the last message is shown, the full answer is still asked for.
 - The start line and the MCP server show the right version again (0.5.2 still said 0.5.1).
+- A two-line welcome: `➡️ 🦭 sealwiki 0.5.3 is on ✅` and `➡️ say “close” to save to the project memory`. Paths, guard counts, old gestures and the unplug command moved to `/sealwiki:doctor`; a third line `⚠️ to fix: …` appears only when something is broken.
+- No welcome again after a context compaction, and a long overview is no longer sent twice at start-up.
+- The home folder never becomes a project.
+- At the close, Claude writes a few lines in `overview.md` (what the project is, where it stands, what is next): a new vault no longer stays at “Nothing decided yet”. Claude speaks of “the project memory”, not of hooks and seals.
 
 ## 0.5.2 — 2026-12-12
 - Smoother R1: a gesture already named as settled is not claimed again; a write in another project is settled in that project's vault; a refused chained command says that nothing of it ran.
