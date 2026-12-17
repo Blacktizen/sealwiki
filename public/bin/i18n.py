@@ -39,7 +39,7 @@ TABLE = {
     "➡️ nouveau projet : sa mémoire se crée toute seule, dites « clôture » pour y enregistrer": "➡️ new project: its memory creates itself, say “close” to save to it",
     "Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau ": "With the user, simply speak of “the project memory”: no hook, log, seal ",
     "ni de nombre de fichiers, sauf s'il le demande.": "or file count, unless they ask.",
-    "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, la suite) et todo.md, puis ": "(clôture, close, cierra, schließen...): update overview.md in a few lines (what the project is, where it stands, what is next) and todo.md, then ",
+    "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, la suite) et todo.md, une fois ces pages écrites, écris UNE entrée de journal qui les nomme (overview.md, todo.md), puis ": "(clôture, close, cierra, schließen...): update overview.md in a few lines (what the project is, where it stands, what is next) and todo.md, once these pages are written, write ONE journal entry naming them (overview.md, todo.md), then ",
     "➡️ ouvrez le dossier d'un projet pour avoir sa mémoire": "➡️ open a project folder to get its memory",
     "sealwiki : ce dossier n'est pas un projet, n'y crée pas de mémoire. ": "sealwiki: this folder is not a project, do not create a memory in it. ",
     "Si l'utilisateur démarre un projet, crée-lui un dossier.": "If the user starts a project, create a folder for it.",

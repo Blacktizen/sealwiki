@@ -414,7 +414,7 @@ def _doctor_hook():
                 bandeau.append(_a_reparer(noms))
             context = (SIMPLE + "\nQuand l'utilisateur demande de clore ou d'enregistrer la session, dans n'importe quelle langue "
                        "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, "
-                       "la suite) et todo.md, puis python3 " + os.path.join(BIN, "sealwiki.py")
+                       "la suite) et todo.md, une fois ces pages écrites, écris UNE entrée de journal qui les nomme (overview.md, todo.md), puis python3 " + os.path.join(BIN, "sealwiki.py")
                        + " close --check --project " + root + ", puis la même commande avec close --seal.")
         out = {}
         if accueil:
