@@ -1026,6 +1026,28 @@ if run("bt"):
                        capture_output=True, text=True, env=ENV, cwd=p)
     report("bt", "(g) a long overview is asked for, not shown twice", "overview.md" in q.stdout and "MARK-LONG" not in q.stdout, q.stdout[:300])
 
+# bu — (17/12) a session that went on after an "end" event (compaction, resume) is alive: another session
+# must not catch up its gestures. Seen live: a second window settled 23 gestures of a running session.
+if run("bu"):
+    p, v = mkproj("alive-after-end")
+    sess = os.path.join(BANC, "sess-bu", "2026-12-17"); os.makedirs(sess)
+    now_ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    rows = [{"cwd": p, "tool": "Write", "tool_input": {"file_path": os.path.join(p, "a.py")}, "ts": now_ts, "event": "pre", "id": "w1"},
+            {"cwd": p, "event": "end", "ts": now_ts},
+            {"cwd": p, "tool": "Read", "tool_input": {"file_path": os.path.join(v, "overview.md")}, "ts": now_ts, "event": "pre", "id": "r1"}]
+    with open(os.path.join(sess, "running.jsonl"), "w") as f:
+        for r in rows: f.write(json.dumps(r) + "\n")
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "start"],
+                       input=json.dumps({"session_id": "other", "cwd": p, "hook_event_name": "SessionStart", "source": "startup"}),
+                       capture_output=True, text=True, env=dict(ENV, SEALWIKI_SESSIONS=os.path.dirname(sess)), cwd=p)
+    report("bu", "(a) a session with events after its 'end' is alive: no catch-up, it is named as open",
+           "CATCH-UP" not in q.stdout and "RATTRAPAGE" not in q.stdout and "running" in q.stdout, q.stdout[:400])
+    with open(os.path.join(sess, "running.jsonl"), "a") as f: f.write(json.dumps({"cwd": p, "event": "end", "ts": now_ts}) + "\n")
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "start"],
+                       input=json.dumps({"session_id": "other2", "cwd": p, "hook_event_name": "SessionStart", "source": "startup"}),
+                       capture_output=True, text=True, env=dict(ENV, SEALWIKI_SESSIONS=os.path.dirname(sess)), cwd=p)
+    report("bu", "(b) a session whose last event is 'end' is not called open", "running (" not in q.stdout and "Another session" not in q.stdout, q.stdout[:400])
+
 # ap — (relecture 09/12, lot 22) three holes left by the lot 20-21 work: (a) a git wipe wrapped in
 # bash -c / sh -c / zsh -c / eval passed write_guard -- the text handed to a shell must be judged
 # like a direct command, recursively; (b) is_close_command matched sealwiki.py followed by close

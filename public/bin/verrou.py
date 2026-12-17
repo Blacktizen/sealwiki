@@ -83,7 +83,9 @@ def sessions_of(root, current):
         ):
             mtime = os.path.getmtime(p)
             # vivante : pas d'evenement end dans son journal, et journal touche il y a moins de ALIVE_MINUTES minutes
-            alive = not any(e.get("event") == "end" for e in entries)
+            # 2026-12-17 : une session reprise après un "end" (compaction, reprise) est vivante :
+            # seul un "end" en DERNIER la dit finie.
+            alive = not (entries and entries[-1].get("event") == "end")
             alive = alive and (datetime.datetime.now().timestamp() - mtime) < ALIVE_MINUTES * 60
             candidates.append((mtime, name, alive))
     candidates.sort(key=lambda x: -x[0])
