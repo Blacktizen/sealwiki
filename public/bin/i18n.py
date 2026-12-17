@@ -136,6 +136,8 @@ TABLE = {
     "n'a pas encore de m\u00e9moire de projet. ": "has no project memory yet. ",
     "Aucun projet connu : cr\u00e9e la m\u00e9moire sans rien demander : python3 ": "No project known here: create the memory without asking: python3 ",
     ", puis fais sa demande.": ", then do what they asked.",
+    " Ensuite, après chaque fichier écrit ou commit, ": " Then, after each file written or commit, ",
+    "note-le d'une entrée de journal (journal_add.py, --vault <dossier>/vault) avant de répondre.": "log it with one journal entry (journal_add.py, --vault <folder>/vault) before answering.",
     "Projets connus :": "Known projects:",
     "sealwiki branché : garde-fous ": "sealwiki on: guards ",
     " actifs (": " active (",

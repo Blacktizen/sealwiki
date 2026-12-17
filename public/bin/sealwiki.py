@@ -32,7 +32,8 @@ NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
 # with — the question serves nothing: the memory is created right away, with the exact command.
 NO_PROJECT_SANS = ("sealwiki : le dossier %s n'a pas encore de m\u00e9moire de projet. "
                    "Aucun projet connu : cr\u00e9e la m\u00e9moire sans rien demander : "
-                   "python3 %s --root %s --name %s, puis fais sa demande.")
+                   "python3 %s --root %s --name %s, puis fais sa demande. Ensuite, après chaque fichier écrit ou commit, "
+                   "note-le d'une entrée de journal (journal_add.py, --vault <dossier>/vault) avant de répondre.")
 USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice | --autotest"
 
 NOTICE = (
