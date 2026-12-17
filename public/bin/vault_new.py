@@ -137,7 +137,7 @@ def run_autotest():
         cmd4 = [sys.executable, script, "--root", R4, "--name", "demo", "--today", "2026-09-26"]
         p4a = subprocess.run(cmd4, capture_output=True, text=True, env=env_clean)
         vault4 = os.path.join(R4, "vault")
-        exp4a_out = "CREATED 12 files in " + vault4 + "\n"
+        exp4a_out = "CREATED the project memory in " + vault4 + "\n"
         cond4a = (p4a.returncode == 0 and p4a.stdout == exp4a_out)
         if cond4a:
             p4b = subprocess.run(cmd4, capture_output=True, text=True, env=env_clean)
@@ -249,7 +249,11 @@ def main():
     vault = os.path.join(root, "vault")
     try:
         create(root, name, today)
-        print("CREATED 12 files in " + vault)
+        if os.path.isdir(os.path.join(root, ".git")):
+            # 2026-12-17 : comme init, l'état local de sealwiki reste hors de git
+            import init_cmd
+            init_cmd._ensure_gitignore(os.path.abspath(root))
+        print("CREATED the project memory in " + vault)
         sys.exit(0)
     except FileExistsError:
         print("REFUSED " + vault + " is not empty: nothing written")

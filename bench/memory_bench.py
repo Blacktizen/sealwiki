@@ -1001,8 +1001,13 @@ if run("bt"):
     report("bt", "(b) no raw command and no path in the welcome", "secret-name" not in msg and v not in msg and "python3" not in msg, msg)
     report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --check" in ctx and "update overview.md" in ctx
            and "n'importe" not in ctx and "utilisateur" not in ctx, ctx[:600])
-    fresh = os.path.join(BANC, "fresh-bt"); os.makedirs(fresh)
+    fresh = os.path.join(BANC, "fresh-bt"); os.makedirs(fresh); subprocess.run(["git", "init", "-q", fresh], env=ENV)
     new, _ = hello(fresh, SEALWIKI_HOME=os.path.join(BANC, "home-bt"))
+    nv = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", fresh, "--name", "fresh"],
+                        capture_output=True, text=True, env=ENV)
+    report("bt", "(c3) a new memory in a git folder keeps .sealwiki/ out of git and says no file count",
+           "12 files" not in nv.stdout and (not os.path.isdir(os.path.join(fresh, ".git"))
+           or ".sealwiki/" in open(os.path.join(fresh, ".gitignore")).read()), nv.stdout)
     report("bt", "(c2) a brand-new folder: two lines, and how to save is said from the first session",
            len(new.splitlines()) == 2 and "say “close”" in new, new)
     msg, ctx = hello(p, "compact")

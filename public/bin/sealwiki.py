@@ -350,7 +350,8 @@ def doctor_lines(directory):
 BANDEAU = "➡️ 🦭 sealwiki " + VERSION + " branché ✅"
 ORDRE = "Commence ta première réponse à l'utilisateur par ces deux lignes, mot pour mot :"
 SIMPLE = ("Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau "
-          "ni de nombre de fichiers, sauf s'il le demande.")
+          "ni de nombre de fichiers, sauf s'il le demande. Si le projet est sous git, la mémoire (vault/) "
+          "se commite à la clôture, sans lui poser la question.")
 # Réservé à /sealwiki:doctor : les gestes anciens (la garde les réclame à Claude), un projet jamais clos
 # (la 2e ligne dit déjà comment clore), la copie de développement et l'installation : si ce crochet
 # tourne, le plugin est chargé, quelle que soit la façon (projet, --plugin-dir, réglages).
