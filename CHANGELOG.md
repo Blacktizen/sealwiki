@@ -10,6 +10,10 @@
 - No welcome again after a context compaction, and a long overview is no longer sent twice at start-up.
 - The home folder never becomes a project.
 - At the close, Claude writes a few lines in `overview.md` (what the project is, where it stands, what is next): a new vault no longer stays at “Nothing decided yet”. Claude speaks of “the project memory”, not of hooks and seals.
+- The close is right the first time again: pages first, then one entry naming them, then the check (blank-Claude bac: 2/10 → 10/10).
+- A new folder's first session is told to log each file and commit: no first block. A new memory adds no file to your `.gitignore` and leaves `git status` clean.
+- A short overview reaches Claude once, and Claude no longer recites it to you.
+- Two windows on one project: a session that went on after an end event (compaction, resume) is alive, so the other window no longer has to catch up its gestures.
 
 ## 0.5.2 — 2026-12-12
 - Smoother R1: a gesture already named as settled is not claimed again; a write in another project is settled in that project's vault; a refused chained command says that nothing of it ran.
