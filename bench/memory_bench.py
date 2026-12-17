@@ -1006,8 +1006,9 @@ if run("bt"):
     nv = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", fresh, "--name", "fresh"],
                         capture_output=True, text=True, env=ENV)
     report("bt", "(c3) a new memory in a git folder keeps .sealwiki/ out of git and says no file count",
-           "12 files" not in nv.stdout and (not os.path.isdir(os.path.join(fresh, ".git"))
-           or ".sealwiki/" in open(os.path.join(fresh, ".gitignore")).read()), nv.stdout)
+           "12 files" not in nv.stdout and not os.path.exists(os.path.join(fresh, ".gitignore"))
+           and ".sealwiki" not in subprocess.run(["git", "-C", fresh, "status", "--porcelain", "-uall"],
+                                                 capture_output=True, text=True).stdout, nv.stdout)
     report("bt", "(c2) a brand-new folder: two lines, and how to save is said from the first session",
            len(new.splitlines()) == 2 and "say “close”" in new, new)
     msg, ctx = hello(p, "compact")

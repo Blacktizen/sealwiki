@@ -249,10 +249,11 @@ def main():
     vault = os.path.join(root, "vault")
     try:
         create(root, name, today)
-        if os.path.isdir(os.path.join(root, ".git")):
-            # 2026-12-17 : comme init, l'état local de sealwiki reste hors de git
-            import init_cmd
-            init_cmd._ensure_gitignore(os.path.abspath(root))
+        # 2026-12-17 : l'état local de sealwiki reste hors de git, sans toucher au .gitignore de
+        # l'utilisateur (sinon le commit de la mémoire n'est plus un commit du vault seul).
+        os.makedirs(os.path.join(root, ".sealwiki"), exist_ok=True)
+        with open(os.path.join(root, ".sealwiki", ".gitignore"), "w", encoding="utf-8") as handle:
+            handle.write("*\n")
         print("CREATED the project memory in " + vault)
         sys.exit(0)
     except FileExistsError:
