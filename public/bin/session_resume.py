@@ -209,6 +209,24 @@ def _fallback_resume(lines, budget=None):
     return "\n".join(out)
 
 
+def _without_shown_overview(lines, vault):
+    """2026-12-17: an overview of 3000 characters or less is shown in full by verrou.py start;
+    the resume says so instead of sending the same lines a second time."""
+    try:
+        with open(os.path.join(vault, "overview.md"), "r", encoding="utf-8") as handle:
+            if len(handle.read()) > 3000:
+                return lines
+    except OSError:
+        return lines
+    if "## Where we stand" not in lines:
+        return lines
+    start = lines.index("## Where we stand")
+    end = start + 1
+    while end < len(lines) and not lines[end].startswith("## "):
+        end += 1
+    return lines[:start + 1] + ["(overview.md, shown in full above)", ""] + lines[end:]
+
+
 def build_context(cwd):
     """Return the resume text for cwd, or None when cwd has no vault.
     Past RESUME_LIMIT the text falls back progressively, never all or nothing.
@@ -220,6 +238,7 @@ def build_context(cwd):
     lines, chain_ok = resume_cmd._build_resume_lines(vault, 5)
     if chain_ok is False:
         return CHAIN_BROKEN_TEXT
+    lines = _without_shown_overview(lines, vault)
     text = "\n".join(lines)
     if len(text) <= RESUME_LIMIT and len(parts(text)) <= PARTS:
         return text

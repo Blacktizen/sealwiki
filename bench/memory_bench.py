@@ -1016,6 +1016,10 @@ if run("bt"):
     msg, ctx = hello(house, HOME=house)
     report("bt", "(f) the home folder is never turned into a project", "vault_new.py" not in ctx and "project folder" in msg, msg + ctx[:300])
     with open(os.path.join(v, "overview.md"), "a") as f:
+        f.write("\n- MARK-SHORT the project is a tiny app\n")
+    full = start("sbt3", p)
+    report("bt", "(g0) a short overview reaches Claude once, not twice", full.count("MARK-SHORT") == 1, full[:300])
+    with open(os.path.join(v, "overview.md"), "a") as f:
         f.write("\n- MARK-LONG " + "word " * 900 + "\n")
     q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "start"],
                        input=json.dumps({"session_id": "sbt2", "cwd": p, "hook_event_name": "SessionStart", "source": "startup"}),
