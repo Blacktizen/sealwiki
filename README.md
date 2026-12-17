@@ -50,9 +50,9 @@ Inside Claude Code:
 
 Restart Claude Code. That's it.
 
-1. **Open any project folder.** No memory yet? Say it is a new project and sealwiki builds its `vault/` for you (otherwise it asks you once, in plain words).
-2. **Work as usual.** Every change and every decision goes into the project's journal.
-3. **Say "close" before leaving.** The session is saved and sealed. Tomorrow, Claude starts where you stopped.
+1. **Open any project folder.** No memory yet? Claude creates its `vault/` at your first request (if you already have other projects, it asks you once, in plain words).
+2. **Work as usual.** Every change and every decision goes into the project's journal, on its own.
+3. **Say "close" before leaving.** Claude writes where the project stands and seals the session. Tomorrow, ask "where were we?": Claude starts where you stopped.
 
 Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line per component, with the exact fix for every FAIL.
 
@@ -236,6 +236,8 @@ sealwiki est une mémoire de projet pour Claude Code, en Markdown + Git : un jou
 **À retenir** : dites « clôture » avant de partir (toute langue marche) : la session est enregistrée dans la mémoire du projet. Ou tapez `/sealwiki:close` (état : `/sealwiki:doctor`). Les messages sont en français sur un système français (`SEALWIKI_LANG=fr` pour l'imposer). Le démarrage le rappelle ; une ligne ⚠️ n'apparaît que si quelque chose est à réparer.
 
 **Au démarrage**, deux lignes : sealwiki est branché, et comment enregistrer. Le détail est dans `/sealwiki:doctor`.
+
+**Trois gestes** : ouvrez le dossier du projet (sa mémoire se crée à la première demande) ; travaillez comme d'habitude ; dites « clôture » avant de partir. Le lendemain : « on en était où ? ».
 
 **OVERVIEW À REVOIR** : si des décisions sont journalisées depuis le dernier sceau et que `overview.md` n'a pas bougé, la clôture refuse ; il faut relire l'overview et la mettre d'accord avec les décisions.
 
