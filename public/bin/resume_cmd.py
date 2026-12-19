@@ -256,7 +256,7 @@ def _build_resume_lines(vault_dir, entries_count):
         "- Never edit an old log entry: the log is sealed and append-only."
     )
     lines.append(
-        "- Before you write, restate the key lines of the Read first pages."
+        "- Read the Read first pages before writing to the vault; no need to quote them to the user."
     )
     # 2026-12-10 (0.4.9 lot 38): the titles above are an index, not the whole memory:
     # the agent must search the log before claiming it does not know.

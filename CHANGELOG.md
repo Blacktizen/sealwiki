@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.3 — unreleased
+- Code is not a file name: JavaScript or Python held by a heredoc or by quotes (`=>`, `a > b`) no longer shows up as written files. The real target of `cat > file <<'E'`, files a script writes and heredocs run by `bash` are still seen.
+- More real writes seen: an apostrophe in a heredoc or a comment used to make the whole command unreadable, so its writes were missed.
+- A logged gesture is not asked again when the entry's text came from `$(cat file)`: the guard reads what `log.md` really holds.
+- After a block, an attended session (app, terminal) is asked for one short line; under `claude -p`, where only the last message is shown, the full answer is still asked for.
+- The start line and the MCP server show the right version again (0.5.2 still said 0.5.1).
+- A two-line welcome: `➡️ 🦭 sealwiki 0.5.3 is on ✅` and `➡️ say “close” to save to the project memory`. Paths, guard counts, old gestures and the unplug command moved to `/sealwiki:doctor`; a third line `⚠️ to fix: …` appears only when something is broken.
+- No welcome again after a context compaction, and a long overview is no longer sent twice at start-up.
+- The home folder never becomes a project.
+- At the close, Claude writes a few lines in `overview.md` (what the project is, where it stands, what is next): a new vault no longer stays at “Nothing decided yet”. Claude speaks of “the project memory”, not of hooks and seals.
+- The close is right the first time again: pages first, then one entry naming them, then the check (blank-Claude bac: 2/10 → 10/10).
+- A new folder's first session is told to log each file and commit: no first block. A new memory adds no file to your `.gitignore` and leaves `git status` clean.
+- A short overview reaches Claude once, and Claude no longer recites it to you.
+- Two windows on one project: a session that went on after an end event (compaction, resume) is alive, so the other window no longer has to catch up its gestures.
+
 ## 0.5.2 — 2026-12-12
 - Smoother R1: a gesture already named as settled is not claimed again; a write in another project is settled in that project's vault; a refused chained command says that nothing of it ran.
 - No regression: memory bench 250/250 (no case removed), blank-Claude bac 17/17 and 9/9, blocked turns 3 → 2.

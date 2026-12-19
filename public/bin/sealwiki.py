@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.5.1"
+VERSION = "0.5.3"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
@@ -32,7 +32,8 @@ NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
 # with — the question serves nothing: the memory is created right away, with the exact command.
 NO_PROJECT_SANS = ("sealwiki : le dossier %s n'a pas encore de m\u00e9moire de projet. "
                    "Aucun projet connu : cr\u00e9e la m\u00e9moire sans rien demander : "
-                   "python3 %s --root %s --name %s, puis fais sa demande.")
+                   "python3 %s --root %s --name %s, puis fais sa demande. Ensuite, après chaque fichier écrit ou commit, "
+                   "note-le d'une entrée de journal (journal_add.py, --vault <dossier>/vault) avant de répondre.")
 USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice | --autotest"
 
 NOTICE = (
@@ -182,7 +183,7 @@ def _locate(directory):
 
 def _check_r1(directory):
     if not _claude_installed(directory):
-        return ("ROUGE", "R1", "crochets non installés dans Claude Code",
+        return ("ROUGE", "R1", PAS_INSTALLE,
                 "claude plugin install sealwiki@sealwiki")
     hooks = None
     try:
@@ -346,6 +347,30 @@ def doctor_lines(directory):
     return lines, green
 
 
+BANDEAU = "➡️ 🦭 sealwiki " + VERSION + " branché ✅"
+ORDRE = "Commence ta première réponse à l'utilisateur par ces deux lignes, mot pour mot :"
+SIMPLE = ("Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau "
+          "ni de nombre de fichiers, sauf s'il le demande. Si le projet est sous git, la mémoire (vault/) "
+          "se commite à la clôture, sans lui poser la question.")
+# Réservé à /sealwiki:doctor : les gestes anciens (la garde les réclame à Claude), un projet jamais clos
+# (la 2e ligne dit déjà comment clore), la copie de développement et l'installation : si ce crochet
+# tourne, le plugin est chargé, quelle que soit la façon (projet, --plugin-dir, réglages).
+HORS_BANDEAU = ("manques", "dernière clôture", "plugin installé", "inscription")
+PAS_INSTALLE = "crochets non installés dans Claude Code"
+
+
+def _rouge(check, directory):
+    try:
+        state, _, detail, _ = check(directory)
+        return state != "VERT" and detail != PAS_INSTALLE
+    except Exception:
+        return True
+
+
+def _a_reparer(noms):
+    return "⚠️ à réparer : " + ", ".join(noms) + " — tapez /sealwiki:doctor"
+
+
 def _doctor_hook():
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -354,64 +379,51 @@ def _doctor_hook():
             return 0
         import r1_rules
         root = r1_rules.project_root(cwd)
-        # 2026-12-04 : la première ligne dit à l'utilisateur que sealwiki tient la mémoire
-        # et que la clôture est ce qui met le vault à jour ; vient ensuite comment débrancher.
-        debrancher = ("Branché : R1 (une entrée de journal par geste), journal scellé, reprise au démarrage, "
-                      "protection des réglages. Débrancher : claude plugin disable sealwiki@sealwiki "
-                      "(réactiver : claude plugin enable sealwiki@sealwiki).")
-        # 2026-12-04 : ordre est construit APRÈS la première ligne et la contient EN ENTIER,
-        # mots pour mots — l assistant ne doit pas la tronquer aux points de suspension.
+        # 2026-12-17 : deux lignes, simples et visuelles ; le détail technique vit dans /sealwiki:doctor.
+        # Après une compaction, la session continue : aucun accueil à répéter.
+        accueil = payload.get("source") != "compact"
         if not root:
-            module, states = _guard_states()  # visible to the user even outside a project (2026-12-03)
-            # 2026-12-08 (lot 6) : le bandeau porte le nom de l'outil, même forme hors projet.
-            premiere = "**🦭 sealwiki " + VERSION + "** · branché — aucun projet ouvert ici"
-            system_message = "\n".join([
-                "🟢 🦭 sealwiki · branché",
-                # 2026-12-09 (0.4.8 lot 21): the banner carries the version too, not only the sentence.
-                "   sealwiki " + VERSION,
-                "   aucun projet ouvert ici",
-                debrancher,
-                module.startup_line(states)])
-            ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
-                     "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :\n"
-                     + premiere)
+            states = _guard_states()[1]  # visible to the user even outside a project (2026-12-03)
             import projets_connus  # la liste des projets connus parle à l'assistant hors projet (2026-12-04)
             connus = projets_connus.known()
+            bandeau = [BANDEAU,
+                       "➡️ pas encore de mémoire ici : Claude vous demandera si le projet est nouveau" if connus
+                       else "➡️ nouveau projet : sa mémoire se crée toute seule, dites « clôture » pour y enregistrer"]
+            if any(s[0] != "VERT" for s in states):
+                bandeau.append(_a_reparer(["garde-fous"]))
+            # 2026-12-17 : le dossier personnel n'est pas un projet ; y créer une mémoire surprendrait.
+            liste = "\n".join(["Projets connus :"] + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", ""))
+                                                     for p in connus])
+            if os.path.realpath(cwd) in (os.path.realpath(os.path.expanduser("~")), os.sep):
+                bandeau[1] = "➡️ ouvrez le dossier d'un projet pour avoir sa mémoire"
+                context = ("sealwiki : ce dossier n'est pas un projet, n'y crée pas de mémoire. "
+                           "Si l'utilisateur démarre un projet, crée-lui un dossier.")
+                if connus:
+                    context += "\n" + liste
             # 2026-12-11 (lot 50): sans projet connu, il n'y a rien a confondre avec un projet
             # existant — la question ne sert a rien : la memoire se cree sans rien demander,
             # avec la commande complete (vrai dossier, nom du dossier).
-            if connus:
-                context = ordre + "\n" + NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)
-                context += "\n" + "\n".join(
-                    ["Projets connus :"]
-                    + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", "")) for p in connus])
+            elif connus:
+                context = NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)
+                context += "\n" + liste
             else:
-                context = ordre + "\n" + NO_PROJECT_SANS % (cwd, os.path.join(BIN, "vault_new.py"), cwd,
-                                                            os.path.basename(os.path.normpath(cwd)))
-            print(json.dumps({"systemMessage": system_message,
-                              "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}, ensure_ascii=False))
-            return 0
-        lines, green = doctor_lines(cwd)
-        import vault_locate
-        vault = vault_locate.resolve(root)[1]
-        # 2026-12-08 (lot 6) : le bandeau porte le nom de l'outil ; le détail seulement s'il y a un ROUGE.
-        premiere = ("**🦭 sealwiki " + VERSION + "** · branché — mémoire du projet : " + vault + " · dites « clôture » pour y enregistrer la session")
-        close_cmd = ("python3 " + os.path.join(BIN, "sealwiki.py") + " close --check --project " + root
-                     + ", puis la même commande avec close --seal")
-        rouges = [ln for ln in lines if ln.startswith("ROUGE")]
-        system_message = "\n".join(
-            [("🟢 " if green else "🟠 ") + "🦭 sealwiki · branché",
-             # 2026-12-09 (0.4.8 lot 21): the banner carries the version too, not only the sentence.
-             "   sealwiki " + VERSION,
-             "   mémoire : " + vault,
-             "   dites « clôture » (ou /sealwiki:close) pour enregistrer la session dans la mémoire du projet"]
-            + ["🔴 " + ln[6:] for ln in rouges]
-            + ["Débrancher : claude plugin disable sealwiki@sealwiki"])
-        ordre = ("Commence ta première réponse à l'utilisateur par cette phrase, mot pour mot, "
-                 "en entier (elle lui dit que sealwiki tient sa mémoire et qu'il doit lancer la clôture) :\n"
-                 + premiere + "\nQuand l'utilisateur demande de clore ou d'enregistrer la session, dans n'importe quelle langue (clôture, close, cierra, schließen...) : " + close_cmd + ".")
-        print(json.dumps({"systemMessage": system_message,
-                          "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ordre}}, ensure_ascii=False))
+                context = NO_PROJECT_SANS % (cwd, os.path.join(BIN, "vault_new.py"), cwd,
+                                             os.path.basename(os.path.normpath(cwd))) + "\n" + SIMPLE
+        else:
+            bandeau = [BANDEAU, "➡️ « clôture » pour enregistrer dans la mémoire du projet"]
+            noms = [n for n, check in zip(NAMES, CHECKS) if n not in HORS_BANDEAU and _rouge(check, cwd)]
+            if noms:
+                bandeau.append(_a_reparer(noms))
+            context = (SIMPLE + "\nQuand l'utilisateur demande de clore ou d'enregistrer la session, dans n'importe quelle langue "
+                       "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, "
+                       "la suite) et todo.md, une fois ces pages écrites, écris UNE entrée de journal qui les nomme (overview.md, todo.md), puis python3 " + os.path.join(BIN, "sealwiki.py")
+                       + " close --check --project " + root + ", puis la même commande avec close --seal.")
+        out = {}
+        if accueil:
+            out["systemMessage"] = "\n".join(bandeau)
+            context = ORDRE + "\n" + "\n".join(bandeau[:2]) + "\n\n" + context
+        out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": context}
+        print(json.dumps(out, ensure_ascii=False))
     except Exception:
         return 0
     return 0
@@ -675,7 +687,7 @@ def _run_autotest():
         # (même précédent qu'0.2.15, commit 6d2b2da, quand la pastille est entrée dans le bandeau).
         # 2026-12-11 (lot 50): hors projet, sans projet connu, le message donne la commande exacte
         # (vrai dossier, nom du dossier) et ne pose plus la question nouveau/existant.
-        ok4 = out.returncode == 0 and "vault_new.py --root " + empty + " --name VIDE" in out.stdout and "projet existant" not in out.stdout and inn.returncode == 0 and msg.lstrip("🟢🟠 ").startswith("🦭 sealwiki · branché")
+        ok4 = out.returncode == 0 and "vault_new.py --root " + empty + " --name VIDE" in out.stdout and "projet existant" not in out.stdout and inn.returncode == 0 and msg.startswith(BANDEAU + "\n") and "manque" not in msg
         report(4, ok4, "rien hors projet, JSON dans un projet, code 0", "codes " + str(out.returncode) + "/" + str(inn.returncode))
 
         # 5: an unknown subcommand is refused with exit 2.

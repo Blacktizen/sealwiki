@@ -88,7 +88,7 @@ if run("a"):
     # le demarrage cree la memoire sans question, avec la commande exacte (vrai dossier, son nom).
     report("a", "le demarrage hors projet, sans projet connu, donne la commande exacte sans question",
            "vault_new.py --root " + d + " --name hors-projet" in s and "projet existant" not in s, s[:300])
-    report("a", "le message visible annonce sealwiki branché", "sealwiki branché" in s or "garde-fous" in s, s[:300])
+    report("a", "le message visible annonce sealwiki branché", "🦭 sealwiki " in s and "branché ✅" in s and "garde-fous" not in s, s[:300])
     report("a", "rien n'est créé tout seul", not os.path.exists(os.path.join(d, "vault")))
 
 # b — nouveau projet : init (la partie « agent » est jouée par un sous-agent)

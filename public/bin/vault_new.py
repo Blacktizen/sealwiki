@@ -12,7 +12,7 @@ DIRS = ["raw", "01-context", "02-decisions", "03-measures", "04-pitfalls", "05-r
 
 SCHEMA = "format_version: 1\n\n# SCHEMA - the rules of {name}'s memory\n\n<!-- REQUIRED-READING\noverview.md\ntodo.md\n-->\n\n## Rules\n- \u26d4\u26d4 One fact lives in one place: link to it, never copy it.\n- \u26d4\u26d4 raw/ is immutable: a source is never edited.\n- \u26d4 log.md is append-only and sealed: add entries with journal_add.py, never edit one.\n- \u26d4 Every live page is listed in index.md, every raw/ file is cited in sources.md.\n- \u2b50\u2b50 Before writing in the vault, read overview.md again with the Read tool (verrou.py refuses otherwise).\n"
 OVERVIEW = "# {name} - where we stand\nupdated: {today}\n\n- \u2b50\u2b50 Vault created on {today}. Nothing decided yet.\n"
-TODO = "# {name} - todo\n\nEach line says who decides: (me) or (operator).\n\n- [ ] (operator) Describe the project in overview.md.\n"
+TODO = "# {name} - todo\n\nEach line says who decides: (me) or (operator).\n\n- [ ] (me) Describe the project in overview.md at the first close.\n"
 INDEX = "# Index\n\n- [[SCHEMA]] the rules\n- [[overview]] where we stand\n- [[todo]] the only list\n- [[log]] the sealed log\n- [[sources]] every raw file\n"
 SOURCES = "# Sources\n\nEvery file of raw/ is cited here by its name.\n"
 LOG_HEAD = "# Log - append-only, sealed\n\n"
@@ -137,7 +137,7 @@ def run_autotest():
         cmd4 = [sys.executable, script, "--root", R4, "--name", "demo", "--today", "2026-09-26"]
         p4a = subprocess.run(cmd4, capture_output=True, text=True, env=env_clean)
         vault4 = os.path.join(R4, "vault")
-        exp4a_out = "CREATED 12 files in " + vault4 + "\n"
+        exp4a_out = "CREATED the project memory in " + vault4 + "\n"
         cond4a = (p4a.returncode == 0 and p4a.stdout == exp4a_out)
         if cond4a:
             p4b = subprocess.run(cmd4, capture_output=True, text=True, env=env_clean)
@@ -249,7 +249,12 @@ def main():
     vault = os.path.join(root, "vault")
     try:
         create(root, name, today)
-        print("CREATED 12 files in " + vault)
+        # 2026-12-17 : l'état local de sealwiki reste hors de git, sans toucher au .gitignore de
+        # l'utilisateur (sinon le commit de la mémoire n'est plus un commit du vault seul).
+        os.makedirs(os.path.join(root, ".sealwiki"), exist_ok=True)
+        with open(os.path.join(root, ".sealwiki", ".gitignore"), "w", encoding="utf-8") as handle:
+            handle.write("*\n")
+        print("CREATED the project memory in " + vault)
         sys.exit(0)
     except FileExistsError:
         print("REFUSED " + vault + " is not empty: nothing written")

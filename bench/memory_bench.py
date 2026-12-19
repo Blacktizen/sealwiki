@@ -981,6 +981,79 @@ if run("ao"):
     report("ao", "(b) the banner with no project open carries 'sealwiki ' + VERSION too",
            bool(ver) and ("sealwiki " + ver) in msg2, "ver=" + ver + " msg=" + msg2[:300])
 
+# bt — the welcome is two plain lines (17/12): no raw command, no path, no developer detail; a guard that
+# is off is still named; nothing is repeated after a compaction; the home folder never becomes a project;
+# a long overview is not shown twice.
+if run("bt"):
+    def hello(cwd, source="startup", **env):
+        q = subprocess.run([sys.executable, "-I", os.path.join(env.pop("bin", BIN), "sealwiki.py"), "doctor", "--hook"],
+                           input=json.dumps({"session_id": "sbt", "cwd": cwd, "hook_event_name": "SessionStart",
+                                             "source": source, "transcript_path": ""}),
+                           capture_output=True, text=True, env=dict(ENV, SEALWIKI_LANG="en", **env), cwd=cwd)
+        d = json.loads(q.stdout or "{}")
+        return d.get("systemMessage", ""), d.get("hookSpecificOutput", {}).get("additionalContext", "")
+    p, v = mkproj("welcome")
+    os.makedirs(os.path.join(p, ".sealwiki"), exist_ok=True)
+    with open(os.path.join(p, ".sealwiki", "manques.jsonl"), "w") as f:
+        f.write(json.dumps({"session": "old", "ts": "2026-01-01T10:00:00", "geste": "git commit -q -F secret-name.txt"}) + "\n")
+    msg, ctx = hello(p)
+    report("bt", "(a) in a project: two lines, on and how to save", len(msg.splitlines()) == 2 and "is on ✅" in msg and "close" in msg, msg)
+    report("bt", "(b) no raw command and no path in the welcome", "secret-name" not in msg and v not in msg and "python3" not in msg, msg)
+    report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --check" in ctx and "update overview.md" in ctx
+           and "n'importe" not in ctx and "utilisateur" not in ctx, ctx[:600])
+    fresh = os.path.join(BANC, "fresh-bt"); os.makedirs(fresh); subprocess.run(["git", "init", "-q", fresh], env=ENV)
+    new, _ = hello(fresh, SEALWIKI_HOME=os.path.join(BANC, "home-bt"))
+    nv = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", fresh, "--name", "fresh"],
+                        capture_output=True, text=True, env=ENV)
+    report("bt", "(c3) a new memory in a git folder keeps .sealwiki/ out of git and says no file count",
+           "12 files" not in nv.stdout and not os.path.exists(os.path.join(fresh, ".gitignore"))
+           and ".sealwiki" not in subprocess.run(["git", "-C", fresh, "status", "--porcelain", "-uall"],
+                                                 capture_output=True, text=True).stdout, nv.stdout)
+    report("bt", "(c2) a brand-new folder: two lines, and how to save is said from the first session",
+           len(new.splitlines()) == 2 and "say “close”" in new, new)
+    msg, ctx = hello(p, "compact")
+    report("bt", "(d) after a compaction: no welcome, the close command stays", msg == "" and "✅" not in ctx and "close --check" in ctx, msg + ctx[:200])
+    copy = os.path.join(BANC, "copy-bt"); shutil.copytree(os.path.dirname(os.path.dirname(BIN)), copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
+    hj = os.path.join(copy, "hooks", "hooks.json")
+    hd = json.load(open(hj)); hd["hooks"].pop("Stop"); json.dump(hd, open(hj, "w"))
+    msg, _ = hello(p, bin=os.path.join(copy, "public", "bin"))
+    report("bt", "(e) a guard that is off is still named, with where to look", "to fix" in msg and "guards" in msg and "/sealwiki:doctor" in msg, msg)
+    house = os.path.join(BANC, "house"); os.makedirs(house)
+    msg, ctx = hello(house, HOME=house)
+    report("bt", "(f) the home folder is never turned into a project", "vault_new.py" not in ctx and "project folder" in msg, msg + ctx[:300])
+    with open(os.path.join(v, "overview.md"), "a") as f:
+        f.write("\n- MARK-SHORT the project is a tiny app\n")
+    full = start("sbt3", p)
+    report("bt", "(g0) a short overview reaches Claude once, not twice", full.count("MARK-SHORT") == 1, full[:300])
+    with open(os.path.join(v, "overview.md"), "a") as f:
+        f.write("\n- MARK-LONG " + "word " * 900 + "\n")
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "start"],
+                       input=json.dumps({"session_id": "sbt2", "cwd": p, "hook_event_name": "SessionStart", "source": "startup"}),
+                       capture_output=True, text=True, env=ENV, cwd=p)
+    report("bt", "(g) a long overview is asked for, not shown twice", "overview.md" in q.stdout and "MARK-LONG" not in q.stdout, q.stdout[:300])
+
+# bu — (17/12) a session that went on after an "end" event (compaction, resume) is alive: another session
+# must not catch up its gestures. Seen live: a second window settled 23 gestures of a running session.
+if run("bu"):
+    p, v = mkproj("alive-after-end")
+    sess = os.path.join(BANC, "sess-bu", "2026-12-17"); os.makedirs(sess)
+    now_ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    rows = [{"cwd": p, "tool": "Write", "tool_input": {"file_path": os.path.join(p, "a.py")}, "ts": now_ts, "event": "pre", "id": "w1"},
+            {"cwd": p, "event": "end", "ts": now_ts},
+            {"cwd": p, "tool": "Read", "tool_input": {"file_path": os.path.join(v, "overview.md")}, "ts": now_ts, "event": "pre", "id": "r1"}]
+    with open(os.path.join(sess, "running.jsonl"), "w") as f:
+        for r in rows: f.write(json.dumps(r) + "\n")
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "start"],
+                       input=json.dumps({"session_id": "other", "cwd": p, "hook_event_name": "SessionStart", "source": "startup"}),
+                       capture_output=True, text=True, env=dict(ENV, SEALWIKI_SESSIONS=os.path.dirname(sess)), cwd=p)
+    report("bu", "(a) a session with events after its 'end' is alive: no catch-up, it is named as open",
+           "CATCH-UP" not in q.stdout and "RATTRAPAGE" not in q.stdout and "running" in q.stdout, q.stdout[:400])
+    with open(os.path.join(sess, "running.jsonl"), "a") as f: f.write(json.dumps({"cwd": p, "event": "end", "ts": now_ts}) + "\n")
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "start"],
+                       input=json.dumps({"session_id": "other2", "cwd": p, "hook_event_name": "SessionStart", "source": "startup"}),
+                       capture_output=True, text=True, env=dict(ENV, SEALWIKI_SESSIONS=os.path.dirname(sess)), cwd=p)
+    report("bu", "(b) a session whose last event is 'end' is not called open", "running (" not in q.stdout and "Another session" not in q.stdout, q.stdout[:400])
+
 # ap — (relecture 09/12, lot 22) three holes left by the lot 20-21 work: (a) a git wipe wrapped in
 # bash -c / sh -c / zsh -c / eval passed write_guard -- the text handed to a shell must be judged
 # like a direct command, recursively; (b) is_close_command matched sealwiki.py followed by close
@@ -1522,7 +1595,7 @@ if run("ba"):
     try:
         s1 = start("sba1", p)
         report("ba", "(a) in a project, the banner says the close saves the session in the project memory",
-               "dites « clôture »" in s1 and "mémoire du projet" in s1, s1[:300])
+               "« clôture » pour enregistrer" in s1 and "mémoire du projet" in s1, s1[:300])
         s2 = start("sba2", g)
         report("ba", "(b) in a git folder without a vault, a new project gets its memory without asking",
                "crée la mémoire sans rien demander" in s2 and "Avant tout autre geste" not in s2, s2[:300])
@@ -2206,6 +2279,63 @@ if run("bq"):
     s = stop("sbq6", pa)
     report("bq", "(f) an entry in the cwd vault still settles an outside write (no regression)",
            not blocked(s), s[:300])
+
+# bs — code held by a heredoc or by quotes is data, never a file name; real writes stay seen; an entry
+# whose text comes from $(cat file) settles what it really wrote; the block message fits the reader
+if run("bs"):
+    snap_limit = ENV.pop("SEALWIKI_SNAP_LIMIT", None)  # left at 0 by earlier scenarios: here the snapshots run
+    JS = "const f = (a) => {await g(a)}; if (w > innerWidth) l.push(1); [...d.images].filter(i => !i.naturalWidth)"
+    p, v = mkproj("codetext")
+    ready("sbs1", p, v)
+    prompt("sbs1", p, "Check the page.")
+    tool("sbs1", p, "Bash", {"command": "python3 - <<'E'\nt = '" + JS + "'\nprint(len(t) > 3, \"don't\")\nE"})
+    tool("sbs1", p, "Bash", {"command": "echo --code='" + JS + "'"})
+    s = stop("sbs1", p)
+    report("bs", "(a) code in a heredoc or in quotes is not a written file", not blocked(s), s[:300])
+    prompt("sbs1", p, "Thanks, what is next?")
+    s = stop("sbs1", p)
+    report("bs", "(b) a later turn without any tool is not blocked", not blocked(s), s[:300])
+
+    p, v = mkproj("heredocfile")
+    ready("sbs2", p, v)
+    prompt("sbs2", p, "Write the page.")
+    tool("sbs2", p, "Bash", {"command": "cat > page.js <<'E'\n" + JS + "\nE"})
+    s = stop("sbs2", p)
+    report("bs", "(c) cat > page.js <<'E' blocks and names page.js alone", blocked(s) and "write: page.js. Run" in s, s[:300])
+    tool("sbs2", p, "Bash", {"command": "python3 - <<'E'\nopen('gen.txt', 'w').write('a => b')\nE"})
+    s = stop("sbs2", p)
+    report("bs", "(d) a file written by a heredoc script still blocks", blocked(s) and "write: page.js, gen.txt. Run" in s, s[:300])
+
+    # the entry's text comes from a file: the command never shows it, log.md does
+    note = os.path.join(BANC, "note.txt")
+    by_file = jadd(v, "Entry by file", "Decision=$(cat " + note + ")")
+    open(note, "w").write("only page.js")
+    prompt("sbs2", p, "Go on.")
+    tool("sbs2", p, "Bash", {"command": by_file})
+    s = stop("sbs2", p)
+    report("bs", "(e) an entry by $(cat file) settles what it names, and nothing else",
+           blocked(s) and "write: gen.txt. Run" in s, s[:300])
+    open(note, "w").write("and gen.txt")
+    prompt("sbs2", p, "Go on.")
+    tool("sbs2", p, "Bash", {"command": by_file})
+    s = stop("sbs2", p)
+    report("bs", "(f) the second entry by $(cat file) settles the rest", not blocked(s), s[:300])
+    prompt("sbs2", p, "Thanks.")
+    s = stop("sbs2", p)
+    report("bs", "(g) a logged gesture is not asked again on the next turn", not blocked(s), s[:300])
+
+    p, v = mkproj("reader")
+    ready("sbs3", p, v)
+    prompt("sbs3", p, "Write a file.")
+    tool("sbs3", p, "Bash", {"command": "echo x > seen.txt"})
+    for value, short in (("1", True), ("0", False)):
+        ENV["CLAUDE_CODE_SESSION_ATTENDED"] = value
+        s = stop("sbs3", p)
+        report("bs", "(h) attended=" + value + (": one short line, no repeated answer" if short else ": the full answer again"),
+               blocked(s) and ("do not repeat it" in s) == short and ("give your full answer again" in s) != short, s[:400])
+    del ENV["CLAUDE_CODE_SESSION_ATTENDED"]
+    if snap_limit is not None:
+        ENV["SEALWIKI_SNAP_LIMIT"] = snap_limit
 
 # br — (lot 55, 11/12) when a guard refuses one part of a chained Bash command, Claude Code
 # runs NONE of the parts: the refusal text must say "RIEN de cette commande..." and name the

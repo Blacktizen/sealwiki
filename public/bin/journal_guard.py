@@ -15,6 +15,10 @@ import shutil
 import sys
 import unicodedata
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import quote_mask
+import shell_quotes
+
 SETTINGS_FILES = ("preferences.json", "models.json", "engines.json", "anonymization.json",
                   "model_notes.json", "memory_declined.json")
 FILE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
@@ -29,8 +33,9 @@ GIT_READERS = {"add", "commit", "diff", "log", "status", "show", "rev-parse", "b
 ALL_ARGS = {"rm", "unlink", "touch", "truncate", "tee", "mv"}   # every operand is written
 MODE_FIRST = {"chmod", "chown", "chgrp"}                        # the first operand is a mode
 LAST_ARG = {"cp", "ln", "install", "rsync"}                     # the destination is written
-REDIRECT = re.compile(r"^\d*(>>?|&>>?|>\|)$")
-SEP = {";", "&&", "||", "|", "&", "\n", "(", ")"}
+# the line of a heredoc whose body a shell runs: bash <<E, or cat <<E | sh
+_SH = r"\s*(?:\w+=\S*\s+|sudo\s+)*(?:\S*/)?(?:ba|z|da)?sh(?:\s+(?:-s\b[^|;&]*|-\S*|\d?>+\s*\S+))*\s*"
+SHELL_READS = re.compile(r"(?:^|[|;&(])" + _SH + r"<<|<<.*\|" + _SH + r"(?:$|[;&|)])")
 VARREF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 ASSIGN_WORD = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 
@@ -97,21 +102,71 @@ def is_protected(path, protected, cwd):
         or any(under(p, normal(x, cwd)) for x in protected)
 
 
+def lift(command):
+    """(the command without its heredoc bodies, the bodies a shell runs). Any other body is data:
+    JavaScript or Python held by a heredoc names no file (2026-12-16, lot 58)."""
+    text, bodies = shell_quotes.extract_heredocs(command)
+    return text, [b["body"] for b in bodies if SHELL_READS.search(b["line"])]
+
+
 def segments(command):
-    """Token lists cut on ; && || | & and newlines. An unreadable command gives []."""
-    lex = shlex.shlex(command.replace("\n", " ; "), posix=False, punctuation_chars=";&|()<>")
-    lex.whitespace_split = True
-    try:
-        tokens = list(lex)
-    except ValueError:
-        return []
-    out, cur = [], []
-    for t in tokens:
-        if t in SEP:
-            out, cur = out + [cur] * bool(cur), []
-        else:
-            cur.append(t)
-    return out + [cur] * bool(cur)
+    """Token lists cut on ; && || | & ( ) and newlines, read the way the shell reads them: a word
+    keeps its quotes, a redirection is a lone ">" (written) or "<" (read) before its target, a file
+    descriptor, a comment and a comparison are nothing (2026-12-16, lot 58). An unreadable command
+    gives []."""
+    text, run_bodies = lift(command)
+    out, cur, word, i, n = [], [], "", 0, len(text)
+    while i < n:
+        c, end = text[i], 0
+        if text.startswith("\\\n", i):
+            i += 2
+            continue
+        if c == "\\":
+            end = i + 2
+        elif c == "'":
+            end = text.find("'", i + 1) + 1 or -1
+        elif c == '"':
+            end = quote_mask.region_end(text, i + 1, "dquote")
+        elif text.startswith("${", i):
+            end = quote_mask.region_end(text, i + 2, "brace")
+        elif c == "`":
+            end = quote_mask.region_end(text, i + 1, "tick")
+        elif text.startswith("((", i):  # (( a > b )) and $(( a > b )) compare, they write nothing
+            close = quote_mask.region_end(text, i + 1, "paren")
+            end = close if text[close - 2:close] == "))" else 0
+        if end < 0:
+            return []
+        if end:
+            word += text[i:end]
+            i = end
+            continue
+        if c == "#" and not word:
+            i = (text.find("\n", i) + 1 or n + 1) - 1
+            continue
+        if c not in " \t\n;&|()<>" or (c in "&|()<>" and "[[" in cur and "]]" not in cur):
+            word += c
+            i += 1
+            continue
+        redirect = c in "<>" or text.startswith("&>", i)
+        if word and not (redirect and word.isdigit()):
+            cur.append(word)
+        word = ""
+        if redirect:
+            op = re.match(r"&>>?|>[>|&]?|<<[<-]?|<[&>]?", text[i:]).group()
+            copy = re.match(r"[<>]&[\d-]", text[i:])  # 2>&1 copies a descriptor, >&file writes
+            if text[i + len(op):i + len(op) + 1] != "(":  # >( ) and <( ) hold a command
+                cur.append("<" if c == "<" or copy else ">")
+            i += len(op)
+            continue
+        if c not in " \t" and cur:
+            out, cur = out + [cur], []
+        i += 1
+    if word:
+        cur.append(word)
+    out += [cur] * bool(cur)
+    for body in run_bodies:
+        out += segments(body)
+    return out
 
 
 def uq(token):
@@ -174,13 +229,10 @@ def _targets(tokens):
     found, rest, i = [], [], 0
     while i < len(tokens):
         t = tokens[i]
-        if (REDIRECT.match(t) or t in (">", ">>")) and i + 1 < len(tokens):
-            nxt = tokens[i + 1]
-            if nxt in (">", "|"):       # >> and >| arrive as two tokens
-                i += 1
-                nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
-            nxt = uq(nxt)
-            if nxt and not nxt.startswith("&") and nxt != "/dev/null":
+        comparing = "[[" in rest and "]]" not in rest
+        if t == ">" and i + 1 < len(tokens) and not comparing:
+            nxt = uq(tokens[i + 1])
+            if nxt and nxt != "/dev/null":
                 found.append(nxt)
             i += 2
             continue
@@ -266,6 +318,7 @@ def run_autotest():
     prot = protected_paths(os.path.join(d, "home"), {})
     B = lambda c: touched("Bash", {"command": c}, prot, d)
     W = lambda c: write_targets("Bash", {"command": c}, d)
+    F = lambda *names: [os.path.join(d, n) for n in names]
     cases = [
         ("echo x >> vault/log.md refused", B("echo x >> vault/log.md") == [os.path.join(v, "log.md")]),
         ("cd vault && rm log.md refused", B("cd vault && rm log.md") == [os.path.join(v, "log.md")]),
@@ -288,6 +341,21 @@ def run_autotest():
         ("tee -a under sessions refused", B("echo x | tee -a " + os.path.join(d, "home", "sessions", "a.jsonl")) != []),
         ('grep ">" a.txt writes nothing', W('grep ">" a.txt') == []),
         ("chmod +x run.sh names run.sh", W("chmod +x run.sh") == [os.path.join(d, "run.sh")]),
+        ("a heredoc body is data", W("python3 - <<'E'\nf = (a) => {b}; w > innerWidth; don't\nE\nls") == []),
+        ("cat > f <<'E' names f alone", W("cat > f.js <<'E'\nconst a = (x) => {y}\nE\necho z > g") == F("f.js", "g")),
+        ("cat <<E > f names f alone", W("cat <<E > f.js\na > b\nE") == F("f.js")),
+        ("a heredoc run by bash is shell", W("bash -s <<'E'\nrm x\necho 'a > b' > y\nE") == F("x", "y")),
+        ("a heredoc piped to sh is shell", W("cat <<'E' | sh\nrm x\nE") == F("x")),
+        ("a quote inside a word holds", W('tool --code="a => b > c"') == []),
+        ("an escaped quote holds", W('node -e "f(\\"a\\") > b; (x) => {y}"') == []),
+        ("a heredoc given to a script is data", W("bash run.sh; cat <<'E' | wc -l\na > b\nE") == []),
+        ("a message by $(cat <<E) hides nothing after it",
+         W("git commit -m \"$(cat <<'E'\ndon't (a > b\nE\n)\" && echo x > f") == F("f")),
+        ("a comment is no command", W("ls # l'essai > b\necho x > f") == F("f")),
+        ("[[ a > b ]] and $((a > b)) compare", W("[[ $a > $b ]] && echo $((a > b)) > f") == F("f")),
+        ("rm f 2>/dev/null names f alone", W("rm f 2>/dev/null") == F("f")),
+        ("2>&1, &> and >| ", W("a 2>&1; b &> f; c >| g; d >> h 2>&1") == F("f", "g", "h")),
+        ("a write inside $( ) is seen", W("x=$(cp a b)") == F("b")),
         ("sed -n is a reader", strict_reader("sed", ["-n", "1p", "f"])),
         ("sed -i is not", not strict_reader("sed", ["-i", "s/a/b/", "f"])),
         ("git status is a reader", strict_reader("git", ["status"])),
