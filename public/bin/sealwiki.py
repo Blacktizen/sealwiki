@@ -18,7 +18,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.5.4"
+VERSION = "0.5.5"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
@@ -739,7 +739,7 @@ def _run_autotest():
         # (même précédent qu'0.2.15, commit 6d2b2da, quand la pastille est entrée dans le bandeau).
         # 2026-12-11 (lot 50): hors projet, sans projet connu, le message donne la commande exacte
         # (vrai dossier, nom du dossier) et ne pose plus la question nouveau/existant.
-        ok4 = out.returncode == 0 and "vault_new.py --root " + empty + " --name VIDE" in out.stdout and "projet existant" not in out.stdout and inn.returncode == 0 and msg.startswith(BANDEAU + "\n") and "manque" not in msg
+        ok4 = out.returncode == 0 and "vault_new.py --root " + empty + " --name VIDE" in out.stdout and "projet existant" not in out.stdout and inn.returncode == 0 and msg.startswith(BANDEAU) and CLOTURE in msg and "manque" not in msg
         report(4, ok4, "rien hors projet, JSON dans un projet, code 0", "codes " + str(out.returncode) + "/" + str(inn.returncode))
 
         # 5: an unknown subcommand is refused with exit 2.

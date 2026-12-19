@@ -12,7 +12,7 @@ BANC = tempfile.mkdtemp(prefix="sealwiki-memory-bench-")
 HOME = os.path.join(BANC, "home")
 os.makedirs(HOME)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("SEALWIKI", "GIT_", "CLAUDE_"))}
-ENV.update(HOME=HOME, SEALWIKI_HOME=os.path.join(HOME, ".sealwiki"), SEALWIKI_LANG="en", PYTHONDONTWRITEBYTECODE="1",
+ENV.update(HOME=HOME, SEALWIKI_HOME=os.path.join(HOME, ".sealwiki"), SEALWIKI_LANG="en", SEALWIKI_LATEST="", PYTHONDONTWRITEBYTECODE="1",
            GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 results = []
 
@@ -1020,7 +1020,7 @@ if run("bt"):
     report("bt", "(e) a guard that is off is still named, with where to look", "to fix" in msg and "guards" in msg and "/sealwiki:doctor" in msg, msg)
     house = os.path.join(BANC, "house"); os.makedirs(house)
     msg, ctx = hello(house, HOME=house)
-    report("bt", "(f) the home folder is never turned into a project", "vault_new.py" not in ctx and "project folder" in msg, msg + ctx[:300])
+    report("bt", "(f) the home folder is never turned into a project", "vault_new.py" not in ctx and "save to the project memory" in msg and "open a project folder" not in msg, msg + ctx[:300])
     with open(os.path.join(v, "overview.md"), "a") as f:
         f.write("\n- MARK-SHORT the project is a tiny app\n")
     full = start("sbt3", p)
