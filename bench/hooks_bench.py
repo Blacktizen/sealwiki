@@ -15,7 +15,7 @@ os.makedirs(BANC)
 HOME = os.path.join(BANC, "home")
 os.makedirs(HOME)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("SEALWIKI", "GIT_", "CLAUDE_"))}
-ENV.update(HOME=HOME, SEALWIKI_HOME=os.path.join(HOME, ".sealwiki"), SEALWIKI_LANG="fr", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+ENV.update(HOME=HOME, SEALWIKI_HOME=os.path.join(HOME, ".sealwiki"), SEALWIKI_LANG="fr", SEALWIKI_LATEST="", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 results = []
 def report(sc, name, good, detail=""):
@@ -90,6 +90,16 @@ if run("a"):
            "vault_new.py --root " + d + " --name hors-projet" in s and "projet existant" not in s, s[:300])
     report("a", "le message visible annonce sealwiki branché", "🦭 sealwiki " in s and "branché ✅" in s and "garde-fous" not in s, s[:300])
     report("a", "rien n'est créé tout seul", not os.path.exists(os.path.join(d, "vault")))
+    # 2026-12-19 : la ligne de version dit si une mise à jour existe ; « clôture » est rappelée partout.
+    ENV["SEALWIKI_LATEST"] = "99.0.0"
+    s = start("sa2", d)
+    report("a", "une version plus récente s'annonce en rouge avec le chemin de mise à jour",
+           "🔴 version installée " in s and "version disponible 99.0.0" in s and "claude plugin update" in s and "/clear" in s, s[:300])
+    ENV["SEALWIKI_LATEST"] = "0.0.1"
+    s = start("sa3", HOME)
+    report("a", "à jour, et dans le dossier personnel la clôture est rappelée",
+           "branché ✅ à jour" in s and "« clôture » pour enregistrer" in s and "ouvrez le dossier" not in s, s[:300])
+    ENV["SEALWIKI_LATEST"] = ""
 
 # b — nouveau projet : init (la partie « agent » est jouée par un sous-agent)
 if run("b"):

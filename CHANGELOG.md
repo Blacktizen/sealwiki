@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5 — unreleased
+- The welcome line now says whether sealwiki is up to date: it reads the version published on GitHub (cached one day, 2 s at most, silent when offline). An older install shows 🔴 the installed and the available version, with the way to update: close, `claude plugin update sealwiki@sealwiki`, then /clear.
+- The second line always says how to save: “close” saves to the project memory, the home folder included (no more “open a project folder”).
+
 ## 0.5.4 — unreleased
 - A `.memoire` file or a vault in the home folder no longer covers every project below it. A project folder with no memory of its own now gets one, instead of writing into another project's log.
 
