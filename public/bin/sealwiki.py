@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 if BIN not in sys.path:
@@ -348,6 +349,54 @@ def doctor_lines(directory):
 
 
 BANDEAU = "➡️ 🦭 sealwiki " + VERSION + " branché ✅"
+CLOTURE = "➡️ « clôture » pour enregistrer dans la mémoire du projet"
+URL_VERSION = "https://raw.githubusercontent.com/Blacktizen/sealwiki/main/.claude-plugin/plugin.json"
+
+
+def _vers(v):
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return None
+
+
+def _derniere_version():
+    """2026-12-19 : la version publiée sur GitHub, en cache un jour ; None si on ne sait pas."""
+    forcee = os.environ.get("SEALWIKI_LATEST")
+    if forcee is not None:  # banc et hors ligne : jamais de réseau
+        return forcee or None
+    cache = os.path.join(_home(), "derniere_version.json")
+    try:
+        with open(cache) as f:
+            c = json.load(f)
+        if time.time() - c["t"] < 86400:
+            return c["v"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        import urllib.request
+        with urllib.request.urlopen(URL_VERSION, timeout=2) as r:
+            v = json.loads(r.read().decode())["version"]
+    except Exception:
+        return None
+    try:
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        with open(cache, "w") as f:
+            json.dump({"t": time.time(), "v": v}, f)
+    except OSError:
+        pass
+    return v
+
+
+def _ligne_version():
+    dispo = _derniere_version()
+    if dispo is None:
+        return "➡️ 🦭 sealwiki " + VERSION + " branché ✅ (mise à jour non vérifiée : GitHub injoignable)"
+    a, b = _vers(VERSION), _vers(dispo)
+    if a and b and b > a:
+        return ("➡️ 🦭 sealwiki branché · 🔴 version installée " + VERSION + " · version disponible " + dispo
+                + " — pour mettre à jour : « clôture », puis `claude plugin update sealwiki@sealwiki`, puis /clear")
+    return "➡️ 🦭 sealwiki " + VERSION + " branché ✅ à jour"
 ORDRE = "Commence ta première réponse à l'utilisateur par ces deux lignes, mot pour mot :"
 SIMPLE = ("Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau "
           "ni de nombre de fichiers, sauf s'il le demande. Si le projet est sous git, la mémoire (vault/) "
@@ -386,7 +435,7 @@ def _doctor_hook():
             states = _guard_states()[1]  # visible to the user even outside a project (2026-12-03)
             import projets_connus  # la liste des projets connus parle à l'assistant hors projet (2026-12-04)
             connus = projets_connus.known()
-            bandeau = [BANDEAU,
+            bandeau = [_ligne_version(),
                        "➡️ pas encore de mémoire ici : Claude vous demandera si le projet est nouveau" if connus
                        else "➡️ nouveau projet : sa mémoire se crée toute seule, dites « clôture » pour y enregistrer"]
             if any(s[0] != "VERT" for s in states):
@@ -395,9 +444,11 @@ def _doctor_hook():
             liste = "\n".join(["Projets connus :"] + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", ""))
                                                      for p in connus])
             if os.path.realpath(cwd) in (os.path.realpath(os.path.expanduser("~")), os.sep):
-                bandeau[1] = "➡️ ouvrez le dossier d'un projet pour avoir sa mémoire"
+                bandeau[1] = CLOTURE
                 context = ("sealwiki : ce dossier n'est pas un projet, n'y crée pas de mémoire. "
-                           "Si l'utilisateur démarre un projet, crée-lui un dossier.")
+                           "Si l'utilisateur démarre un projet, crée-lui un dossier. "
+                           "S'il demande la clôture ici, enregistre dans la mémoire du projet sur lequel on a "
+                           "travaillé (liste ci-dessous) ; si ce n'est pas clair, demande lequel.")
                 if connus:
                     context += "\n" + liste
             # 2026-12-11 (lot 50): sans projet connu, il n'y a rien a confondre avec un projet
@@ -410,7 +461,7 @@ def _doctor_hook():
                 context = NO_PROJECT_SANS % (cwd, os.path.join(BIN, "vault_new.py"), cwd,
                                              os.path.basename(os.path.normpath(cwd))) + "\n" + SIMPLE
         else:
-            bandeau = [BANDEAU, "➡️ « clôture » pour enregistrer dans la mémoire du projet"]
+            bandeau = [_ligne_version(), CLOTURE]
             noms = [n for n, check in zip(NAMES, CHECKS) if n not in HORS_BANDEAU and _rouge(check, cwd)]
             if noms:
                 bandeau.append(_a_reparer(noms))
@@ -617,6 +668,7 @@ def _run_autotest():
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("GIT_") and k != "CLAUDE_CONFIG_DIR"}  # the tester's own setup stays out
     env["SEALWIKI_HOME"] = os.path.join(tmp, "home")
+    env["SEALWIKI_LATEST"] = ""  # no network in the autotest
     env["HOME"] = os.path.join(tmp, "home")
     env["PYTHONPYCACHEPREFIX"] = os.path.join(tmp, "pycache")
     me = os.path.abspath(__file__)
