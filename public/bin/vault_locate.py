@@ -44,6 +44,10 @@ def resolve(folder):
     home = os.path.abspath(os.path.expanduser("~"))
     under_home = current == home or current.startswith(home + os.sep)
     while True:
+        # 2026-12-19 (0.5.4) : le dossier personnel n'est jamais un projet. Son .memoire ou son
+        # vault couvrait tous les dossiers en dessous (DINO ecrivait dans le journal de sealwiki).
+        if under_home and current == home:
+            return ("", "")
         vault = vault_of(current)
         if vault != "":
             if vault == current and vault_of(os.path.dirname(current)) == current:
@@ -214,6 +218,27 @@ def _autotest():
         print(f"PASS test8: {exp8}")
     else:
         print(f"FAIL test8: expected {exp8} got {got8} exit{rc8}")
+        all_pass = False
+
+    # Epreuve 9 (2026-12-19, 0.5.4) : un .memoire dans le dossier personnel ne couvre PAS les
+    # projets en dessous. Vecu : ~/.memoire envoyait DINO dans le journal de sealwiki.
+    H = os.path.join(T, "maison")
+    os.makedirs(os.path.join(H, "PROJETS", "dino"), exist_ok=True)
+    with open(os.path.join(H, ".memoire"), "w", encoding="utf-8") as f:
+        f.write(os.path.join(T, "plat") + "\n")
+    env9 = os.environ.copy()
+    env9["HOME"] = H
+    env9["PYTHONPYCACHEPREFIX"] = os.path.join(T, "_pycache")
+    for k in list(env9.keys()):
+        if k.startswith("GIT_"):
+            del env9[k]
+    got9 = [subprocess.run([sys.executable, "-I", os.path.abspath(__file__), d], capture_output=True,
+                           text=True, env=env9).stdout.strip()
+            for d in (os.path.join(H, "PROJETS", "dino"), H)]
+    if got9 == [repr(("", "")), repr(("", ""))]:
+        print("PASS test9: ~/.memoire ignore (projet en dessous et ~ lui-meme)")
+    else:
+        print(f"FAIL test9: expected ('', '') twice, got {got9}")
         all_pass = False
 
     return 0 if all_pass else 1
