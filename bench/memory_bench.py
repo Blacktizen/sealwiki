@@ -1723,7 +1723,7 @@ if run("be"):
 # bf — (lot 42, 10/12) an entry that names the gesture settles it even when the command is long:
 # measured 10/12 on a real session (close --check --session) — two commands stayed owed although
 # entries named them: the distinctive words were taken from the 120-character display text cut
-# mid-word ("bench/memory_b", "/Users/sidne") and kept their stuck punctuation ("v.out;"), and a
+# mid-word ("bench/memory_b", "/Users/someo") and kept their stuck punctuation ("v.out;"), and a
 # for loop of journal_add calls counted as a gesture. The settling reads the COMPLETE command; a
 # command whose writing parts are all journal calls is a journal call, never a gesture.
 if run("bf"):

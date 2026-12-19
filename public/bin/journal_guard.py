@@ -2,7 +2,7 @@
 """journal_guard.py — the short shell rule (0.5, 2026-12-10).
 
 Replaces ~6 000 lines that tried to guess every write a shell command could make: 49 refusals
-from 04/12 to 10/12, about 46 of them false, no real damage ever stopped (Michel said yes on 10/12).
+from 04/12 to 10/12, about 46 of them false, no real damage ever stopped (approved by the maintainer on 10/12).
 Only the obvious writes are read: > >> &> | tee, rm, mv, cp, ln, install, rsync, touch, truncate,
 sed -i. A target built from a variable the command assigned itself is resolved (lot 41); anything
 else (python -c, a script, an unassigned variable) is left to the snapshots of session_log,

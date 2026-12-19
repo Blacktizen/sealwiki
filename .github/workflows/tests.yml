@@ -26,6 +26,8 @@ jobs:
         run: |
           git config --global user.name ci
           git config --global user.email ci@example.invalid
+      - name: no personal data in the repository (P0)
+        run: python3 tools/p0_scan.py --autotest && python3 tools/p0_scan.py
       - name: every module --autotest
         shell: bash
         run: |
