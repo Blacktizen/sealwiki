@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.4 — unreleased
+- A `.memoire` file or a vault in the home folder no longer covers every project below it. A project folder with no memory of its own now gets one, instead of writing into another project's log.
+
 ## 0.5.3 — unreleased
 - Code is not a file name: JavaScript or Python held by a heredoc or by quotes (`=>`, `a > b`) no longer shows up as written files. The real target of `cat > file <<'E'`, files a script writes and heredocs run by `bash` are still seen.
 - More real writes seen: an apostrophe in a heredoc or a comment used to make the whole command unreadable, so its writes were missed.
