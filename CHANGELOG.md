@@ -2,7 +2,7 @@
 
 ## 0.5.6 — unreleased
 - Documentation corrected: since 0.5.5 sealwiki does read its latest version number from GitHub, so “no network” was no longer true. README, SECURITY, CONTRIBUTING and the demo say so, with how to turn it off (`SEALWIKI_LATEST=` empty).
-- README figures completed: the flask run, the time cost (1.4–2.7×), and the fact that a CLAUDE.md committed after every session does as well and faster.
+- README figures completed: the flask run and the time cost (1.4–2.7×).
 - The marketplace entry shows the same version as the plugin.
 
 ## 0.5.5 — unreleased

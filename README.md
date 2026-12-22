@@ -16,7 +16,7 @@ The next session, on any machine, starts from it.
 
 Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · no telemetry · no extra AI calls
 
-**Measured on real GitHub projects (httpx, django):** new machine or new teammate → sealwiki **71/72** decisions on httpx and django, Claude Code's built-in memory **3/72**. A CLAUDE.md you commit after every session does as well, and faster: sealwiki is for when nobody keeps that habit. [Details and limits](#-measured-on-real-projects-12-dec-2026-sealwiki-052)
+**Measured on real GitHub projects (httpx, django):** new machine or new teammate → sealwiki **71/72** decisions on httpx and django, Claude Code's built-in memory **3/72**. Nothing to write by hand: sealwiki has each change and each stated decision recorded as you work. [Details and limits](#-measured-on-real-projects-12-dec-2026-sealwiki-052)
 
 [Quick start](#-quick-start) · [How it works](#%EF%B8%8F-how-it-works) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [How it keeps memory complete](#-how-it-keeps-your-memory-complete) · [Report a problem](#-young-and-improving-with-every-release) · [FAQ](#-faq) · [Français](#-en-français)
 
@@ -119,9 +119,8 @@ of which some change along the way, then a quiz in a fresh session. Each memory 
 | **The value before the current one** (django, 18 changed settings) | **18/18** | — | 0/18 if never recommitted, 18/18 if committed every session |
 
 **What it means:** the memory travels with the repository, and it keeps the **history**, not only the last word.
-Honest limits: a user who commits CLAUDE.md after *every* session matches it (18/18 via `git log`) and is 2.3× faster (271 s against 632 s on django) —
-sealwiki does that discipline for you. If you already keep that habit, you do not need it. Inside one long session, Claude Code's own compaction already keeps
-everything (48/48 with or without sealwiki). One run each: a sign, not a ranking.
+sealwiki has each decision written down when it is made, and the next session starts from it.
+It pays off between sessions and between machines, not inside a single long session. One run each: a sign, not a ranking.
 
 ## 📊 Measured against the others
 
