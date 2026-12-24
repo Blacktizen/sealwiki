@@ -5,6 +5,7 @@
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,8 +27,9 @@ CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "ver
 NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
               "Si la demande de l'utilisateur dit déjà que c'est un nouveau projet, crée la mémoire sans rien demander : "
               "python3 %s --root %s --name <nom du dossier>, puis fais sa demande. "
-              "Sinon, pose UNE question, dans sa langue et en mots simples : "
-              "« Ce dossier n'a pas encore de mémoire. Je la crée (nouveau projet) ou c'est un projet existant ? ». "
+              "Sinon, AVANT d'écrire quoi que ce soit, pose UNE question, dans sa langue et en mots simples : "
+              "« Je rattache ce dossier à un projet existant, ou c'est un nouveau projet indépendant ? » "
+              "en citant les projets connus, puis attends sa réponse. "
               "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
 # 2026-12-11 (lot 50): when no project is known, there is no existing project to confuse the folder
 # with — the question serves nothing: the memory is created right away, with the exact command.
@@ -435,6 +437,8 @@ def _doctor_hook():
             states = _guard_states()[1]  # visible to the user even outside a project (2026-12-03)
             import projets_connus  # la liste des projets connus parle à l'assistant hors projet (2026-12-04)
             connus = projets_connus.known()
+            import accueil_guard
+            ici = accueil_guard.folder_of(cwd) or cwd  # le dossier qui portera la mémoire (racine du dépôt git)
             bandeau = [_ligne_version(),
                        "➡️ pas encore de mémoire ici : Claude vous demandera si le projet est nouveau" if connus
                        else "➡️ nouveau projet : sa mémoire se crée toute seule, dites « clôture » pour y enregistrer"]
@@ -446,7 +450,8 @@ def _doctor_hook():
             if os.path.realpath(cwd) in (os.path.realpath(os.path.expanduser("~")), os.sep):
                 bandeau[1] = CLOTURE
                 context = ("sealwiki : ce dossier n'est pas un projet, n'y crée pas de mémoire. "
-                           "Si l'utilisateur démarre un projet, crée-lui un dossier. "
+                           "Si l'utilisateur démarre un projet, crée-lui un dossier et, avant son premier fichier, sa mémoire : python3 "
+                           + shlex.quote(os.path.join(BIN, "vault_new.py")) + " --root <dossier du projet> --name <nom du dossier>. "
                            "S'il demande la clôture ici, enregistre dans la mémoire du projet sur lequel on a "
                            "travaillé (liste ci-dessous) ; si ce n'est pas clair, demande lequel.")
                 if connus:
@@ -454,12 +459,15 @@ def _doctor_hook():
             # 2026-12-11 (lot 50): sans projet connu, il n'y a rien a confondre avec un projet
             # existant — la question ne sert a rien : la memoire se cree sans rien demander,
             # avec la commande complete (vrai dossier, nom du dossier).
+            elif accueil_guard.refused_memory(ici):
+                context = "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas."
+                bandeau[1] = "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)"
             elif connus:
-                context = NO_PROJECT % (cwd, os.path.join(BIN, "vault_new.py"), cwd, cwd)
+                context = NO_PROJECT % (ici, shlex.quote(os.path.join(BIN, "vault_new.py")), shlex.quote(ici), ici)
                 context += "\n" + liste
             else:
-                context = NO_PROJECT_SANS % (cwd, os.path.join(BIN, "vault_new.py"), cwd,
-                                             os.path.basename(os.path.normpath(cwd))) + "\n" + SIMPLE
+                context = NO_PROJECT_SANS % (ici, shlex.quote(os.path.join(BIN, "vault_new.py")), shlex.quote(ici),
+                                             shlex.quote(os.path.basename(os.path.normpath(ici)))) + "\n" + SIMPLE
         else:
             bandeau = [_ligne_version(), CLOTURE]
             noms = [n for n, check in zip(NAMES, CHECKS) if n not in HORS_BANDEAU and _rouge(check, cwd)]
@@ -729,7 +737,8 @@ def _run_autotest():
                "code " + str(r.returncode) + (" avec 1 manque" if "1 manque" in r.stdout else " sans 1 manque"))
 
         # 4: --hook prints nothing outside a project, one JSON line inside one, exit 0 both times.
-        out = run(["doctor", "--hook"], stdin=json.dumps({"cwd": empty}))
+        # 2026-12-24 : proj est connu dès sa création ; « aucun projet connu » se mesure avec un registre vide.
+        out = run(["doctor", "--hook"], stdin=json.dumps({"cwd": empty}), extra={"SEALWIKI_HOME": os.path.join(tmp, "home-vide")})
         inn = run(["doctor", "--hook"], stdin=json.dumps({"cwd": proj}))
         try:
             msg = json.loads(inn.stdout)["systemMessage"]

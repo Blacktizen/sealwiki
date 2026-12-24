@@ -3,6 +3,7 @@
 (hooks/hooks.json) in a throw-away HOME. Each scenario states what sealwiki must catch.
 Banc mémoire : chaque façon d'oublier une décision ou un changement, rejouée avec les vrais crochets.
 usage: python3 bench/memory_bench.py [<sealwiki repo root>] [scenario...]   (exit 0 = all PASS)"""
+import time
 import glob, json, os, shutil, subprocess, sys, tempfile, time
 args = [a for a in sys.argv[1:]]
 root = os.path.abspath(args.pop(0)) if args and os.path.isdir(args[0]) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1020,7 +1021,7 @@ if run("bt"):
     report("bt", "(e) a guard that is off is still named, with where to look", "to fix" in msg and "guards" in msg and "/sealwiki:doctor" in msg, msg)
     house = os.path.join(BANC, "house"); os.makedirs(house)
     msg, ctx = hello(house, HOME=house)
-    report("bt", "(f) the home folder is never turned into a project", "vault_new.py" not in ctx and "save to the project memory" in msg and "open a project folder" not in msg, msg + ctx[:300])
+    report("bt", "(f) the home folder is never turned into a project", "--root " + house not in ctx and not os.path.exists(os.path.join(house, "vault")) and "save to the project memory" in msg and "open a project folder" not in msg, msg + ctx[:300])
     with open(os.path.join(v, "overview.md"), "a") as f:
         f.write("\n- MARK-SHORT the project is a tiny app\n")
     full = start("sbt3", p)
@@ -2083,18 +2084,25 @@ if run("bm"):
     report("bm", "(a) no known project: the start-up creates the memory without a question, with the exact command",
            "vault_new.py --root " + d + " --name monappli" in s1
            and "projet existant" not in s1 and "existing project" not in s1, s1[:300])
-    # (c) R1 blocks a commit in that folder (still no known project): the reason gives the exact
-    # command, never the "<folder>" placeholder.
+    # (c) 2026-12-24: the memory no longer waits for the assistant: it exists before the first write
+    # lands, and R1 still asks for the entry.
     tool("sbm2", d, "Bash", {"command": "echo x > todo.py && git add todo.py && git commit -q -m todo"})
     s2 = stop("sbm2", d)
-    report("bm", "(c) R1 block without a vault and no known project: the reason gives the exact command",
-           blocked(s2) and "--root " + d + " --name monappli" in s2 and "<folder>" not in s2, s2[:300])
+    report("bm", "(c) no known project: the first write finds its memory created, and R1 asks for the entry",
+           blocked(s2) and os.path.isfile(os.path.join(d, "vault", "log.md")) and "<folder>" not in s2, s2[:300])
     # (b) another project is known (opened once): the start-up keeps asking the single question.
     p2, v2 = mkproj("autre")
     start("sbm3", p2)  # verrou start records the project as known
-    s3 = start("sbm4", d)
+    d3 = os.path.join(BANC, "encore"); os.makedirs(d3)
+    s3 = start("sbm4", d3)
     report("bm", "(b) a known project exists: the start-up still asks the new-or-existing question",
            "projet existant" in s3 or "existing project" in s3, s3[:300])
+    # (d) 2026-12-24: and a write there waits for the user's answer, whatever the assistant does.
+    refused = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "pre"], capture_output=True, text=True, env=ENV,
+                             input=json.dumps({"session_id": "sbm4", "cwd": d3, "tool_name": "Write",
+                                               "tool_input": {"file_path": os.path.join(d3, "a.txt")}})).stdout
+    report("bm", "(d) a known project exists: a write waits for the answer, attach or new",
+           '"deny"' in refused and "autre" in refused and not os.path.exists(os.path.join(d3, "vault")), refused[:300])
 
 # bn — the read mark counts for the VAULT (any folder attached to it), and an overview shown
 # whole at start-up counts as read (lot 51, 11/12)
@@ -2420,6 +2428,63 @@ if run("br"):
                '"deny"' not in out_f, out_f[:300])
     finally:
         shutil.rmtree(BANC, ignore_errors=True)
+
+# bz — a project folder with a space in its name behaves like any other (2026-12-24, fresh Sonnet sessions: no
+# entry ever settled anything there, the assistant wrote the same ones again, 35 entries for 2 gestures)
+if run("bz"):
+    for i, name in enumerate(("fair", "summer fair")):
+        p, v = mkproj(name)
+        J = os.path.join(BIN, "journal_add.py")
+        ways = (("quoted", "python3 %s --vault '%s' --title 'wrote %%s' --field 'Decision=%%s and its commit feat-%%s'" % (J, v)),
+                ("variable", "P=\"%s\"; python3 %s --vault \"$P/vault\" --title 'wrote %%s' --field 'Decision=%%s and its commit feat-%%s'" % (p, J)),
+                ("PWD", "python3 %s --vault \"$PWD/vault\" --title 'wrote %%s' --field 'Decision=%%s and its commit feat-%%s'" % J))
+        for k, (way, entry) in enumerate(ways):
+            s_id, f = "sbz%d%d" % (i, k), "plan%d.md" % k
+            ready(s_id, p, v)
+            tool(s_id, p, "Write", {"file_path": os.path.join(p, f), "content": "x\n"})
+            tool(s_id, p, "Bash", {"command": "git -C '%s' add %s && git -C '%s' commit -q -m \"$(cat <<'EOF'\nfeat-%s\n\nbody\nEOF\n)\"" % (p, f, p, f)})
+            before = stop(s_id, p)
+            tool(s_id, p, "Bash", {"command": entry % (f, f, f)})
+            c, o = sw("close", "--check", "--project", p, "--session", s_id)
+            report("bz", "(%s, %s) without an entry the turn is blocked, with one entry it is settled" % (name, way),
+                   blocked(before) and "GESTE SANS" not in o and "WITHOUT" not in o, before[:200] + o[-400:])
+    # a commit of the memory alone needs no entry, even when a code commit follows at once -- and that one does
+    p, v = mkproj("two commits")
+    ready("sbz7", p, v)
+    with open(os.path.join(v, "overview.md"), "a") as f:
+        f.write("\n- more\n")
+    tool("sbz7", p, "Bash", {"command": "git add vault && git commit -q -m memory-only"})
+    time.sleep(1.1)
+    open(os.path.join(p, "code.py"), "w").write("x\n")
+    tool("sbz7", p, "Bash", {"command": "git add code.py && git commit -q -m code-after"})
+    s1 = stop("sbz7", p)
+    report("bz", "(two commits) the memory commit is not asked for, the code commit after it is",
+           blocked(s1) and "code-after" in s1 and "memory-only" not in s1, s1[:400])
+    # seal then commit in ONE command: the commit still to come never makes the seal refuse itself,
+    # a commit a refused seal kept from running is not asked for, and one that really ran is
+    p, v = mkproj("seal then commit")
+    ready("sbz6", p, v)
+    SW = "python3 " + os.path.join(BIN, "sealwiki.py")
+    tail_ = " && git add -A && git commit -q -m \"$(cat <<'EOF'\nsave the session\n\nbody\nEOF\n)\""
+    tool("sbz6", p, "Write", {"file_path": os.path.join(p, "one.py"), "content": "x\n"})
+    tool("sbz6", p, "Bash", {"command": SW + " close --seal --project '" + p + "'" + tail_})
+    s1 = stop("sbz6", p)
+    report("bz", "(seal then commit) refused seal: the file is asked for, the commit that never ran is not",
+           blocked(s1) and "one.py" in s1 and "save the session" not in s1, s1[:400])
+    tool("sbz6", p, "Edit", {"file_path": os.path.join(v, "overview.md")})
+    open(os.path.join(v, "overview.md"), "a").write("\n- one.py written\n")
+    tool("sbz6", p, "Bash", {"command": jadd("'" + v + "'", "wrote one.py", "Decision=one.py, overview.md")})
+    tool("sbz6", p, "Bash", {"command": SW + " close --seal --project '" + p + "'" + tail_})
+    head = subprocess.run(["git", "-C", p, "log", "-1", "--format=%s"], capture_output=True, text=True, env=ENV).stdout
+    s1 = stop("sbz6", p)
+    report("bz", "(seal then commit) all logged: the seal passes, the commit runs, and being code it is asked for",
+           head.strip() == "save the session" and blocked(s1) and "save the session" in s1, head + s1[:400])
+    # the start command of a new memory is not work to log twice
+    d = os.path.join(BANC, "new folder"); os.makedirs(d)
+    start("sbz9", d)
+    tool("sbz9", d, "Bash", {"command": "python3 %s --root '%s' --name 'new folder'" % (os.path.join(BIN, "vault_new.py"), d)})
+    s1 = stop("sbz9", d)
+    report("bz", "(new) creating the memory alone does not block the turn", os.path.exists(os.path.join(d, "vault", "log.md")) and not blocked(s1), s1[:400])
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

@@ -2,6 +2,7 @@ import os
 import sys
 import datetime
 import tempfile
+import shlex
 import shutil
 import subprocess
 
@@ -63,10 +64,24 @@ def create(root, name, today):
     return sorted(files.keys())
 
 
+def next_step(vault):
+    """La commande exacte de la première note : sans elle l'assistant devait la chercher."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py")
+    return ("Log each file written or commit with one entry: python3 " + shlex.quote(script)
+            + " --vault " + shlex.quote(vault) + " --title T --field Decision=D")
+
+
+def keep_state_out_of_git(root):
+    os.makedirs(os.path.join(root, ".sealwiki"), exist_ok=True)
+    with open(os.path.join(root, ".sealwiki", ".gitignore"), "w", encoding="utf-8") as handle:
+        handle.write("*\n")
+
+
 def run_autotest():
     """Run the 6 acceptance tests and exit 0 or 1."""
     R = tempfile.mkdtemp()
     env_clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env_clean["SEALWIKI_HOME"] = os.path.join(R, "sealwiki-home")
     passed = 0
     total = 6
     try:
@@ -137,7 +152,7 @@ def run_autotest():
         cmd4 = [sys.executable, script, "--root", R4, "--name", "demo", "--today", "2026-09-26"]
         p4a = subprocess.run(cmd4, capture_output=True, text=True, env=env_clean)
         vault4 = os.path.join(R4, "vault")
-        exp4a_out = "CREATED the project memory in " + vault4 + "\n"
+        exp4a_out = "CREATED the project memory in " + vault4 + "\n" + next_step(vault4) + "\n"
         cond4a = (p4a.returncode == 0 and p4a.stdout == exp4a_out)
         if cond4a:
             p4b = subprocess.run(cmd4, capture_output=True, text=True, env=env_clean)
@@ -251,10 +266,12 @@ def main():
         create(root, name, today)
         # 2026-12-17 : l'état local de sealwiki reste hors de git, sans toucher au .gitignore de
         # l'utilisateur (sinon le commit de la mémoire n'est plus un commit du vault seul).
-        os.makedirs(os.path.join(root, ".sealwiki"), exist_ok=True)
-        with open(os.path.join(root, ".sealwiki", ".gitignore"), "w", encoding="utf-8") as handle:
-            handle.write("*\n")
+        keep_state_out_of_git(root)
+        # 2026-12-24 : connu tout de suite, sinon un deuxième projet ouvert le même jour n'est comparé à rien.
+        import projets_connus
+        projets_connus.record(root, os.path.abspath(vault))
         print("CREATED the project memory in " + vault)
+        print(next_step(vault))
         sys.exit(0)
     except FileExistsError:
         print("REFUSED " + vault + " is not empty: nothing written")

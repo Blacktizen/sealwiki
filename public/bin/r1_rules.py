@@ -26,7 +26,11 @@ GESTURES = [
 # --vault $V ...; done") is a journal call too: a command whose writing parts are all journal calls
 # is never a gesture; another write beside it (sed -i, rm, git commit) stays one.
 LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*|\bdo\s+)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|\S+)\s+)*(?:\S*/)?python3?(?:\s+-\S+)*\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
-VAULT_ARG = re.compile(r"--vault\s+(\S+)")
+# 2026-12-24: one shell word, quoted parts included. A folder with a space ('/x/summer fair/vault') was cut
+# at the space: no entry of that project ever settled anything, and the assistant wrote it again and again.
+VAULT_ARG = re.compile(r"""--vault(?:\s+|=)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+)""")
+QUOTED_ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=("[^"`]*"|'[^']*')(?=\s|;|&|\||$)""")
+VAR_USE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 CD_ARG = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
 GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
@@ -388,16 +392,31 @@ def log_vaults(command, cwd=""):
     import safe_vars
     # --vault $V with V=... earlier in the same command (03/12)
     command = safe_vars.resolve(command)
-    if cwd:
-        # $PWD and ${PWD} equal the folder the command runs in: the hook cwd,
-        # moved by the cd that precede it in the same command (04/12)
-        here = command_repo(command, cwd)
-        command = PWD_USE.sub(lambda match: here, command)
+    # $PWD and ${PWD} equal the folder the command runs in: the hook cwd,
+    # moved by the cd that precede it in the same command (04/12)
+    here = command_repo(command, cwd) if cwd else ""
+    # P="/x/summer fair" then --vault "$P/vault": a quoted value may hold a space (2026-12-24). Trusting it is
+    # safe: an entry counts only if log.md of that vault really holds it.
+    known = {}
+    for match in QUOTED_ASSIGN.finditer(command):
+        known[match.group(1)] = strip_outer_quotes(match.group(2))
+
+    def expand(value):
+        for _turn in range(3):
+            if here:
+                value = PWD_USE.sub(lambda match: here, value)
+            value = VAR_USE.sub(lambda match: known.get(match.group(1) or match.group(2), match.group(0)), value)
+        return value
+
     result = []
     for match in VAULT_ARG.finditer(command):
         value = match.group(1)
-        value = strip_outer_quotes(value)
-        if value.startswith("--"):
+        try:
+            value = "".join(shlex.split(value))
+        except ValueError:
+            value = strip_outer_quotes(value)
+        value = expand(value)
+        if not value or value.startswith("--"):
             continue
         value = os.path.normpath(value)
         if value not in result:
@@ -1279,6 +1298,64 @@ def _event_minute(ts):
         return None
 
 
+CLOSE_REFUSED = re.compile("SCEAU REFUS|SEAL REFUSED|CLÔTURE INCOMPL|CLOSE INCOMPLETE")
+
+
+def _around_close(command):
+    """(text up to the close call, gesture pieces after it, True when only && leads to the last of them), or None."""
+    if not is_close_command(command, 0):
+        return None
+    import safe_vars
+    import shell_split
+    raw = shell_split.split_segments(command)
+    seen = shell_split.split_segments(safe_vars.resolve_scripts(safe_vars.resolve(command)))
+    if len(raw) != len(seen):
+        return None
+    last = max((i for i, piece in enumerate(seen) if _close_segment(piece)), default=None)
+    if last is None:
+        return None
+    after = [piece for piece in raw[last + 1:] if gesture_in(piece)]
+    start = command.find(raw[last])
+    if not after or start < 0 or any(is_log_call(piece) for piece in raw[last + 1:]):
+        return None
+    end = start + len(raw[last])
+    stop = command.find(after[-1], end)
+    between = shell_quotes.mask_quotes(command[end:stop]) if stop >= 0 else ";"
+    straight = not re.search(r"[;|\n]", between) and between.lstrip().startswith("&&")
+    return command[:end], after, straight
+
+
+def without_unrun(entry, command, returned, refs):
+    """The command without the gestures chained after a close that have not happened (2026-12-24).
+
+    "close --seal && git add vault && git commit": while the seal runs, that commit is still to come, yet it
+    was asked for, so the seal refused itself; and once refused, the commit that never ran stayed asked for.
+    Two cases only: the call is running now (not returned, less than 10 minutes old); or it returned, its
+    snapshots saw no commit in this project, and nothing but that commit, or what && chains to it, follows."""
+    try:
+        parts = _around_close(command)
+        if parts is None:
+            return command
+        head, after, only_and = parts
+        call_id = entry.get("id")
+        if call_id not in returned:
+            begun = datetime.datetime.fromisoformat(entry["ts"]).timestamp()
+            return head if 0 <= datetime.datetime.now().timestamp() - begun < 600 else command
+        if only_and and CLOSE_REFUSED.search(str(returned[call_id])):
+            return head  # the close failed: nothing && chains to it ran, snapshots or not
+        if call_id not in refs or refs[call_id]:
+            return command
+        cwd = entry.get("cwd", "")
+        root = os.path.realpath(project_root(cwd) or os.sep)
+        repo = os.path.realpath(command_repo(command, cwd))
+        if root == os.sep or not (repo == root or repo.startswith(root + os.sep)):
+            return command
+        commits = [bool(re.match(r"\s*git\b.*\bcommit\b", effective_command(piece), re.S)) for piece in after]
+        return head if all(commits) or (commits[0] and only_and) else command
+    except Exception:
+        return command
+
+
 def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     """Return list of gesture commands still waiting for a log entry.
 
@@ -1339,6 +1416,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     # what the snapshots of each finished Bash call saw HEAD and the refs do (lot 11):
     # a script run by its name commits, merges or tags without a git word in the command
     snaprefs = snapshot_refs(entries)
+    framed_refs = {e.get("id"): e["snap_refs"] for e in entries
+                   if e.get("event") == "tool_after" and isinstance(e.get("snap_refs"), list)}
     # what the snapshots of each finished Bash call saw on the disk (lot 12): membership in this
     # dict is what says the call WAS framed -- a call that was never framed is judged by its name
     snap = snapshot_writes(entries)
@@ -1370,6 +1449,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
             if pending_since is None:
                 pending_since = entry.get("ts")
             continue
+        if entry.get("tool") == "Bash" and command not in mcp_texts:
+            command = without_unrun(entry, command, after_responses, framed_refs)
         gesture = gesture_in(command)
         text = command
         if gesture == "" and command in mcp_texts:
@@ -1598,7 +1679,7 @@ def _autotest():
         failures += 1
 
     # Test 2: is_log_call and log_vaults
-    expected2 = [True, True, False, False, ["/a/vault", "/b/vault"], [], ["/a/b/vault"]]
+    expected2 = [True, True, False, False, ["/a/vault", "/b/vault"], [], ["/a/b/vault"], ["/a b/vault"], ["/a b/vault"], ["/a b/vault"], ["/a b/c/vault"]]
     got2 = [
         is_log_call(LOG),
         is_log_call("cd /p && python3 journal_add.py --vault v"),
@@ -1607,6 +1688,10 @@ def _autotest():
         log_vaults('python3 journal_add.py --vault "/a/vault" --title t ; python3 journal_add.py --vault /b/vault --title u'),
         log_vaults("sed -n 1p journal_add.py --vault /a/vault"),
         log_vaults("python3 journal_add.py --vault $PWD/vault", "/a/b"),
+        log_vaults("python3 journal_add.py --vault '/a b/vault' --title t"),
+        log_vaults('P="/a b"; V="$P/vault"; python3 journal_add.py --vault "$V" --title t'),
+        log_vaults("python3 journal_add.py --vault /a\\ b/vault --title t"),
+        log_vaults('python3 journal_add.py --vault "$PWD/vault"', "/a b/c"),
     ]
     if got2 == expected2:
         print("PASS 2 is_log_call/log_vaults: expected " + repr(expected2) + " got " + repr(got2))

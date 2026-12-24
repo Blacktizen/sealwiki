@@ -51,7 +51,7 @@ Inside Claude Code:
 
 Restart Claude Code. That's it.
 
-1. **Open any project folder.** No memory yet? Claude creates its `vault/` at your first request (if you already have other projects, it asks you once, in plain words).
+1. **Open any project folder.** No memory yet? sealwiki makes sure one exists before the first file is written: a first project gets its `vault/` straight away; if you already have other projects, nothing is written until you say whether to attach this folder to one of them or start a new, independent project.
 2. **Work as usual.** Every change and every decision goes into the project's journal, on its own.
 3. **Say "close" before leaving.** Claude writes where the project stands and seals the session. Tomorrow, ask "where were we?": Claude starts where you stopped.
 
@@ -199,6 +199,8 @@ python3 tools/verify_log.py vault/log.md      # OK … chain intact   |   BROKEN
 **Does it send my code or notes anywhere?** No. No model call, no telemetry, nothing about your project is ever sent. Since 0.5.5, sealwiki reads its latest version number from GitHub, at most once a day after a successful check; set `SEALWIKI_LATEST=` (empty) to turn that off.
 
 **Why was my turn blocked?** Something changed (a commit, a file, a decision) without a journal entry. The message gives the exact command to copy; then Claude repeats its answer.
+
+**What if I want no memory in a folder?** Write the single word `none` in a `.memoire` file there.
 
 **Windows?** Not yet (it needs `fcntl`). macOS and Linux, Python 3.10+.
 

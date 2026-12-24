@@ -246,6 +246,16 @@ def _cmd_start():
         sys.exit(0)
 
 
+def _accueil(kind, payload):
+    # 2026-12-24 : un dossier où l'on écrit a toujours une mémoire, sans dépendre de l'assistant.
+    import accueil_guard
+    out, vault = getattr(accueil_guard, kind)(payload)
+    if vault:
+        mark_read(vault, payload.get("session_id", ""))  # une page tout juste créée n'a rien à relire
+    if out:
+        print(out)
+
+
 def _cmd_pre():
     payload = None
     try:
@@ -254,6 +264,7 @@ def _cmd_pre():
         session_id = payload.get("session_id", "")
         root, vault = vault_locate.resolve(cwd)
         if not root:
+            _accueil("pre", payload)
             return
 
         tool_name = payload.get("tool_name", "")
@@ -311,6 +322,7 @@ def _cmd_stop():
         cwd = payload.get("cwd", "")
         root, _ = vault_locate.resolve(cwd)
         if not root:
+            _accueil("stop", payload)
             return
 
         rpath = os.path.join(_sealwiki(root), "rattrapage.json")
