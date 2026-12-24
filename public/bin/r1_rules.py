@@ -804,48 +804,58 @@ def write_display(path):
     return name
 
 
-BULK = 20  # as many files left under one folder are one gesture: node_modules, venv, a generated site
+BULK = 20  # as many files left under one folder BY COMMANDS are one gesture: node_modules, venv, a generated site
+INSTALLED = ("node_modules", "venv", ".venv", "site-packages", "__pycache__", "bower_components")
 
 
 def bulk_folders(paths):
-    """{folder: files under it} for the highest folders of their project that hold at least BULK of these paths."""
+    """{folder: [files under it]} for every folder of a project that holds at least BULK of these paths."""
     import vault_locate
     held, roots = {}, {}
     for path in paths:
         folder = os.path.dirname(path)
         if folder not in roots:
             roots[folder] = os.path.realpath(vault_locate.resolve(folder)[0] or os.sep)
-        root, real, chain = roots[folder], os.path.realpath(folder), []
+        root, real = roots[folder], os.path.realpath(folder)
         while root != os.sep and real != root and real.startswith(root + os.sep):
-            chain.append(real)
+            held.setdefault((root, real), []).append(path)
             real = os.path.dirname(real)
-        for level in chain:
-            held.setdefault(level, []).append(path)
-    big = {f: p for f, p in held.items() if len(p) >= BULK}
-    return {f: p for f, p in big.items() if os.path.dirname(f) not in big}
+    return {(root, f): p for (root, f), p in held.items() if len(p) >= BULK}
 
 
-def settle_bulk(paths, named):
-    """Files made by the dozen in one folder are settled by the name of that folder (2026-12-24, 0.5.9: sixty files
-    in venv/ had to be named one by one, and the project could not be closed)."""
-    if len(paths) < BULK or not isinstance(named, str):
+def settle_bulk(paths, made, named):
+    """Files that commands made by the dozen in one folder are settled by the name of that folder, written "folder/"
+    (2026-12-24, 0.5.9: sixty files in venv/ had to be named one by one). Naming one of its files, or saying the word
+    in a sentence, settles nothing else; a file written by hand is always named itself."""
+    made = [p for p in paths if p in made]
+    if len(made) < BULK or not isinstance(named, str):
         return paths
     import entry_scope
     if entry_scope.is_requests_entry(named):
         return paths
     gone = set()
-    for folder, files in bulk_folders(paths).items():
-        if re.search(r"(?<![A-Za-z0-9_.-])" + re.escape(os.path.basename(folder)) + r"(?![A-Za-z0-9_-]|\.\w)", named):
+    for (_root, folder), files in bulk_folders(made).items():
+        name = os.path.basename(folder)
+        after = r"(?![A-Za-z0-9_/-]|\.\w)|" if name in INSTALLED else ""
+        if re.search(r"(?<![A-Za-z0-9_.-])" + re.escape(name) + "(?:" + after + r"/(?![\w.*-]))", named):
             gone.update(files)
     return [p for p in paths if p not in gone]
 
 
-def bulk_names(paths):
-    """The names a blocking message shows: a folder that holds dozens of the files is shown once."""
-    folders = bulk_folders(paths) if len(paths) >= BULK else {}
-    hidden = {p for files in folders.values() for p in files}
-    return ([os.path.basename(f) + "/ (" + str(len(files)) + " files: name the folder)" for f, files in folders.items()]
-            + list(dict.fromkeys(write_display(p) for p in paths if p not in hidden)))
+def bulk_names(paths, made):
+    """The names a blocking message shows: files made by the dozen are shown once, by the lowest folder that holds
+    them (node_modules whole), and every other file by its name."""
+    made = [p for p in paths if p in made]
+    shown, hidden = [], set()
+    if len(made) >= BULK:
+        folders = bulk_folders(made)
+        order = sorted(folders, key=lambda k: (os.path.basename(k[1]) not in INSTALLED, -k[1].count(os.sep), k[1]))
+        for root, folder in order:
+            files = [p for p in folders[(root, folder)] if p not in hidden]
+            if len(files) >= BULK:
+                hidden.update(files)
+                shown.append(os.path.relpath(folder, root) + "/ (" + str(len(files)) + " files: name the folder)")
+    return shown + list(dict.fromkeys(write_display(p) for p in paths if p not in hidden))
 
 
 # 2026-12-11 (lot 49): the line Claude Code writes at the end of a background task's output file.
@@ -1223,7 +1233,7 @@ def opaque_call(entry, command, snap, bg_launch=False):
 
 
 ONLY_STASH = re.compile(r"\s*(?:cd\s+(?:\"[^\"]*\"|'[^']*'|[^\s;&|]+)\s*&&\s*)?git" + GIT_GLOBAL + r"\s+stash\b(?:[^;&|\n>]|\d?>\s*/dev/null|\d?>&\d)*$")
-GIT_BRINGS = re.compile(r"\s*git" + GIT_GLOBAL + r"\s+(?:merge|pull|rebase|cherry-pick|revert)\b[^>]*$")
+GIT_BRINGS = re.compile(r"\s*git" + GIT_GLOBAL + r"\s+(?:merge|pull|rebase|cherry-pick|revert)\b(?![^\n]*\s(?:-x|--exec)\b)[^>]*$")
 
 
 def git_brings(command):
@@ -1647,6 +1657,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     pending = []
     pending_since = None  # ts of the first pending gesture
     write_paths = []
+    made = set()  # those a command wrote, by its snapshots or its text
     pending_extra = {}  # 2026-12-08 lot 10: pending MCP text -> [its full target], the word
     # that names this call alone (query included) when its other words are shared with another call
     for entry, kind, command in log_order_calls(entries):
@@ -1659,6 +1670,10 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
         if kind == "write":
             if command not in write_paths:
                 write_paths.append(command)
+            if entry.get("tool") == "Bash":
+                made.add(command)
+            else:
+                made.discard(command)
             if not any(item[0] == "write" for item in pending):
                 pending.append(("write", "", minute))
             if pending_since is None:
@@ -1738,7 +1753,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     # lot 54b: the ordinary settle applies to ALL written paths, exactly as
                     # before lot 54 (no regression); the outside judgement below only ADDS a
                     # settlement for an outside path this settle left unsettled
-                    write_paths = settle_bulk(entry_scope.settle(write_paths, named), named)
+                    write_paths = settle_bulk(entry_scope.settle(write_paths, named), made, named)
                     # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
                     # pending gestures settles neither of them alone (an entry saying
                     # "auth alpha committed" must not settle the commit auth beta either).
@@ -1799,7 +1814,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     for kind, text, _minute in pending:
         if kind == "write":
             if write_paths and not write_line_done:
-                names = bulk_names(write_paths)
+                names = bulk_names(write_paths, made)
                 result.append("write: " + ", ".join(names))
                 write_line_done = True
         elif kind == "said":

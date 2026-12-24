@@ -24,7 +24,7 @@
 - Decisions: more ways to say them are read, and a question without its mark never blocks.
 - A note really written counts, however its command is spelled: a quoted variable, a shell function, a loop, a script. The log itself is read.
 - Projects kept in a folder of projects inside another (`~/Documents/GitHub/site`), or named `app` or `test`, get their own memory. Noting a file from such a folder settles it.
-- Dozens of files made in one folder (`node_modules/`, `venv/`) are noted by the name of the folder. Files brought by a merge or a pull are not claimed again.
+- Dozens of files made by a command in one folder (`node_modules/`, `site/`) are noted by the name of the folder, written with its `/`. Files written by hand are always named one by one. Files brought by a merge or a pull are not claimed again.
 - `repair` brings a changed `raw/` file back as it was sealed and keeps your version aside.
 - A command that makes its own project folder (`mkdir site && …`, `git clone URL site`) works: the memory is created right after it.
 - A file written in another project is asked for in the memory of that project. A folder whose `.memoire` says `none` is never asked for a decision.
