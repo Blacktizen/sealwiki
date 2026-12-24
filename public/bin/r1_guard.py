@@ -115,6 +115,7 @@ def entry_landed(command, entry, since):
             if not vaults:
                 return False
 
+        import note_keep
         for vault in vaults:
             vault_path = vault
             if not os.path.isabs(vault_path):
@@ -147,6 +148,7 @@ def entry_landed(command, entry, since):
                     # Scan every sealed entry, not only the last one: another session
                     # may have appended an entry after this gesture landed.
                     entries_list = chain_rules.entries(content)
+                    known = note_keep.instants(os.path.dirname(log_file))
                     for sealed_entry in entries_list:
                         if sealed_entry["hash"] is None:
                             continue
@@ -170,7 +172,7 @@ def entry_landed(command, entry, since):
                         except Exception:
                             continue
 
-                        entry_minute = entry_dt.replace(second=0, microsecond=0)
+                        entry_minute = note_keep.minute(body, known, entry_dt)  # a flight east (2026-12-25)
                         if entry_minute < since_minute:
                             continue
 

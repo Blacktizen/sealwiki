@@ -405,10 +405,12 @@ def written_text(entry, command):
         for vault in log_vaults(command, entry.get("cwd", "")):
             with open(os.path.join(entry.get("cwd", ""), vault, "log.md"), encoding="utf-8") as handle:
                 sealed = chain_rules.entries(handle.read())
+            import note_keep
+            known = note_keep.instants(os.path.join(entry.get("cwd", ""), vault))
             for item in sealed:
                 head = re.match(r"## \[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.*)\n", item["body"])
                 if head and item["hash"] and title_fits(title, head.group(2)):
-                    late = datetime.datetime.fromisoformat(head.group(1)) - start
+                    late = note_keep.minute(item["body"], known, datetime.datetime.fromisoformat(head.group(1))) - start
                     if datetime.timedelta(0) <= late <= datetime.timedelta(minutes=10):
                         found.append(item["body"])
         return " ".join(found)
@@ -567,11 +569,12 @@ def written_entries(entry, after, logs):
             except (OSError, UnicodeDecodeError):
                 logs[vault] = ([], 0)
         found, shift = logs[vault]
+        import note_keep
         for number in numbers:
             place = number + shift  # journal_add answers the number of entries before this one
             lines = found[place]["body"].split("\n") if 0 <= place < len(found) else [""]
             head = re.match(r"^## \[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.+)$", lines[0])
-            if head and start <= datetime.datetime.strptime(head.group(1), "%Y-%m-%d %H:%M") <= end:
+            if head and start <= note_keep.minute(found[place]["body"], note_keep.instants(vault), datetime.datetime.strptime(head.group(1), "%Y-%m-%d %H:%M")) <= end:
                 fields = [line.replace(": ", "=", 1) for line in lines[1:] if re.match(r"^\S[^:]*: ", line)]
                 out.append(shlex.join(["python3", "journal_add.py", "--vault", vault, "--title", head.group(2)]
                                       + [part for field in fields for part in ("--field", field)]))

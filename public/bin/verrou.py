@@ -408,20 +408,11 @@ def _cmd_close(args):
     if os.path.exists(rpath):
         with open(rpath, "r", encoding="utf-8") as f:
             rdata = json.load(f)
-        ts_min = datetime.datetime.fromisoformat(rdata["ts"]).replace(tzinfo=None, second=0, microsecond=0)
-        log_path = os.path.join(vault, "log.md")
-        compte = 0
-        try:
-            with open(log_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    m = re.match(r"^## \[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.*)$", line)
-                    if m:
-                        date_str, title = m.group(1), m.group(2)
-                        entry_dt = datetime.datetime.strptime(date_str, "%Y-%m-%d %H:%M")
-                        if entry_dt >= ts_min and not title.startswith(("cl\u00f4ture", "closing")):
-                            compte += 1
-        except FileNotFoundError:
-            pass
+        ts_min = datetime.datetime.fromisoformat(rdata["ts"])
+        ts_min = (ts_min.astimezone() if ts_min.tzinfo else ts_min).replace(tzinfo=None, second=0, microsecond=0)
+        import close_check
+        compte = sum(1 for minute, text in close_check.log_entries(os.path.join(vault, "log.md"))
+                     if minute >= ts_min and not text.startswith(("cl\u00f4ture", "closing")))
         if compte < len(rdata["gestes"]):
             print("REFUS : rattrapage non soldé : " + str(compte) + " entrée(s) sur " + str(len(rdata["gestes"])))
             sys.exit(1)

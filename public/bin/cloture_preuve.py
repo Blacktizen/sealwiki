@@ -87,7 +87,8 @@ def changed_pages(root, vault, since):
         return sorted(out)
     if since is None:
         return sorted(current.keys())
-    since_dt = datetime.datetime.fromisoformat(since).replace(tzinfo=None)
+    since_dt = datetime.datetime.fromisoformat(since)
+    since_dt = since_dt.astimezone().replace(tzinfo=None) if since_dt.tzinfo else since_dt
     vault_abs = os.path.abspath(vault)
     out = []
     for p in current:

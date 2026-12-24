@@ -162,6 +162,9 @@ def run_hook(text):
             transcript_lines = read_lines(tpath)
     now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     entry = session_event.build(payload, now, find_vault(payload.get("cwd", "")), transcript_lines)
+    if entry.get("vault"):
+        import projets_connus  # which memory it was: another project may take the same folder later (2026-12-25)
+        entry["memory"] = projets_connus.memory_id(entry["vault"])
     frame_snapshots(entry, payload)
     line = append(session, entry)
     if payload.get("hook_event_name") == "Stop":

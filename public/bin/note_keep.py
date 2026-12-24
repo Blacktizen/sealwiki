@@ -98,6 +98,28 @@ def instants(vault):
     return {n["body"]: n["at"] for n in load(vault) if isinstance(n.get("at"), (int, float))}
 
 
+def minute(body, known, written):
+    """The minute an entry was really written, on today's clock; the one it shows when it was not written here."""
+    at = known.get(body)
+    return datetime.datetime.fromtimestamp(at).replace(second=0, microsecond=0) if at else written
+
+
+def _places(vault):
+    """This folder, and those it was renamed from. A copy or a clone thrown away is not one of them."""
+    import projets_connus
+    here = os.path.realpath(vault)
+    return {here} | {os.path.realpath(old) for old in projets_connus._state("projets_renommes.json")
+                     if os.path.realpath(projets_connus.moved_to(old)) == here}
+
+
+def _committed(vault, prefix, notes):
+    """Those git once had, on a branch deleted since: found in what HEAD went through."""
+    log = _git(vault, "log", "--reflog", "-n", "300", "--format=%H", "--", "log.md")
+    asked = "".join(c + ":" + prefix + "log.md\n" for c in log.stdout.decode().split())
+    data = _git(vault, "cat-file", "--batch", input=asked.encode("utf-8"), timeout=30).stdout if asked else b""
+    return [n for n in notes if n["body"].encode("utf-8") in data]
+
+
 def _git(vault, *args, **more):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     return subprocess.run(["git", "-C", vault] + list(args), capture_output=True, env=env, timeout=more.pop("timeout", 10), **more)
@@ -124,7 +146,11 @@ def _lost(vault, missing):
         return None
     heads = set(_git(vault, "for-each-ref", "--format=%(refname)", "refs/heads").stdout.decode("utf-8", "replace").split("\n"))
     # written on a branch deleted since: thrown away with it, on purpose (its decision may contradict a newer one)
-    missing = [n for n in missing if not n.get("branch") or n["branch"] == current or "refs/heads/" + n["branch"] in heads]
+    orphans = [n for n in missing if n.get("branch") and n["branch"] != current and "refs/heads/" + n["branch"] not in heads]
+    if orphans:  # ... but one never committed is simply lost (a branch renamed, or left before the commit)
+        for note in _committed(vault, prefix, orphans):
+            note["dropped"] = True
+    missing = [n for n in missing if not n.get("dropped")]
     if not missing:
         return []
     tips = _git(vault, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes", "refs/tags")
@@ -161,21 +187,18 @@ def put_back(vault, path):
         with open(path, "r", encoding="utf-8") as handle:
             text = handle.read()
         here = {e["body"] for e in chain_rules.entries(text)}
-        place = os.path.realpath(vault)
+        place, places = os.path.realpath(vault), _places(vault)
         # two memories made the same day before 0.5.9 have the same identity: there, the folder alone decides
         own = "\nId: " in (chain_rules.entries(text) or [{"body": ""}])[0]["body"]
         # a note belongs to the folder it was written in, or to this one when that folder was renamed
-        missing = [n for n in notes if n["body"] not in here and (n.get("place") == place or (own and not os.path.isdir(str(n.get("place")))))]
-        moved = [n for n in missing if n.get("place") != place]
-        if moved:  # ... a removed worktree is not a renamed project: its branch is not the one we are on
-            now = _branch(vault)
-            missing = [n for n in missing if n.get("place") == place or n.get("branch") in ("", now)]
+        missing = [n for n in notes if n["body"] not in here and not n.get("dropped")
+                   and (n.get("place") == place or (own and n.get("place") in places))]
         if not missing or not chain_rules.verify(text)[0]:
             return 0
-        known = [n.get("held") for n in missing]
+        known = [(n.get("held"), n.get("dropped")) for n in missing]
         lost = _lost(vault, missing)
         if not lost:
-            if lost is not None and known != [n.get("held") for n in missing]:
+            if lost is not None and known != [(n.get("held"), n.get("dropped")) for n in missing]:
                 _write(vault, notes)
             return 0
         for note in lost:
@@ -203,19 +226,21 @@ def put_back(vault, path):
 
 
 def accept(vault):
-    """After a repair the log is what the user wants: a note changed or taken out by hand (a password) never comes back."""
+    """After a repair the log is what the user wants: a note changed or taken out by hand (a password) never comes back.
+    Return the titles of those that will not."""
     notes = load(vault)
     if not notes:
-        return
+        return []
     try:
         with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
             here = {e["body"] for e in chain_rules.entries(handle.read())}
-        place = os.path.realpath(vault)
-        kept = [n for n in notes if n["body"] in here or n.get("place") != place]
-        if len(kept) != len(notes):
-            _write(vault, kept)
-    except OSError:
-        pass
+        places = _places(vault)
+        gone = [n for n in notes if n["body"] not in here and n.get("place") in places and not n.get("dropped")]
+        if gone:
+            _write(vault, [n for n in notes if n not in gone])
+        return [n["body"].split("\n", 1)[0].split("] ", 1)[-1] for n in gone]
+    except (OSError, subprocess.SubprocessError):
+        return []
 
 
 def in_stash(vault):

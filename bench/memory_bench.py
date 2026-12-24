@@ -4642,6 +4642,116 @@ if run("cx"):
     c = sw("close", "--seal", "--project", p)
     report("cx", "(closed from the terminal) an interrupted call does not hide a missed gesture", c.returncode != 0 and "missed.py" in c.stdout, c.stdout)
 
+# cy - 0.5.9: third independent check (2026-12-25): copies, clones, folders made again, time zones, inner repositories
+if run("cy"):
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda p_, c_, **e_: subprocess.run(c_, shell=True, cwd=p_, env=dict(genv, **e_), capture_output=True, text=True)
+    sw = lambda *a_: subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py")] + list(a_), env=genv, capture_output=True, text=True)
+    n_ = lambda v_, w_: log_of(v_).count("] " + w_ + "\n")
+
+    def gitproj(name):
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        sh(p_, "git init -q -b main . 2>/dev/null; git config user.name t; git config user.email t@t; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    p, v = gitproj("cysite")
+    ready("cy1", p, v)
+    sh(p, jadd(v, "FIRST", "Decision=f"))
+    sh(p, "git add -A; git commit -qm f; git clone -q --bare . ../cysite.git; git remote add origin ../cysite.git; git fetch -q; git branch -q -u origin/main; cp -R . ../cytrial; git clone -q ../cysite.git ../cyclone")
+    base_ = os.path.dirname(p)
+    for k_, w_ in (("cytrial", "TRIAL"), ("cyclone", "CLONE")):
+        q = os.path.join(base_, k_)
+        ready("cy1" + k_, q, os.path.join(q, "vault"))
+        sh(q, jadd(os.path.join(q, "vault"), w_, "Decision=x"))
+        stop("cy1" + k_, q)
+        if k_ == "cyclone":
+            sh(q, "git commit -qam c; git push -q")
+        shutil.rmtree(q)
+    stop("cy1", p)
+    r = sh(p, "git pull -q")
+    report("cy", "(copy thrown away) its notes do not pour into the original", n_(v, "TRIAL") == 0, log_of(v)[-300:])
+    report("cy", "(clone pushed, then deleted) the pull works, the note is there once", r.returncode == 0 and n_(v, "CLONE") == 1, r.stderr)
+
+    p, v = gitproj("cysecret")
+    ready("cy2", p, v)
+    t = log_of(v)
+    sh(p, jadd(v, "SECRET", "Decision=d"))
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t)
+    r = sw("repair", "--project", p)
+    stop("cy2", p)
+    report("cy", "(last note taken out, then repair) it never comes back, and it is said", n_(v, "SECRET") == 0 and "SECRET" in r.stdout, r.stdout)
+    sh(p, jadd(v, "SECRET2", "Decision=d"))
+    sh(p, jadd(v, "AFTER", "Decision=d"))
+    fire("SessionEnd", {"session_id": "cy2", "cwd": p, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p)
+    os.rename(p, p + "-new")
+    p, v = p + "-new", p + "-new/vault"
+    start("cy3", p)
+    t = log_of(v)
+    i, j = t.index("## [", t.index("] setup")), t.index("## [", t.index("] SECRET2"))
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t[:i] + t[j:])
+    sw("repair", "--project", p)
+    stop("cy3", p)
+    report("cy", "(renamed project, secret taken out, repair) it never comes back", n_(v, "SECRET2") == 0 and n_(v, "AFTER") == 1, log_of(v)[-300:])
+
+    p, v = gitproj("cybranch")
+    ready("cy4", p, v)
+    sh(p, jadd(v, "RENAMED", "Decision=d"))
+    sh(p, "git branch -m main master; git reset -q --hard")
+    stop("cy4", p)
+    report("cy", "(branch renamed, then reset) the note comes back", n_(v, "RENAMED") == 1)
+    sh(p, "git add -A; git commit -qm r; git checkout -qb feat")
+    sh(p, jadd(v, "CARRIED", "Decision=d"))
+    sh(p, "git checkout -q master; git branch -q -d feat; git reset -q --hard")
+    stop("cy4", p)
+    report("cy", "(written on a branch deserted before any commit) the note comes back", n_(v, "CARRIED") == 1)
+
+    def talk(name, sess, said):
+        d_ = os.path.join(os.path.realpath(BANC), name)
+        os.makedirs(d_)
+        start(sess, d_)
+        prompt(sess, d_, said)
+        tool(sess, d_, "Write", {"file_path": os.path.join(d_, "x.py"), "content": "x"})
+        fire("SessionEnd", {"session_id": sess, "cwd": d_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d_)
+        return d_
+    d = talk("cyagain", "cy5", "OLDKOALA fais le site")
+    shutil.rmtree(d)
+    os.makedirs(d)
+    x = start("cy6", d)
+    prompt("cy6", d, "NEWKOALA autre chose")
+    tool("cy6", d, "Write", {"file_path": os.path.join(d, "y.py"), "content": "x"})
+    fire("SessionEnd", {"session_id": "cy6", "cwd": d, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d)
+    x2 = start("cy7", d)
+    t = log_of(os.path.join(d, "vault"))
+    report("cy", "(folder deleted, then another project of the same name) nothing of the old one is shown nor written",
+           "OLDKOALA" not in x + x2 + t and "NEWKOALA" in t, x[-200:] + t[-300:])
+
+    p, v = gitproj("cytokyo")
+    keep_tz = ENV.get("TZ")
+    ENV["TZ"] = "UTC+8"
+    ready("cy8", p, v)
+    tool("cy8", p, "Write", {"file_path": os.path.join(p, "fly.py"), "content": "x"})
+    tool("cy8", p, "Bash", {"command": jadd(v, "fly", "Decision=fly.py")})
+    ENV["TZ"] = "UTC-9"
+    x = stop("cy8", p)
+    if keep_tz is None:
+        ENV.pop("TZ")
+    else:
+        ENV["TZ"] = keep_tz
+    report("cy", "(flight east) a gesture already noted is not asked for again", not blocked(x), x[:300])
+
+    (a_, va), (b_, vb) = gitproj("cyaaa"), gitproj("cybbb")
+    ready("cy9", b_, vb)
+    os.makedirs(os.path.join(b_, "web"))
+    sh(os.path.join(b_, "web"), "git init -q")
+    tool("cy9", b_, "Write", {"file_path": os.path.join(b_, "web", "i.py"), "content": "x"})
+    where_ = lambda d_: subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import vault_locate, os; print(os.path.realpath(vault_locate.resolve(sys.argv[2])[1]))", BIN, d_], capture_output=True, text=True, env=ENV).stdout.strip()
+    before_ = where_(os.path.join(b_, "web"))
+    sw("attach", "--project", b_, "--to", va)
+    report("cy", "(attach) a repository inside the project follows it", before_ == vb and where_(os.path.join(b_, "web")) == va, before_ + where_(os.path.join(b_, "web")))
+    sw("attach", "--project", b_, "--to", vb)
+    report("cy", "(attach) the way back works", where_(b_) == vb, where_(b_))
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

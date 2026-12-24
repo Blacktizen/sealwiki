@@ -558,7 +558,11 @@ def _repair(project):
         if chain_rules.verify(text)[0]:
             lost = seal_cmd.find_lost(root)
             if lost is None:
+                import note_keep
+                forgotten = note_keep.accept(vault)
                 print("REPAIR: nothing to repair")
+                if forgotten:
+                    print("No longer in the log, they will not come back: " + ", ".join(forgotten[:20]))
                 return 0
             back, files, missing = lost
             for rel, data in files.items():

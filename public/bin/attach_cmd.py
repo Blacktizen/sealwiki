@@ -89,6 +89,18 @@ def _join(folder, vault):
     projets_connus.record(folder, vault)
 
 
+def _inside(folder):
+    """The folders below that name their memory in a .memoire of their own."""
+    out = set()
+    for place, names, files in os.walk(folder):
+        if place.count(os.sep) - folder.count(os.sep) >= 5:
+            names[:] = []
+        names[:] = [n for n in names if n not in (".git", "node_modules", "vault", ".venv", "venv", "__pycache__")]
+        if ".memoire" in files and place != folder:
+            out.add(os.path.realpath(place))
+    return out
+
+
 def _tracked(folder):
     import subprocess
     try:
@@ -107,11 +119,13 @@ def attach(project, to):
     vault, problem = _chosen(to)
     if problem:
         return 2, problem
-    vault = _living(os.path.realpath(vault))
+    vault = os.path.realpath(vault)
     root, old = vault_locate.resolve(project)
     folder = os.path.realpath(root or accueil_guard.folder_of(project) or project)
     if not os.path.isdir(folder) or accueil_guard._is_home(folder) or accueil_guard.always_shelf(folder):
         return 3, ["REFUS : ce dossier n'est pas un projet : " + folder]
+    if not vault.startswith(folder + os.sep):  # its own former memory: the way back
+        vault = _living(vault)
     if old and os.path.realpath(old) == vault:
         return 0, ["DÉJÀ RATTACHÉ : " + folder + " -> " + vault]
     own = old if old and os.path.realpath(old).startswith(folder + os.sep) else ""
@@ -135,16 +149,18 @@ def attach(project, to):
             handle.write("\n## " + os.path.basename(folder) + "\n" + "\n".join(todos) + "\n")
     _join(folder, vault)
     said = []
-    for other in projets_connus.known() if own else ():  # folders attached to this one before: they follow it
-        if os.path.realpath(other["root"]) != folder and os.path.realpath(vault_locate.resolve(other["root"])[1] or "/") == os.path.realpath(own):
-            _join(other["root"], vault)
-            said.append("SUIT AUSSI : " + other["root"] + " -> " + vault)
+    # folders attached to this one before, and repositories inside it: they follow it
+    others = {os.path.realpath(p["root"]) for p in projets_connus.known()} | _inside(folder) if own else set()
+    for other in sorted(others - {folder}):
+        if os.path.realpath(vault_locate.resolve(other)[1] or "/") == os.path.realpath(own):
+            _join(other, vault)
+            said.append("SUIT AUSSI : " + other + " -> " + vault)
     if cut:
         said.append("ATTENTION : " + str(cut) + " notes anciennes non recopiées, elles restent dans " + os.path.join(old, "log.md"))
     if _tracked(folder):
         said.append("ATTENTION : .memoire est suivi par git ici, un retour en arrière (git reset) annulerait le rattachement ; le retirer du suivi : git rm --cached .memoire")
     return 0, said + ["RATTACHÉ : " + folder + " -> " + vault, message,
-               "Ce qui était noté ici est repris dans cette entrée. Lis " + os.path.join(vault, "overview.md")
+               ("Ce qui était noté ici est repris dans cette entrée. " if own else "Ce qui était noté avant reste dans " + old + ". " if old else "") + "Lis " + os.path.join(vault, "overview.md")
                + ", ajoutes-y ce dossier en une ligne, et note la suite avec --vault " + vault]
 
 

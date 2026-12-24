@@ -130,6 +130,20 @@ def _touched(obj, seen, projects):
     return set(), named
 
 
+def _lives(session):
+    """{memory folder: identity of the memory it held during this session}."""
+    out = {}
+    for line in session_log.read_lines(session_log.log_path(session)):
+        if '"memory"' in line:
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and obj.get("memory") and obj.get("vault"):
+                out[os.path.realpath(obj["vault"])] = obj["memory"]
+    return out
+
+
 def owned_requests(session):
     """[(seq, text, set of vaults)] of a session, oldest first: one vault per project, nothing else in it (2026-12-24,
     0.5.9). A request said inside a project belongs to it. Said outside any project, it belongs to the project its own
@@ -138,6 +152,8 @@ def owned_requests(session):
     import projets_connus
     projects = [(p["root"], os.path.realpath(p["vault"])) for p in projets_connus.known() if p.get("vault")]
     mine, seen, turns = os.path.realpath(personal.vault()), {}, []
+    lives = _lives(session)
+
     def where(obj):
         """(memory of the folder, written memories, named memories, said nowhere)"""
         cwd = obj.get("cwd")
@@ -147,6 +163,9 @@ def owned_requests(session):
             place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
             if not os.path.isdir(place):  # a deleted project: what was said is kept in the personal memory
                 place = "<gone>" if personal.temporary(cwd) else mine
+        if place in lives and lives[place] != projets_connus.memory_id(place):
+            # the folder was deleted and another project took its name: what was said to the old one is not for it
+            place = "<gone>" if personal.temporary(cwd) else mine
         nowhere = not isinstance(cwd, str) or personal.temporary(cwd)
         return (place, set(), set(), nowhere)
 
@@ -390,6 +409,8 @@ def not_yet_saved(cwd, session):
         if root:
             found += [(SAID.get((name, seq), ""), body) for seq, body in _requests_of(name, vault) if seq > until.get(name, -1)]
             continue
+        if any(v.startswith(os.path.realpath(folder) + os.sep) for v in _lives(name)):
+            continue  # a former project of the same name, deleted since
         for line in session_log.read_lines(path):
             if '"prompt"' not in line or json.dumps(folder, ensure_ascii=False)[1:-1] not in line:
                 continue
