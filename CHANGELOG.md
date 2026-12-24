@@ -13,6 +13,9 @@
 - The git hook no longer holds the folder name: a renamed project, or sealwiki updated or removed, never blocks your commits.
 - A window closed without an end is caught up at the next start of any project, however long after. A sentence about two projects goes to the personal memory only.
 - Ordinary talk (“let's go”, “I want the button blue”) no longer blocks the end of a turn: requests are kept whole anyway.
+- Closing one window never buries the unlogged work of another one; back on main, what was noted and closed on another branch is not claimed again.
+- A refused commit or a merge in progress never leaves the memory staged for your next commit; a broken journal names `repair`, not a restore.
+- `init` in a sub-folder never nests a git repository.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

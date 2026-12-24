@@ -1225,7 +1225,7 @@ if run("ar"):
     r, resp = ar_seal("sar1", p)
     log = open(os.path.join(v, "log.md")).read()
     report("ar", "(b) a second close --seal with no new request says ALREADY SEALED",
-           r == "ok" and resp["exit"] == 0 and "SCELL" in resp["stdout"],
+           r == "ok" and resp["exit"] == 0 and "SEALED" in resp["stdout"],
            "verdict=" + r + " exit=" + str(resp["exit"]) + " " + (resp["stdout"] + resp["stderr"])[:300])
     report("ar", "(b) log.md still holds exactly one requests entry",
            ar_count(log) == 1, "count=" + str(ar_count(log)))
@@ -3105,6 +3105,131 @@ if run("cf"):
     os.chmod(vb, 0o700)
     os.chmod(os.path.join(vb, "log.md"), 0o600)
     report("cf", "(read-only memory) a clear refusal, no traceback", q.returncode != 0 and "Traceback" not in q.stderr and "cannot be written" in q.stdout + q.stderr, q.stdout + q.stderr[-300:])
+
+# cg - 0.5.9: what the Sonnet tester of the closing broke on 2026-12-24
+if run("cg"):
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=genv)
+
+    def close_(p_, *more):
+        r_ = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "close", "--seal", "--commit", "--project", p_] + list(more),
+                            capture_output=True, text=True, env=genv, cwd=p_)
+        return r_.returncode, r_.stdout + r_.stderr
+
+    def fresh(name):
+        p_, v_ = mkproj(name)
+        git(p_, "add", "-A")
+        git(p_, "commit", "-qm", "init")
+        ready(name + "s", p_, v_)
+        return p_, v_, name + "s"
+
+    def work(s_, p_, v_, f_):
+        tool(s_, p_, "Write", {"file_path": os.path.join(p_, f_), "content": "x"})
+        tool(s_, p_, "Bash", {"command": jadd(v_, "work on " + f_, "Fait=" + f_ + " written")})
+
+    p, v, s = fresh("cgtwo")
+    tool(s, p, "Write", {"file_path": os.path.join(p, "fromA.txt"), "content": "x"})
+    past = time.time() - 600
+    for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", s + ".jsonl")):
+        os.utime(f, (past, past))
+    ready("cgB", p, v)
+    work("cgB", p, v, "fromB.txt")
+    c1, o1 = close_(p, "--session", "cgB")
+    c2, o2 = close_(p)
+    report("cg", "(two windows) closing one never buries the unlogged work of the other", c1 == 0 and c2 != 0 and "fromA.txt" in o2, str(c1) + o1[-300:] + "\n--\n" + str(c2) + o2[-400:])
+
+    p, v, s = fresh("cgover")
+    work(s, p, v, "a.txt")
+    c0, o0 = close_(p)
+    open(os.path.join(v, "overview.md"), "a").write("\nmore\n")
+    c1, o1 = close_(p)
+    tool(s, p, "Bash", {"command": jadd(v, "database", "Decision=we switch to MySQL")})
+    c2, o2 = close_(p)
+    report("cg", "(overview) touched between two closings, it is still asked for after a new decision", c0 == 0 and c1 == 0 and c2 != 0 and "OVERVIEW" in o2, o1[-200:] + o2[-300:])
+
+    p, v, s = fresh("cgtree")
+    w = p + "-wt"
+    git(p, "worktree", "add", "-q", w, "-b", "side")
+    ready("cgtreew", w, os.path.join(w, "vault"))
+    open(os.path.join(w, "vault", "overview.md"), "a").write("\nDone in commit `deadbee1234`.\n")
+    c1, o1 = close_(w)
+    report("cg", "(worktree) a commit that does not exist is refused there too", c1 != 0 and "deadbee1234" in o1, o1[-300:])
+
+    p, v, s = fresh("cgraw")
+    main_ = git(p, "branch", "--show-current").stdout.strip()
+    git(p, "checkout", "-qb", "f2")
+    os.makedirs(os.path.join(v, "raw"), exist_ok=True)
+    open(os.path.join(v, "raw", "measure.txt"), "w").write("42")
+    work(s, p, v, "one.txt")
+    for f in glob.glob(os.path.join(v, "**", "sources.md"), recursive=True):
+        open(f, "a").write("\nraw/measure.txt\n")
+    tool(s, p, "Bash", {"command": jadd(v, "raw", "Fait=raw/measure.txt added")})
+    git(p, "add", "one.txt")
+    git(p, "commit", "-qm", "one")
+    c0, o0 = close_(p)
+    r_ = git(p, "checkout", "-q", main_)
+    c1, o1 = close_(p)
+    report("cg", "(branch) back on main, a raw file and work kept on another branch are not claimed", c0 == 0 and r_.returncode == 0 and c1 == 0, o0[-200:] + r_.stderr + o1[-400:])
+    git(p, "checkout", "-q", "f2")
+    close_(p)
+    os.remove(os.path.join(v, "raw", "measure.txt"))
+    git(p, "commit", "-qam", "gone")
+    c1, o1 = sw("check", "--project", p)
+    report("cg", "(branch) a raw file deleted on its own branch is still reported", c1 != 0 and "measure.txt" in o1, o1[-300:])
+
+    p, v, s = fresh("cgindex")
+    hook = os.path.join(p, ".sealwiki", "hooks", "pre-commit")
+    kept = open(hook).read()
+    open(hook, "w").write("#!/bin/sh\necho no; exit 1\n")
+    work(s, p, v, "a.txt")
+    c1, o1 = close_(p)
+    staged = git(p, "diff", "--cached", "--name-only").stdout
+    report("cg", "(refused commit) the memory is not left staged", c1 == 0 and "vault" not in staged and "NOT COMMITTED" in o1.upper(), staged + o1[-300:])
+    open(hook, "w").write(kept)
+    git(p, "add", "a.txt")
+    git(p, "commit", "-qm", "a")
+    m_ = git(p, "branch", "--show-current").stdout.strip()
+    git(p, "checkout", "-qb", "g2")
+    open(os.path.join(p, "a.txt"), "w").write("two")
+    git(p, "commit", "-qm", "two", "a.txt")
+    git(p, "checkout", "-q", m_)
+    open(os.path.join(p, "a.txt"), "w").write("three")
+    git(p, "commit", "-qm", "three", "a.txt")
+    git(p, "merge", "g2")
+    before = git(p, "status", "--porcelain").stdout
+    work(s, p, v, "b.txt")
+    c1, o1 = close_(p)
+    staged = git(p, "diff", "--cached", "--name-only").stdout
+    report("cg", "(merge in progress) sealed, said, index untouched", "UU a.txt" in before and c1 == 0 and "vault" not in staged and "merge" in o1, before + staged + o1[-300:])
+
+    p, v, s = fresh("cgapos")
+    tool(s, p, "Write", {"file_path": os.path.join(p, "l'ete.txt"), "content": "x"})
+    r_ = tool(s, p, "Bash", {"command": "python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + v + " --title 'l'\\''ete' --field 'Fait=l'\\''ete.txt written'"})
+    c1, o1 = close_(p)
+    report("cg", "(apostrophe) an entry written '\\'' settles its file", c1 == 0, r_ + o1[-300:])
+
+    p, v, s = fresh("cgbroken")
+    work(s, p, v, "a.txt")
+    close_(p)
+    f = os.path.join(v, "log.md")
+    t = open(f).read()
+    open(f, "w").write(t.replace("a.txt written", "z.txt written"))
+    c1, o1 = close_(p)
+    report("cg", "(broken journal) the closing names the command that loses nothing", c1 != 0 and "repair" in o1 and "restore it from git" not in o1, o1[-400:])
+
+    sub = os.path.join(p, "packages", "one")
+    os.makedirs(sub)
+    c1, o1 = sw("init", "--project", sub, "--name", "one")
+    report("cg", "(sub-folder) init never nests a git repository", c1 == 0 and not os.path.exists(os.path.join(sub, ".git")) and
+           git(p, "config", "core.hooksPath").stdout.strip() == ".sealwiki/hooks", o1)
+
+    p, v, s = fresh("cgtmp")
+    d = tempfile.mkdtemp()
+    tool(s, p, "Bash", {"command": "D=" + d + "\ncat > $D/d.py <<'EOF'\nexec(open(__file__).read())\nEOF\npython3 -c 1"})
+    tool(s, p, "Write", {"file_path": os.path.join(d, "b.py"), "content": "x"})
+    x = stop(s, p)
+    report("cg", "(temporary folder) scratch files are not claimed", not blocked(x), x[:300])
+    shutil.rmtree(d, ignore_errors=True)
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

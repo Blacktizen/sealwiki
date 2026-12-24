@@ -64,7 +64,10 @@ def init(project, name):
     if (os.path.isdir(vault) and os.listdir(vault)) or os.path.exists(os.path.join(project, ".memoire")):
         return (3, ["REFUS : vault déjà présent : " + vault])
     env = _git_env()
-    if not os.path.isdir(os.path.join(project, ".git")):
+    top = subprocess.run(["git", "-C", project, "rev-parse", "--show-toplevel"], capture_output=True, text=True, env=env)
+    above = top.returncode == 0 and os.path.realpath(top.stdout.strip()) != os.path.realpath(project) \
+        and subprocess.run(["git", "-C", project, "check-ignore", "-q", "."], env=env).returncode != 0
+    if top.returncode != 0 or (not above and not os.path.exists(os.path.join(project, ".git"))):
         if subprocess.run(["git", "-C", project, "init", "-q"], env=env).returncode != 0:
             return (4, ["ÉCHEC : git init dans " + project])
     today = datetime.date.today().isoformat()
@@ -75,6 +78,8 @@ def init(project, name):
     with open(os.path.join(project, ".memoire"), "w", encoding="utf-8") as handle:
         handle.write(os.path.relpath(vault, project) + "\n")
     _ensure_gitignore(project)  # .sealwiki/ (hooks chaines, manques) reste hors de git (lot 5)
+    if above:  # a sub-folder of a repository: no nested repository, and that repository keeps its own hooks (0.5.9)
+        return (0, ["INIT FAIT : " + vault + " (" + name + ")"])
     import hooks_chain  # existing git hooks are chained, git errors reported (2026-12-03)
     # 2026-12-24 (0.5.9): the folder name is never written in the hook (a "$" in it was executed, a renamed project
     # refused every commit), and a plugin updated or removed never blocks the user's commits

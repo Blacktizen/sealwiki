@@ -133,6 +133,7 @@ def session_for_project(project: str) -> str | None:
 CLOSING_PREFIXES = ("cl\u00f4ture", "closing")
 CONCLUSION_PREFIXES = ("CL\u00d4TURE FAITE", "CL\u00d4TURE INCOMPL\u00c8TE")
 MANIFESTE_PREFIX = "Manifeste:"
+PARTIAL_PREFIX = "Session scell\u00e9e:"  # a seal set with --session judged that session only
 
 
 def is_sealed_closing(title: str, body_lines: list) -> bool:
@@ -149,8 +150,8 @@ def last_closing_time(log_path: str) -> datetime.datetime | None:
     when = None
     for minute, text in close_check.log_entries(log_path):
         lines = text.split("\n")
-        if is_sealed_closing(lines[0], lines[1:]):
-            when = minute
+        if is_sealed_closing(lines[0], lines[1:]) and not any(l.startswith(PARTIAL_PREFIX) for l in lines[1:]):
+            when = minute  # 2026-12-24 (0.5.9): the seal of one session says nothing about the others
     return when
 
 
@@ -380,7 +381,7 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
 
         script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vault_check.py")
         cmd = [sys.executable, "-I", script_path, "--vault", vault]
-        if root and os.path.isdir(os.path.join(root, ".git")):
+        if root and os.path.exists(os.path.join(root, ".git")):  # a file in a worktree
             cmd.extend(["--repo", root])
 
         try:

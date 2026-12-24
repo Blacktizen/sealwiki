@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -121,6 +122,14 @@ def _last_entry_manifest(project):
     return None
 
 
+def _last_seal_partial(project):
+    """True when the last journal entry is a seal that judged one session only."""
+    import close_scope
+    _vault, text = _vault_and_log(project)
+    ents = chain_rules.entries(text or "")
+    return bool(ents) and any(l.startswith(close_scope.PARTIAL_PREFIX) for l in ents[-1]["body"].split("\n")[1:])
+
+
 def seal(project, session=None):
     """Seal the closing of project with a manifest. Return (code, lines).
     2026-12-10 (lot 40): with a session, seal judges exactly the same perimeter as
@@ -146,7 +155,9 @@ def seal(project, session=None):
         except (ValueError, UnicodeDecodeError):
             stored = None
         if (isinstance(stored, dict) and stored.get("raw") == man["raw"]
-                and _last_entry_manifest(project) == _sha(data)):
+                and stored.get("overview_sha256") == man.get("overview_sha256")
+                and _last_entry_manifest(project) == _sha(data)
+                and (session is not None or not _last_seal_partial(project))):
             return (0, ["DÉJÀ SCELLÉ"])
     text = json.dumps(man, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -157,7 +168,8 @@ def seal(project, session=None):
         [sys.executable, "-I", os.path.join(BIN, "journal_add.py"),
          "--vault", vault, "--title", TITLE,
          "--field", "Décision=clôture scellée",
-         "--field", "Manifeste=" + _sha(text.encode("utf-8"))],
+         "--field", "Manifeste=" + _sha(text.encode("utf-8"))]
+        + (["--field", close_scope.PARTIAL_PREFIX[:-1] + "=" + session] if session else []),
         capture_output=True, text=True)
     if proc.returncode != 0:
         msg = (proc.stderr or proc.stdout).strip()
@@ -186,6 +198,29 @@ def _kept_in_git(vault, size, sha):
     except (OSError, subprocess.SubprocessError):
         pass
     return False
+
+
+def _raw_kept_in_git(vault, rel, sha):
+    """True when a raw file differs from the seal only because another branch is checked out: the disk holds what HEAD
+    holds (or neither has it), and a commit that is NOT in HEAD's history holds the sealed file."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    path = "./raw/" + rel
+
+    def git(*args):
+        return subprocess.run(["git", "-C", vault] + list(args), capture_output=True, env=env, timeout=10)
+
+    try:
+        head, full = git("show", "HEAD:" + path), os.path.join(vault, "raw", rel)
+        now = None
+        if os.path.isfile(full):
+            with open(full, "rb") as handle:
+                now = handle.read()
+        if now != (head.stdout if head.returncode == 0 else None):
+            return False
+        found = git("log", "--all", "-n", "60", "--format=%H", "--not", "HEAD", "--", path)
+        return any(_sha(git("show", c + ":" + path).stdout) == sha for c in found.stdout.decode().split())
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def reseal_manifest(project, entries_before):
@@ -229,6 +264,10 @@ def commit_memory(project):
             return ["MÉMOIRE NON COMMITÉE : elle n'est pas dans un dépôt git du projet ; elle est bien enregistrée sur le disque"]
         if git("check-ignore", "-q", "--", real).returncode == 0:
             return ["MÉMOIRE NON COMMITÉE : git l'ignore (.gitignore) ; elle est bien enregistrée sur le disque"]
+        for state in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"):
+            if git("rev-parse", "-q", "--verify", state).returncode == 0:
+                return ["MÉMOIRE NON COMMITÉE : une fusion (git merge, rebase) est en cours ; elle est bien enregistrée sur le disque"]
+        staged = git("diff", "--cached", "--quiet", "--", real).returncode != 0
         done = git("add", "--", real)
         if done.returncode == 0 and git("diff", "--cached", "--quiet", "--", real).returncode == 0:
             return []
@@ -236,6 +275,8 @@ def commit_memory(project):
             done = git("commit", "-q", "-m", "Project memory: session closed", "--", real)
         if done.returncode == 0:
             return ["MÉMOIRE COMMITÉE"]
+        if not staged:  # never left for the user's next commit
+            git("reset", "-q", "--", real)
         return ["MÉMOIRE NON COMMITÉE : " + " ".join((done.stderr or done.stdout).split())[:200]]
     except (OSError, subprocess.SubprocessError) as error:
         return ["MÉMOIRE NON COMMITÉE : " + str(error)[:200]]
@@ -274,12 +315,12 @@ def verify_manifest(project):
     lignes = []
     for rel in sorted(raw):
         full = os.path.join(vault, "raw", rel) if vault else ""
-        if not full or not os.path.isfile(full):
+        same = False
+        if full and os.path.isfile(full):
+            with open(full, "rb") as handle:
+                same = _sha(handle.read()) == raw[rel]
+        if not same and not (vault and _raw_kept_in_git(vault, rel, raw[rel])):
             lignes.append("CHECK ROUGE : raw modifié : " + rel)
-            continue
-        with open(full, "rb") as handle:
-            if _sha(handle.read()) != raw[rel]:
-                lignes.append("CHECK ROUGE : raw modifié : " + rel)
     if lignes:
         return (7, lignes)
     # 2026-12-09 (0.4.8 lot 29): the END of the journal gone since the seal is seen. The manifest
@@ -308,7 +349,9 @@ def verify_manifest(project):
     if amputated:
         return (9, ["JOURNAL AMPUT\u00c9 : le journal ne contient plus ce qui a \u00e9t\u00e9 "
                     "scell\u00e9 (" + str(sealed_entries) + " entr\u00e9es scell\u00e9es, "
-                    + str(n_now) + " aujourd'hui) \u2014 le restaurer depuis git ou une sauvegarde"])
+                    + str(n_now) + " aujourd'hui) \u2014 "
+                    + ("le restaurer depuis git ou une sauvegarde" if _ok else
+                       "pour corriger sans perdre une seule entr\u00e9e : sealwiki.py repair --project " + shlex.quote(project))])
     return (0, [])
 
 

@@ -284,8 +284,13 @@ def landed_in(response):
     return ""
 
 
+QUOTE_IN = "'\\''"
+
+
 def title_of(command):
     """Return the --title value from a journal_add command, or empty string."""
+    if QUOTE_IN in command:  # 'l'\''ete' : one quoted word holding an apostrophe (2026-12-24, 0.5.9)
+        return title_of(command.replace(QUOTE_IN, "\0")).replace("\0", "'")
     match = TITLE_ARG.search(command)
     if match:
         # Group 2: double-quoted content, Group 3: single-quoted content, Group 4: unquoted
@@ -310,6 +315,8 @@ def entry_text(command):
     the other pieces of that command are not named by the entry (2026-12-08)."""
     if not isinstance(command, str):
         return ""
+    if QUOTE_IN in command:
+        return entry_text(command.replace(QUOTE_IN, "\0")).replace("\0", "'")
     parts = []
     title = title_of(command)
     if title:

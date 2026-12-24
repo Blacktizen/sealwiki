@@ -20,6 +20,24 @@ HOME = os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki")
 COMMIT = re.compile(r"\bgit" + r1_rules.GIT_GLOBAL + r"\s+commit\b")
 
 
+def _other_branches(log_file, title):
+    """The versions of a log committed on other branches, when the title is not in the one on disk: work noted and
+    closed on a branch is still noted once the user is back on main (2026-12-24, 0.5.9)."""
+    import subprocess
+    try:
+        with open(log_file, "r", encoding="utf-8") as handle:
+            if title and title in handle.read():
+                return []
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        base = ["git", "-C", os.path.dirname(log_file)]
+        tips = subprocess.run(base + ["log", "--branches", "-n", "20", "--format=%H", "--not", "HEAD", "--", "log.md"],
+                              capture_output=True, text=True, env=env, timeout=10).stdout.split()
+        return [subprocess.run(base + ["show", c + ":./log.md"], capture_output=True, text=True, env=env, timeout=10).stdout
+                for c in tips]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
 def entry_landed(command, entry, since):
     """Return True if the journal_add call actually landed an entry with the given title.
 
@@ -118,44 +136,46 @@ def entry_landed(command, entry, since):
                         content = handle.read()
                 except Exception:
                     continue
+                contents = [content] + _other_branches(log_file, title)
 
-                # Verify chain
-                ok, n, bad, reason = chain_rules.verify(content)
-                if not ok:
-                    continue
-
-                # Scan every sealed entry, not only the last one: another session
-                # may have appended an entry after this gesture landed.
-                entries_list = chain_rules.entries(content)
-                for sealed_entry in entries_list:
-                    if sealed_entry["hash"] is None:
+                for content in contents:
+                    # Verify chain
+                    ok, n, bad, reason = chain_rules.verify(content)
+                    if not ok:
                         continue
 
-                    # Parse the header of the entry: ## [YYYY-MM-DD HH:MM] <title>
-                    body = sealed_entry["body"]
-                    header_match = re.match(r"^## \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] (.+)$", body.split("\n")[0])
-                    if not header_match:
-                        continue
+                    # Scan every sealed entry, not only the last one: another session
+                    # may have appended an entry after this gesture landed.
+                    entries_list = chain_rules.entries(content)
+                    for sealed_entry in entries_list:
+                        if sealed_entry["hash"] is None:
+                            continue
 
-                    entry_time_str = header_match.group(1)
-                    entry_title = header_match.group(2)
+                        # Parse the header of the entry: ## [YYYY-MM-DD HH:MM] <title>
+                        body = sealed_entry["body"]
+                        header_match = re.match(r"^## \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] (.+)$", body.split("\n")[0])
+                        if not header_match:
+                            continue
 
-                    # Check exact title match
-                    if not r1_rules.title_fits(title, entry_title):
-                        continue
+                        entry_time_str = header_match.group(1)
+                        entry_title = header_match.group(2)
 
-                    # Parse entry time and compare minutes (both naive local time)
-                    try:
-                        entry_dt = datetime.datetime.strptime(entry_time_str, "%Y-%m-%d %H:%M")
-                    except Exception:
-                        continue
+                        # Check exact title match
+                        if not r1_rules.title_fits(title, entry_title):
+                            continue
 
-                    entry_minute = entry_dt.replace(second=0, microsecond=0)
-                    if entry_minute < since_minute:
-                        continue
+                        # Parse entry time and compare minutes (both naive local time)
+                        try:
+                            entry_dt = datetime.datetime.strptime(entry_time_str, "%Y-%m-%d %H:%M")
+                        except Exception:
+                            continue
 
-                    # All conditions met
-                    return True
+                        entry_minute = entry_dt.replace(second=0, microsecond=0)
+                        if entry_minute < since_minute:
+                            continue
+
+                        # All conditions met
+                        return True
 
         return False
     except Exception:
