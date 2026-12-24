@@ -1014,6 +1014,10 @@ def opaque_call(entry, command, snap, bg_launch=False):
         return False
     if not entry.get("snap_tried"):
         return False  # no snapshot was ever attempted for this call: an old session, not opaque
+    if entry.get("vault") == "":
+        # 2026-12-24 (0.5.7): the folder had no memory yet, so no snapshot could frame the call. Attaching the
+        # folder later in the session must not turn every past read (git grep, curl, stat) into a gesture.
+        return False
     if entry.get("id") in snap and not bg_launch:
         return False  # the two snapshots ran: they saw what the call changed
     # 2026-12-11 (lot 49): a call launched in the background hides what its task runs even when

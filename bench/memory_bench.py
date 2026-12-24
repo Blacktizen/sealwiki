@@ -2479,6 +2479,30 @@ if run("bz"):
     s1 = stop("sbz6", p)
     report("bz", "(seal then commit) all logged: the seal passes, the commit runs, and being code it is asked for",
            head.strip() == "save the session" and blocked(s1) and "save the session" in s1, head + s1[:400])
+    # a folder attached in the middle of a session: its past reads are not gestures, its past commit is
+    p, v = mkproj("attached host")
+    loose = os.path.join(BANC, "attached later"); os.makedirs(loose)
+    subprocess.run(["git", "init", "-q", loose], env=ENV)
+    sid_ = "0b0b0b0b-1111-4222-8333-444444444444"
+    open(os.path.join(loose, ".memoire"), "w").write("none\n")  # no memory wanted at first: the commit goes through
+    start(sid_, loose)
+    tool(sid_, loose, "Bash", {"command": "git grep -n x | cut -c1-9; stat -f %z . ; curl -s file:///dev/null"})
+    open(os.path.join(loose, "early.py"), "w").write("x\n")
+    tool(sid_, loose, "Bash", {"command": "git add early.py && git commit -q -m early-work"})
+    open(os.path.join(loose, ".memoire"), "w").write(v + "\n")
+    s1 = stop(sid_, loose)
+    report("bz", "(attached later) the past reads are not asked for, the past commit is",
+           blocked(s1) and "early-work" in s1 and "curl" not in s1, s1[:400])
+    # closing from another session: the line says how to settle a gesture of an older one, and that way works
+    other = "0c0c0c0c-1111-4222-8333-444444444444"
+    time.sleep(1.1)
+    start(other, p)
+    tool(other, p, "Bash", {"command": "ls"})
+    c, o = sw("close", "--check", "--project", p)
+    told = "Session=" + sid_ in o
+    tool(other, p, "Bash", {"command": jadd("'" + v + "'", "older session noted", "Decision=its commit early-work", "Session=" + sid_)})
+    c, o2 = sw("close", "--check", "--project", p)
+    report("bz", "(older session) the close says how to settle its gesture, and it works", told and "early-work" not in o2, o[-400:] + o2[-400:])
     # the start command of a new memory is not work to log twice
     d = os.path.join(BANC, "new folder"); os.makedirs(d)
     start("sbz9", d)

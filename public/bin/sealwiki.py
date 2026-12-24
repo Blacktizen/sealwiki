@@ -19,7 +19,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.5.6"
+VERSION = "0.5.7"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
@@ -429,6 +429,8 @@ def _doctor_hook():
         if not cwd:
             return 0
         import r1_rules
+        import accueil_guard
+        accueil_guard.at_start(cwd)  # un worktree d'un projet connu est ce projet (0.5.7)
         root = r1_rules.project_root(cwd)
         # 2026-12-17 : deux lignes, simples et visuelles ; le détail technique vit dans /sealwiki:doctor.
         # Après une compaction, la session continue : aucun accueil à répéter.
@@ -437,7 +439,6 @@ def _doctor_hook():
             states = _guard_states()[1]  # visible to the user even outside a project (2026-12-03)
             import projets_connus  # la liste des projets connus parle à l'assistant hors projet (2026-12-04)
             connus = projets_connus.known()
-            import accueil_guard
             ici = accueil_guard.folder_of(cwd) or cwd  # le dossier qui portera la mémoire (racine du dépôt git)
             bandeau = [_ligne_version(),
                        "➡️ pas encore de mémoire ici : Claude vous demandera si le projet est nouveau" if connus

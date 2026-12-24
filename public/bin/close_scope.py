@@ -348,6 +348,9 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
                     for line in sub_lines:
                         if line.startswith(CONCLUSION_PREFIXES):
                             continue  # la conclusion d'une session ne conclut pas la cloture
+                        if name != sessions[0] and line.startswith("GESTE SANS ENTRÉE : "):
+                            # naming the gesture today settles nothing in another session: say what does
+                            line += " (autre session : décris ce geste dans une entrée avec --field Session=" + name + ")"
                         if line not in seen:
                             seen.add(line)
                             merged.append(line)

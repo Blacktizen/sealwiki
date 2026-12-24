@@ -232,6 +232,8 @@ def build_context(cwd):
     Past RESUME_LIMIT the text falls back progressively, never all or nothing.
     When the log chain is broken, the text is the two REPRISE BLOQUÉE lines."""
     import vault_locate
+    import accueil_guard
+    accueil_guard.at_start(cwd)  # a worktree of a known project opens with that project's memory
     vault = vault_locate.resolve(cwd)[1]
     if not vault:
         return None
