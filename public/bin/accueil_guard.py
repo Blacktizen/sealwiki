@@ -62,6 +62,47 @@ def folder_of(cwd):
     return base
 
 
+SHELVES = ("projets", "projects", "projet", "code", "dev", "developer", "repos", "workspace", "workspaces", "github",
+           "gitlab", "sites", "clients", "documents", "desktop", "bureau", "downloads", "travail", "work", "proyectos")
+
+
+def is_shelf(folder):
+    """True for a folder that holds projects and is not one: a usual name, or several projects inside, no file of its
+    own and no git (2026-12-24, 0.5.9: ~/Projects got a memory and swallowed every project under it)."""
+    if os.path.exists(os.path.join(folder, ".git")):
+        return False
+    try:
+        inside = [n for n in os.listdir(folder) if not n.startswith(".")]
+    except OSError:
+        inside = []
+    if any(os.path.isfile(os.path.join(folder, n)) for n in inside):
+        return False
+    held = sum(1 for n in inside if any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault")))
+    return held > 1 or os.path.basename(folder).lower() in SHELVES
+
+
+def under_shelf(shelf, tool, tool_input, cwd):
+    """The project of a shelf that a call writes in: the first folder under the shelf, "" for a file of the shelf."""
+    import journal_guard
+    for target in journal_guard.write_targets(tool, tool_input, cwd) if isinstance(tool_input, dict) else ():
+        if target != "<unknown>" and _inside(target, shelf):
+            rel = os.path.relpath(os.path.realpath(target), os.path.realpath(shelf)).split(os.sep)
+            if len(rel) > 1:
+                return os.path.join(shelf, rel[0])
+    return ""
+
+
+def broken_link(folder):
+    """The memory a .memoire points to when it is not there any more, else ""."""
+    try:
+        with open(os.path.join(folder, ".memoire"), "r", encoding="utf-8") as handle:
+            lines = [l.strip() for l in handle if l.strip() and not l.startswith("#")]
+    except (OSError, ValueError):
+        return ""
+    target = os.path.expanduser(lines[0]) if lines else ""
+    return target if os.path.isabs(target) and not os.path.exists(target) else ""
+
+
 def refused_memory(folder):
     """True quand l'utilisateur a écrit lui-même « none » ou « aucune » dans .memoire."""
     try:
@@ -109,9 +150,9 @@ def aimed_folder(target, since):
         try:
             born = getattr(os.stat(here), "st_birthtime", None)  # absent sous Linux : seul un dossier pas encore créé compte
             if born is not None and since is not None and born >= since:
-                fresh = here
+                fresh = here if not (fresh and is_shelf(here)) else fresh
         except OSError:
-            fresh = here
+            fresh = here if not (fresh and is_shelf(here)) else fresh
         here = os.path.dirname(here)
     return fresh
 
@@ -300,8 +341,19 @@ def pre(payload):
         if asked and os.path.isabs(asked) and not os.path.exists(asked):
             return "", asked  # la page que cet appel va créer n'a rien à relire
     folder = folder or from_home(payload)
+    if folder and is_shelf(folder):
+        folder = under_shelf(folder, tool, tool_input, cwd) or folder
+        if vault_locate.resolve(folder)[0] or refused_memory(folder):
+            return "", ""
     if not folder or settles(tool, tool_input) or not writes_in(folder, tool, tool_input, cwd):
         return "", ""
+    lost = broken_link(folder)
+    if lost:
+        answer = {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                  "permissionDecisionReason": "La mémoire de ce dossier est introuvable : " + lost + " (projet déplacé ou renommé ?). "
+                  "Demande à l'utilisateur où elle est, puis écris son nouveau chemin dans " + os.path.join(folder, ".memoire")
+                  + " ; pour repartir d'une mémoire neuve, supprime ce fichier .memoire."}
+        return json.dumps({"hookSpecificOutput": answer}, ensure_ascii=False), ""
     projects = attachable()
     joined = attach_same_repo(folder, projects)
     if joined:

@@ -17,6 +17,20 @@ def is_memory(vault):
         return True
 
 
+def _sealed(vault):
+    """A wiki/ folder is ours only with a sealed log or a SCHEMA.md: a wiki/log.md can be the user's own page."""
+    log = os.path.join(vault, "log.md")
+    if not os.path.isfile(log):
+        return False
+    if os.path.isfile(os.path.join(vault, "SCHEMA.md")):
+        return True
+    try:
+        with open(log, "r", encoding="utf-8", errors="replace") as handle:
+            return any(line.startswith("<!-- chain ") for line in handle)
+    except OSError:
+        return True
+
+
 def vault_of(folder):
     if not folder:
         return ""
@@ -32,6 +46,9 @@ def vault_of(folder):
                             target = os.path.join(folder, target)
                         target = os.path.normpath(target)
                         target = os.path.abspath(target)
+                        if not os.path.exists(target):  # a renamed project, already seen under its new name
+                            import projets_connus
+                            target = projets_connus.moved_to(target)
                         if os.path.isfile(os.path.join(target, "wiki", "log.md")):
                             return os.path.join(target, "wiki")
                         if os.path.isfile(os.path.join(target, "vault", "log.md")):
@@ -43,7 +60,7 @@ def vault_of(folder):
             pass
     if is_memory(os.path.join(folder, "vault")):
         return os.path.join(folder, "vault")
-    if os.path.isfile(os.path.join(folder, "wiki", "log.md")):
+    if _sealed(os.path.join(folder, "wiki")):
         return os.path.join(folder, "wiki")
     if os.path.isfile(os.path.join(folder, "SCHEMA.md")) and os.path.isfile(os.path.join(folder, "log.md")):
         return folder
@@ -85,11 +102,12 @@ def _autotest():
              "c/vault/log.md", "d/wiki/log.md", "e/vault/log.md"]
     DIRS = ["e/src/deep", "rien", "a", "b"]
 
+    seal = "<!-- chain history sha256=" + "0" * 64 + " -->\n"
     for rel in FILES:
         path = os.path.join(T, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            f.write("x\n")
+            f.write("x\n" + (seal if rel == "d/wiki/log.md" else ""))
 
     for rel in DIRS:
         os.makedirs(os.path.join(T, rel), exist_ok=True)

@@ -6,6 +6,7 @@ PITFALLS: « 2026-12-03 init écrasait core.hooksPath : les crochets existants (
 """
 
 import os
+import shlex
 import subprocess
 from typing import Dict, List, Tuple
 
@@ -49,14 +50,14 @@ def install(project: str, own_command: str, env: Dict[str, str]) -> Tuple[int, L
                     else:
                         wrapper_path = os.path.join(hooks_dir, name)
                         with open(wrapper_path, "w") as f:
-                            f.write(f'#!/bin/sh\nexec "{os.path.abspath(old_path)}" "$@"\n')
+                            f.write(f'#!/bin/sh\nexec {shlex.quote(os.path.abspath(old_path))} "$@"\n')
                         os.chmod(wrapper_path, 0o755)
                         chained.append(name)
 
         pre_commit_path = os.path.join(hooks_dir, "pre-commit")
-        content = "#!/bin/sh\n" + own_command + " || exit $?\n"
+        content = "#!/bin/sh\n" + own_command + ("\n" if own_command.startswith("if ") else " || exit $?\n")
         if "pre-commit" in chained and prev:
-            content += f'exec "{os.path.join(prev, "pre-commit")}" "$@"\n'
+            content += "exec " + shlex.quote(os.path.join(prev, "pre-commit")) + ' "$@"\n'
         with open(pre_commit_path, "w") as f:
             f.write(content)
         os.chmod(pre_commit_path, 0o755)

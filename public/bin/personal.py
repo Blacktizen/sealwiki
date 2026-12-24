@@ -16,7 +16,7 @@ NOTICE = (
     "EXAMPLE   python3 personal.py --notice\n"
     "PITFALLS  2026-12-24 what was said in the home folder reached no vault, and a session opened there poured all its requests into the project it touched.\n"
 )
-ALIVE_SECONDS = 4 * 3600
+ALIVE_SECONDS = 1800  # like verrou.ALIVE_MINUTES
 
 
 def root():
@@ -59,21 +59,28 @@ def temporary(cwd):
 
 
 def left_behind(current):
-    """Sessions that stopped without an end (window closed, crash) since the personal memory exists."""
+    """Sessions that stopped without an end (window closed, crash), each returned once: the ones touched since the last
+    look, whatever the time spent away. The first look goes back one day."""
     import session_log
+    home = os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki")
+    stamp, now, out = os.path.join(home, "rattrapage-sessions"), datetime.datetime.now().timestamp(), []
     try:
-        born = os.path.getmtime(os.path.join(root(), ".gitignore"))
+        since = os.path.getmtime(stamp) - ALIVE_SECONDS
     except OSError:
-        return []
-    now, out = datetime.datetime.now().timestamp(), []
+        since = now - 86400
     for path in glob.glob(os.path.join(session_log.sessions_root(), "*", "*.jsonl")):
         name = os.path.splitext(os.path.basename(path))[0]
         try:
             touched = os.path.getmtime(path)
         except OSError:
             continue
-        if name != current and touched > born and ALIVE_SECONDS < now - touched < 30 * 86400:
+        if name != current and since <= touched < now - ALIVE_SECONDS:
             out.append(name)
+    try:
+        with open(stamp, "w", encoding="utf-8"):
+            pass
+    except OSError:
+        pass
     return out
 
 

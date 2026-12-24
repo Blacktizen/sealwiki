@@ -57,6 +57,8 @@ def append_locked(vault, *args, **kwargs):
     lock = vault_lock(vault)
     try:
         return append(vault, *args, **kwargs)
+    except PermissionError:
+        return (7, "REFUS : la mémoire n'est pas inscriptible : " + vault + " (droits du dossier) ; rien n'a été écrit")
     finally:
         lock.close()
 

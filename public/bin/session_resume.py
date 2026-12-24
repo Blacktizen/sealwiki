@@ -4,6 +4,7 @@
 
 import sys
 import os
+import shlex
 import json
 import tempfile
 import shutil
@@ -31,7 +32,7 @@ POINTER_RESERVE = 200
 FULL_HANDOFF_LINE = "run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "resume_cmd.py") + " for the full handoff"
 CHAIN_BROKEN_TEXT = (
     "REPRISE BLOQUÉE : la chaîne du journal est cassée, la reprise normale n'est pas injectée.\n"
-    "Pour corriger : python3 -m sealwiki check, puis reprendre log.md depuis git."
+    "Pour corriger sans perdre une seule entrée : python3 " + shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sealwiki.py")) + " repair, dans le dossier du projet."
 )
 
 
@@ -173,6 +174,17 @@ def _fallback_resume(lines, budget=None):
     for block in kept_recent:
         out.extend(block)
     omitted_entries = len(blocks) - len(kept_conv) - len(kept_recent)
+    # 2026-12-24 (0.5.9): the titles and the pages to read were lost here, while the rules say "look in the titles"
+    shown = set(id(b) for b in kept_conv + kept_recent)
+    dropped = ["- " + b[0][4:] for b in reversed(blocks) if id(b) not in shown]
+    for header, body in sections:
+        if header.startswith(("## All decisions", "## Read first")):
+            if header.startswith("## All") and dropped:  # an entry too long to be shown still has its title
+                body = dropped + [l for l in body if l != "NOTHING FOUND"]
+            if add(header):
+                for line in body:
+                    if not add(line):
+                        break
 
     # 3. Open todos, then where we stand: whole if they fit, else line by line.
     def add_section(header, body):

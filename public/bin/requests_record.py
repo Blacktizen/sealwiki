@@ -28,6 +28,8 @@ TITLE = entry_scope.REQUESTS_TITLE
 FIELD_SESSION = "Demandes-de"
 FIELD_UNTIL = "Jusqu-a"
 FIELD_TEXTS = "Demandes"
+FIELD_SAID = "Dites-le"  # when the last one was said: the entry may be written days later
+SAID = {}
 SEPARATOR = " \u00b7 "  # un point median : le litteral du code reste non accentue
 MAX_ENTRY = 60000  # 2026-12-24 (0.5.9): a request is kept WHOLE; a longer one goes on in the next entry (Linux
 #                   refuses a command argument over 128 KB). It was cut at 300 characters: half of them lost their end.
@@ -100,12 +102,21 @@ def _touched(obj, seen, projects):
         if isinstance(value, str):  # a whole path, or a quoted one: a folder name may hold a space
             paths.update([value] if value.startswith("/") and "\n" not in value else
                          [m[1] for m in QUOTED.findall(value)])
-    named = {_vault_at(path, seen) for path in paths if path.count("/") > 1}
+    # the path of sealwiki itself, in every journal_add call, is not the project worked on
+    named = {_vault_at(path, seen) for path in paths if path.count("/") > 1 and not os.path.realpath(path).startswith(os.path.realpath(BIN) + os.sep)}
     for root, vault in projects:  # a folder with a space in its name is cut by the pattern above
         if " " in root and root in raw:
             named.add(vault)
     named.discard("")
-    return (named if "journal_add" in raw or obj.get("tool") in ("Write", "Edit", "MultiEdit", "NotebookEdit") else set()), named
+    if "journal_add" in raw:
+        import r1_rules
+        command = fields.get("command") if isinstance(fields, dict) else None
+        if isinstance(command, str):
+            wrote = {os.path.realpath(v) for v in r1_rules.log_vaults(command, obj.get("cwd") or "")}
+        else:
+            wrote = {_vault_at(str(fields.get("vault")), seen)} if isinstance(fields, dict) and fields.get("vault") else named
+        return wrote - {""}, named | wrote - {""}
+    return (named if obj.get("tool") in ("Write", "Edit", "MultiEdit", "NotebookEdit") else set()), named
 
 
 def owned_requests(session):
@@ -138,14 +149,17 @@ def owned_requests(session):
             place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
         nowhere = not isinstance(cwd, str) or personal.temporary(cwd)
         turns.append((seq, _clean(body), place, set(), set(), nowhere))
+        SAID[(session, seq)] = str(obj.get("ts") or "")[:16].replace("T", " ")
     out = []
     for seq, body, place, wrote, named, nowhere in turns:
         if place:
             owners = {place}
         elif mine in wrote:
             owners = {mine}
-        elif wrote:
+        elif len(wrote) == 1:
             owners = wrote
+        elif wrote:  # one sentence, two projects: neither may receive what belongs to the other
+            owners = {mine}
         elif len(named) == 1:
             owners = named
         else:
@@ -249,6 +263,7 @@ def record(project, sessions=None, vault=None):
                  "--vault", vault, "--title", TITLE,
                  "--field", FIELD_SESSION + "=" + session,
                  "--field", FIELD_UNTIL + "=" + str(last_seq),
+                 "--field", FIELD_SAID + "=" + (SAID.get((session, last_seq)) or "?"),
                  "--field", FIELD_TEXTS + "=" + joined],
                 capture_output=True, text=True)
             if proc.returncode != 0:

@@ -9,6 +9,10 @@
 - Without git, files made or deleted by a script are seen too; `--commit` says when nothing was committed, and why.
 - Fewer false alarms: a text that quotes `vault/` and `>`, “a file never to change”, “I take a coffee”; an entry whose title holds a shell variable counts.
 - The welcome no longer says “on” when the state folder cannot be written.
+- A folder that holds projects (`~/Projects`) never becomes a project; a `wiki/log.md` of your own is left alone; a `.memoire` pointing to a moved project is reported instead of starting a second memory.
+- The git hook no longer holds the folder name: a renamed project, or sealwiki updated or removed, never blocks your commits.
+- A window closed without an end is caught up at the next start of any project, however long after. A sentence about two projects goes to the personal memory only.
+- Ordinary talk (“let's go”, “I want the button blue”) no longer blocks the end of a turn: requests are kept whole anyway.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

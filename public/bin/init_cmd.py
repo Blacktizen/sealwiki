@@ -4,6 +4,7 @@
 
 import datetime
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -75,7 +76,10 @@ def init(project, name):
         handle.write(os.path.relpath(vault, project) + "\n")
     _ensure_gitignore(project)  # .sealwiki/ (hooks chaines, manques) reste hors de git (lot 5)
     import hooks_chain  # existing git hooks are chained, git errors reported (2026-12-03)
-    own = "python3 \"" + os.path.join(BIN, "sealwiki.py") + "\" check --project \"" + project + "\""
+    # 2026-12-24 (0.5.9): the folder name is never written in the hook (a "$" in it was executed, a renamed project
+    # refused every commit), and a plugin updated or removed never blocks the user's commits
+    own = shlex.quote(os.path.join(BIN, "sealwiki.py"))
+    own = "if [ -f " + own + " ]; then python3 " + own + " check --project \"$(git rev-parse --show-toplevel)\" || exit $?; fi"
     code, lines = hooks_chain.install(project, own, env)
     if code != 0:
         return (code, lines)
@@ -84,8 +88,9 @@ def init(project, name):
 
 def check(project):
     """Verify the seal chain of project/vault/log.md. Return (code, lines)."""
+    import vault_locate
     project = os.path.abspath(project)
-    vault = os.path.join(project, "vault")
+    vault = vault_locate.resolve(project)[1] or os.path.join(project, "vault")
     log_path = os.path.join(vault, "log.md")
     if not os.path.isfile(log_path):
         return (3, ["CHECK : pas de journal sous " + vault])
@@ -93,7 +98,8 @@ def check(project):
         text = handle.read()
     ok, n, bad, reason = chain_rules.verify(text)
     if not ok:
-        return (4, ["CHECK ROUGE : chaîne cassée à l'entrée " + str(bad) + " (" + reason + ")"])
+        return (4, ["CHECK ROUGE : chaîne cassée à l'entrée " + str(bad) + " (" + reason + ")",
+                    "Pour corriger sans perdre une seule entrée : sealwiki.py repair --project " + shlex.quote(project)])
     dups = subject_rules.duplicates(text)
     if dups:
         return (5, ["CHECK ROUGE : sujet " + s + " : " + str(count) + " entrées actives"

@@ -59,6 +59,14 @@ def _get_project_name(overview_text, vault_dir):
     return os.path.basename(parent)
 
 
+def _said_at(entry):
+    """When the requests of an entry were said (its date when an older sealwiki wrote it)."""
+    for line in entry["body"].splitlines():
+        if line.startswith("Dites-le: 2"):
+            return line[10:26]
+    return entry["body"][4:20]
+
+
 def _entry_title(entry):
     """Title of a journal entry: the text after '] ' on its '## [when] title' line."""
     body_lines = entry["body"].splitlines()
@@ -179,7 +187,8 @@ def _build_resume_lines(vault_dir, entries_count):
         # requests stay, shortened, for a session that ended without a word.
         housekeeping = ("setup", "cl\u00f4ture", "cl\u00f4ture scell\u00e9e", "Demandes de la session", "Gestes du tour (auto)")
         all_entries = [e for e in every if _entry_title(e) not in housekeeping]
-        asked = [e for e in every if _entry_title(e) == "Demandes de la session"][-1:]
+        asked = [e for e in every if _entry_title(e) == "Demandes de la session"]
+        asked = sorted(asked, key=_said_at)[-1:]  # the last ones said, not the last ones written
         replaced = {}  # entry -> title of the later entry that replaces it (an entry never marks itself or a later one)
         by_title = {}
         for e in all_entries:
@@ -212,7 +221,8 @@ def _build_resume_lines(vault_dir, entries_count):
                     lines.append("### " + first_line + (" (replaced by: " + by + ")" if by else ""))
                     rest = body_lines[1:]
                     if entry in asked and len("\n".join(rest)) > 1500:
-                        rest = ("\n".join(rest)[:1500] + " [... whole text in log.md]").splitlines()
+                        whole = "\n".join(rest)
+                        rest = (whole[:300] + "\n[... whole text in log.md ...]\n" + whole[-1200:]).splitlines()
                     for bline in rest:
                         stripped = bline.rstrip()
                         if stripped:
@@ -267,7 +277,7 @@ def _build_resume_lines(vault_dir, entries_count):
     lines.append(
         "- After each gesture that changes a state, write a log entry:"
         " python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault <absolute vault> --title <title>"
-        " --field Decision=<what> --field Why=<why>"
+        " --field Decision=<what> --field Why=<why>. When it replaces an earlier decision, add --remplace <exact title of that entry>"
     )
     lines.append(
         "- Never edit an old log entry: the log is sealed and append-only."

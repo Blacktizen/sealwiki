@@ -1174,19 +1174,15 @@ DECISION_MARKERS = [
     r"on valide",
     "j[' ]?ai d[e\\u00e9]cid[e\\u00e9]",
     "c[' ]?est d[e\\u00e9]cid[e\\u00e9]",
-    "c[' ]?est parti",
     "on d[e\\u00e9]cid[e\\u00e9]",
     "je d[e\\u00e9]cid[e\\u00e9]",
     r"on part sur",
-    r"faisons[- ]le",
-    r"allons[- ]y",
     r"on garde",
     r"on abandonne",
     r"on retient",
     "d[e\\u00e9]sormais",
     "dor[e\\u00e9]navant",
     "[a\\u00e0] partir de maintenant",
-    r"je veux que",
     r"ne plus jamais",
     r"ne jamais",
     r"we decided",
@@ -1198,7 +1194,6 @@ DECISION_MARKERS = [
     r"always use",
     r"je choisis",
     r"on prend",
-    r"je prends",
     "je pr[e\\u00e9]f[e\\u00e9]re finalement",
     r"we pick",
     r"we choose",
@@ -1216,7 +1211,7 @@ QUOTE_SPANS = re.compile(chr(171) + "[^" + chr(187) + "]*" + chr(187) + "|\"[^\"
                          + "|" + chr(8220) + "[^" + chr(8221) + "]*" + chr(8221))
 SENTENCE_BREAKS = ".!?"
 # a long prompt is read at its two ends, never in the middle (2026-12-08, lot 18)
-NOT_SAID = re.compile(r"(?:^|\s)[a\u00e0] \|ne (?:jamais|plus)|\|(?:je prends|on prend) (?:un |une |le temps|note|mon |ma |mes |la peine)", re.I)
+NOT_SAID = re.compile(r"(?:^|\s)(?:[a\u00e0]|pour|de|comment) \|ne (?:jamais|plus)|\|(?:on prend) (?:un |une |le temps|note|mon |ma |mes |la peine)", re.I)
 LONG_PROMPT_WINDOW = 1500
 LONG_PROMPT_HEAD = 300  # 0.4.4 read the first 300 characters of pasted text: kept
 
@@ -1302,7 +1297,7 @@ def said_decision(text):
             break
     kept = [line for line in text.splitlines() if not line.strip().startswith(">")]
     body = " ".join(" ".join(kept).split())
-    body = " ".join(QUOTE_SPANS.sub(" ", body).split())
+    body = " ".join(QUOTE_SPANS.sub(" ", body).split()).replace("\u2019", "'")
     if len(body) > LONG_PROMPT_WINDOW + LONG_PROMPT_HEAD:
         # 2026-12-08 lot 18 : un long prompt est lu a ses deux bouts (1500 caracteres
         # chacun), jamais au milieu : une phrase perdue dans un rapport colle de 26 000
@@ -1310,7 +1305,7 @@ def said_decision(text):
         # se recouvrent, le texte est lu entier.
         body = body[:LONG_PROMPT_HEAD] + ". " + body[-LONG_PROMPT_WINDOW:]
     for match in DECISION_RE.finditer(body):
-        if NOT_SAID.search(body[max(0, match.start() - 3):match.start()] + "|" + body[match.start():match.end() + 12]):
+        if NOT_SAID.search(body[max(0, match.start() - 9):match.start()] + "|" + body[match.start():match.end() + 12]):
             continue  # "a file never to change" describes, "I take a coffee" decides nothing (2026-12-24, 0.5.9)
         lo, hi = _sentence_bounds(body, match.start())
         sentence = body[lo:hi].strip()

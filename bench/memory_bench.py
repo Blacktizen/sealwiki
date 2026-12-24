@@ -3,6 +3,7 @@
 (hooks/hooks.json) in a throw-away HOME. Each scenario states what sealwiki must catch.
 Banc mémoire : chaque façon d'oublier une décision ou un changement, rejouée avec les vrais crochets.
 usage: python3 bench/memory_bench.py [<sealwiki repo root>] [scenario...]   (exit 0 = all PASS)"""
+import re
 import time
 import glob, json, os, shutil, subprocess, sys, tempfile, time
 args = [a for a in sys.argv[1:]]
@@ -640,14 +641,13 @@ if run("ab"):
     report("ab", "(c) close --check of the parent does not cite the child's vault",
            cv not in o4, o4[-300:])
 
-# ac — decisions said naturally: "faisons-le", "c'est parti", "allons-y", "on valide" block the
+# ac — decisions said naturally: "on garde", "on valide" block the
 # turn; a decision cited between backticks or typographic quotes does not; a decision said after
 # 3000 characters of neutral prompt blocks
 if run("ac"):
     p, v = mkproj("natural")
-    phrases = (("faisons-le", "ok, faisons-le avec PostgreSQL.", "Decision=PostgreSQL"),
-               ("c'est parti", "c'est parti pour la v2.", "Decision=parti pour la v2"),
-               ("allons-y", "allons-y pour Redis.", "Decision=Redis"),
+    # 2026-12-24 (0.5.9): "c'est parti", "allons-y", "faisons-le" are talk, not decisions (the request is kept whole anyway)
+    phrases = (("on garde", "on garde PostgreSQL.", "Decision=PostgreSQL"),
                ("on valide", "on valide le plan B.", "Decision=plan B validated"))
     for i, (name, text, field) in enumerate(phrases):
         sid = "sac%d" % i
@@ -2846,7 +2846,7 @@ if run("cd"):
     for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", "cdx.jsonl")):
         os.utime(f, (time.time() - 7200 * 6, time.time() - 7200 * 6))
         made = time.time() - 7200 * 12
-        os.utime(os.path.join(PERSO, ".gitignore"), (made, made))
+        os.utime(os.path.join(ENV["SEALWIKI_HOME"], "rattrapage-sessions"), (made, made))
     start("cdh3", HOME)
     report("cd", "(personal) a window closed without an end is caught up at the next start", "PLANTEE" in text_of(VP))
     r = tool("cdh3", HOME, "Bash", {"command": jadd(VP, "Medecin", "Decision=PERVENCHE")})
@@ -2971,6 +2971,140 @@ if run("ce"):
                        env=dict(ENV, SEALWIKI_HOME=os.path.join(ro, "state")))
     os.chmod(ro, 0o700)
     report("ce", "(state folder read-only) the welcome says nothing can be kept", "cannot be written" in q.stdout, q.stdout[:300] + q.stderr[:200])
+
+# cf - 0.5.9: what two Sonnet testers broke on 2026-12-24 (creation, and 60 sessions over three projects)
+if run("cf"):
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def text_of(p_):
+        try:
+            return open(os.path.join(p_, "vault", "log.md"), encoding="utf-8").read()
+        except OSError:
+            return ""
+
+    os.path.exists(known) and os.remove(known)
+    shelf = os.path.join(HOME, "PROJETS")
+    os.makedirs(os.path.join(shelf, "clientA"))
+    start("cf1", shelf)
+    prompt("cf1", shelf, "CLIENTB fais la page")
+    r = tool("cf1", shelf, "Write", {"file_path": os.path.join(shelf, "clientB", "index.html"), "content": "x"})
+    report("cf", "(shelf) the memory goes to the project written in, not to the folder of projects",
+           r == "ok" and text_of(os.path.join(shelf, "clientB")) and not os.path.exists(os.path.join(shelf, "vault")), r + str(os.listdir(shelf)))
+    ended("cf1", shelf)
+    report("cf", "(shelf) the request is there", "CLIENTB" in text_of(os.path.join(shelf, "clientB")))
+    os.path.exists(known) and os.remove(known)
+    start("cf2", HOME)
+    r = tool("cf2", HOME, "Write", {"file_path": os.path.join(HOME, "Projects", "jeu", "main.py"), "content": "x"})
+    report("cf", "(shelf) from home, a new shelf does not become a project",
+           r == "ok" and text_of(os.path.join(HOME, "Projects", "jeu")) and not os.path.exists(os.path.join(HOME, "Projects", "vault")), r)
+    os.path.exists(known) and os.remove(known)
+    solo = os.path.join(HOME, "monjeu")
+    os.makedirs(solo)
+    start("cf3", solo)
+    tool("cf3", solo, "Write", {"file_path": os.path.join(solo, "src", "main.py"), "content": "x"})
+    report("cf", "(shelf) an empty folder stays one project, even when the first file is in src/", text_of(solo) and not os.path.exists(os.path.join(solo, "src", "vault")))
+
+    odd = os.path.join(BANC, "x$(touch PWNED) Cash$Flow")
+    os.makedirs(odd)
+    sw("init", "--project", odd, "--name", "odd")
+    git(odd, "add", "-A")
+    c = git(odd, "commit", "-qm", "one")
+    report("cf", "(git hook) a folder name is never executed and never blocks a commit", c.returncode == 0 and not os.path.exists(os.path.join(odd, "PWNED")), c.stderr)
+    moved = os.path.join(BANC, "cf moved")
+    os.rename(odd, moved)
+    c = git(moved, "commit", "--allow-empty", "-qm", "two")
+    report("cf", "(git hook) a renamed project still commits", c.returncode == 0, c.stderr)
+    hook = open(os.path.join(moved, ".sealwiki", "hooks", "pre-commit")).read()
+    open(os.path.join(moved, ".sealwiki", "hooks", "pre-commit"), "w").write(hook.replace("sealwiki.py", "gone.py"))
+    c = git(moved, "commit", "--allow-empty", "-qm", "three")
+    report("cf", "(git hook) sealwiki removed or updated never blocks a commit", c.returncode == 0, c.stderr)
+    log_ = os.path.join(moved, "vault", "log.md")
+    open(log_, "a").write("<<<<<<< x\n## [2026-12-24 10:00] cut\n")
+    c, o = sw("check", "--project", moved)
+    report("cf", "(broken journal) check gives the command that loses nothing", c != 0 and "repair" in o, o)
+    s_ = start("cf4", moved)
+    report("cf", "(broken journal) so does the start-up, with a command that exists", "sealwiki.py" in s_ and "repair" in s_ and "-m sealwiki" not in s_, s_[:400])
+
+    w_ = os.path.join(HOME, "cfwiki")
+    os.makedirs(os.path.join(w_, "wiki"))
+    mine_ = "# versions\n\n## [2026-01-01 10:00] v1\nfirst\n"
+    open(os.path.join(w_, "wiki", "log.md"), "w").write(mine_)
+    os.path.exists(known) and os.remove(known)
+    start("cf5", w_)
+    r = tool("cf5", w_, "Write", {"file_path": os.path.join(w_, "a.md"), "content": "x"})
+    report("cf", "(user's wiki) wiki/log.md of the user is left alone", r == "ok" and text_of(w_) and open(os.path.join(w_, "wiki", "log.md")).read() == mine_, r)
+
+    base, vbase = mkproj("cfbase")
+    sat = os.path.join(HOME, "cfsat")
+    os.makedirs(sat)
+    open(os.path.join(sat, ".memoire"), "w").write(vbase + "\n")
+    c, o = sw("check", "--project", sat)
+    report("cf", "(attached folder) check follows .memoire", c == 0, o)
+    start("cf6", base)
+    os.rename(base, base + "2")
+    start("cf7", sat)
+    r = tool("cf7", sat, "Write", {"file_path": os.path.join(sat, "a.txt"), "content": "x"})
+    report("cf", "(broken link) never a second memory in silence", r == "deny" and not os.path.exists(os.path.join(sat, "vault")), r)
+    start("cf8", base + "2")
+    r = tool("cf7", sat, "Write", {"file_path": os.path.join(sat, "a.txt"), "content": "x"})
+    report("cf", "(broken link) once the project was opened under its new name, the folder follows by itself", r == "ok", r)
+
+    a, va = mkproj("cfcamion")
+    b, vb = mkproj("cfsante")
+    start("cf9", HOME)
+    prompt("cf9", HOME, "DEUXSUJETS le camion est pris et ma sciatique revient")
+    tool("cf9", HOME, "Write", {"file_path": os.path.join(a, "camion.txt"), "content": "x"})
+    tool("cf9", HOME, "Write", {"file_path": os.path.join(b, "suivi.txt"), "content": "x"})
+    ended("cf9", HOME)
+    report("cf", "(one sentence, two projects) kept in the personal memory only",
+           "DEUXSUJETS" in text_of(os.path.join(HOME, "sealwiki-personal")) and "DEUXSUJETS" not in text_of(a) + text_of(b))
+    start("cf10", HOME)
+    prompt("cf10", HOME, "PLANTEE ajoute une ligne au camion")
+    tool("cf10", HOME, "Write", {"file_path": os.path.join(a, "camion.txt"), "content": "y"})
+    for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", "cf10.jsonl")):
+        os.utime(f, (time.time() - 40 * 86400, time.time() - 40 * 86400))
+    os.utime(os.path.join(ENV["SEALWIKI_HOME"], "rattrapage-sessions"), (time.time() - 41 * 86400, time.time() - 41 * 86400))
+    s_ = start("cf11", a)
+    report("cf", "(crashed at home, 40 days ago) opening the project brings the request back", "PLANTEE" in text_of(a))
+
+    for sid_, text in (("cfold", "ANCIENNE demande"), ("cfnew", "RECENTE demande")):
+        ready(sid_, b, vb)
+        prompt(sid_, b, text)
+    ended("cfnew", b)
+    t = text_of(b)
+    for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", "cfold.jsonl")):
+        s0 = open(f).read()
+        open(f, "w").write(re.sub(r'"ts":"20\d\d-', '"ts":"2020-', s0) if '"ts":"' in s0 else re.sub(r'"ts": "20\d\d-', '"ts": "2020-', s0))
+    ended("cfold", b)
+    x = start("cf12", b)
+    report("cf", "(resume) the last request shown is the last one said", "RECENTE" in x and "ANCIENNE" not in x, x[-1500:])
+    for k in range(4):
+        subprocess.run(jadd(vb, "big %d" % k, "Decision=" + "mot " * 2500), shell=True, env=ENV, cwd=b, capture_output=True)
+    subprocess.run(jadd(vb, "last", "Decision=last"), shell=True, env=ENV, cwd=b, capture_output=True)
+    x = start("cf13", b)
+    report("cf", "(resume) with a heavy journal, the titles and the pages to read stay", "All decisions" in x and "Read first" in x and "big 0" in x, x[-600:])
+    report("cf", "(resume) the rules say how to mark a replaced decision", "--remplace" in x)
+
+    ready("cf14", b, vb)
+    bad = []
+    for text in ("C'est parti, merci !", "Je prends un café", "Je veux que le bouton soit bleu", "Comment faire pour ne jamais perdre de données",
+                 "allons-y", "Merci, à demain", "ok continue", "Tu peux relire ?", "faisons-le ensemble"):
+        prompt("cf14", b, text)
+        if blocked(stop("cf14", b)):
+            bad.append(text)
+    report("cf", "(ordinary talk) never blocks", not bad, str(bad))
+    prompt("cf14", b, "J\u2019ai décidé : ce sera PostgreSQL")
+    report("cf", "(real decision) a typographic apostrophe is read", blocked(stop("cf14", b)))
+    os.chmod(vb, 0o500)
+    os.chmod(os.path.join(vb, "log.md"), 0o400)
+    q = subprocess.run(jadd(vb, "x", "Decision=x"), shell=True, env=ENV, cwd=b, capture_output=True, text=True)
+    os.chmod(vb, 0o700)
+    os.chmod(os.path.join(vb, "log.md"), 0o600)
+    report("cf", "(read-only memory) a clear refusal, no traceback", q.returncode != 0 and "Traceback" not in q.stderr and "cannot be written" in q.stdout + q.stderr, q.stdout + q.stderr[-300:])
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
