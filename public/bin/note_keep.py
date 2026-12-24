@@ -147,6 +147,9 @@ def _lost(vault, missing):
     heads = set(_git(vault, "for-each-ref", "--format=%(refname)", "refs/heads").stdout.decode("utf-8", "replace").split("\n"))
     # written on a branch deleted since: thrown away with it, on purpose (its decision may contradict a newer one)
     orphans = [n for n in missing if n.get("branch") and n["branch"] != current and "refs/heads/" + n["branch"] not in heads]
+    if orphans:  # a branch renamed is the same branch
+        trail = _git(vault, "reflog", "show", "--format=%gs", "refs/heads/" + current, "--").stdout.decode("utf-8", "replace")
+        orphans = [n for n in orphans if "renamed refs/heads/" + n["branch"] + " to " not in trail]
     if orphans:  # ... but one never committed is simply lost (a branch renamed, or left before the commit)
         for note in _committed(vault, prefix, orphans):
             note["dropped"] = True
@@ -225,6 +228,18 @@ def put_back(vault, path):
         return 0
 
 
+def waiting(vault):
+    """The titles of the notes that left the log and that nothing else holds: they come back at the end of the turn."""
+    try:
+        with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
+            here = {e["body"] for e in chain_rules.entries(handle.read())}
+        places = _places(vault)
+        gone = [n for n in load(vault) if n["body"] not in here and n.get("place") in places and not n.get("dropped")]
+        return [n["body"].split("\n", 1)[0].split("] ", 1)[-1] for n in (_lost(vault, gone) or [])] if gone else []
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return []
+
+
 def accept(vault):
     """After a repair the log is what the user wants: a note changed or taken out by hand (a password) never comes back.
     Return the titles of those that will not."""
@@ -236,10 +251,11 @@ def accept(vault):
             here = {e["body"] for e in chain_rules.entries(handle.read())}
         places = _places(vault)
         gone = [n for n in notes if n["body"] not in here and n.get("place") in places and not n.get("dropped")]
+        gone = _lost(vault, gone) if gone else []  # what a branch or a stash holds is not taken out: it only sleeps
         if gone:
             _write(vault, [n for n in notes if n not in gone])
-        return [n["body"].split("\n", 1)[0].split("] ", 1)[-1] for n in gone]
-    except (OSError, subprocess.SubprocessError):
+        return [n["body"].split("\n", 1)[0].split("] ", 1)[-1] for n in gone or []]
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return []
 
 

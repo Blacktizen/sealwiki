@@ -540,7 +540,7 @@ def _parse_project_name(argv):
     return project, name
 
 
-def _repair(project):
+def _repair(project, forget=False):
     """Chain the log again without losing an entry (2026-12-24, 0.5.9): after a git merge, a line changed by hand or
     a crash. Every entry is kept once, in the order of the file; only a last entry torn by a crash is set aside. The
     log as it was is first copied to .sealwiki/repair-*.txt. It used to drop everything after the first break."""
@@ -559,10 +559,12 @@ def _repair(project):
             lost = seal_cmd.find_lost(root)
             if lost is None:
                 import note_keep
-                forgotten = note_keep.accept(vault)
                 print("REPAIR: nothing to repair")
-                if forgotten:
-                    print("No longer in the log, they will not come back: " + ", ".join(forgotten[:20]))
+                if forget:
+                    print("Forgotten, they will not come back: " + (", ".join(note_keep.accept(vault)) or "nothing"))
+                elif note_keep.waiting(vault):  # thrown away by git, or taken out by hand: only the user knows
+                    print("No longer in the log, they come back at the end of the turn: " + ", ".join(note_keep.waiting(vault)[:20])
+                          + ". Taken out on purpose (a password)? sealwiki.py repair --forget --project " + shlex.quote(root))
                 return 0
             back, files, missing = lost
             for rel, data in files.items():
@@ -667,7 +669,7 @@ def main(argv=None):
         print("\n".join(lines))
         return code
     if argv and argv[0] == "repair":
-        rest = argv[1:]
+        rest = [a for a in argv[1:] if a != "--forget"]
         if rest == []:
             project = os.path.abspath(os.getcwd())
         elif len(rest) == 2 and rest[0] == "--project":
@@ -675,7 +677,7 @@ def main(argv=None):
         else:
             sys.stderr.write(USAGE_MSG + "\n")
             return 2
-        return _repair(project)
+        return _repair(project, "--forget" in argv)
     if len(argv) == 2 and argv[0] == "seal-history":
         import history_seal
         code, msg = history_seal.seal_file(argv[1])

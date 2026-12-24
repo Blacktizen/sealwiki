@@ -223,6 +223,7 @@ sealwiki.py check               # is the journal chain intact?
 sealwiki.py close --check       # is the session complete?
 sealwiki.py close --seal --commit # same check, then seal and commit the memory
 sealwiki.py repair              # chain the log again after a merge or a crash (a copy is kept)
+sealwiki.py repair --forget     # after you took a note out by hand (a password): it never comes back
 sealwiki.py init --name NAME    # create a vault by hand
 journal_add.py --vault V --title T --field "Décision=..."   # add an entry (also an MCP tool)
 ```
