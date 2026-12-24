@@ -72,28 +72,50 @@ def _is_request(text):
     return True
 
 
-def _writes_to(obj, vault):
-    """True when the call writes to this memory (journal_add or a file tool); a read is not enough."""
+QUOTED = re.compile(r"""(["'])(/[^"'\n]+)\1""")
+PATHS = re.compile(r"/[^\s\"'\\;|&()<>=,`]+")
+
+
+def _vault_at(path, seen):
+    """Real path of the vault a path belongs to, "" when it belongs to no project (cached)."""
+    if path not in seen:
+        found = vault_locate.resolve(path)[1]
+        seen[path] = os.path.realpath(found) if found else ""
+    return seen[path]
+
+
+def _touched(obj, seen, projects):
+    """(vaults a call writes to, vaults it names)."""
     raw = obj.get("input")
     if not isinstance(raw, str):
-        return False
+        return set(), set()
     home = os.path.expanduser("~")
-    raw = raw.replace("$HOME/", home + "/").replace("~/", home + "/")
-    return vault in raw and ("journal_add" in raw or obj.get("tool") in ("Write", "Edit", "MultiEdit"))
+    raw = raw.replace("${HOME}/", home + "/").replace("$HOME/", home + "/").replace("~/", home + "/")
+    paths = set(PATHS.findall(raw))
+    try:
+        fields = json.loads(raw)
+    except ValueError:  # a very long input is kept cut in the session journal
+        fields = {}
+    for value in fields.values() if isinstance(fields, dict) else ():
+        if isinstance(value, str):  # a whole path, or a quoted one: a folder name may hold a space
+            paths.update([value] if value.startswith("/") and "\n" not in value else
+                         [m[1] for m in QUOTED.findall(value)])
+    named = {_vault_at(path, seen) for path in paths if path.count("/") > 1}
+    for root, vault in projects:  # a folder with a space in its name is cut by the pattern above
+        if " " in root and root in raw:
+            named.add(vault)
+    named.discard("")
+    return (named if "journal_add" in raw or obj.get("tool") in ("Write", "Edit", "MultiEdit", "NotebookEdit") else set()), named
 
 
-def _requests_of(session, vault):
-    """(seq, text) pairs of the requests of a session that belong to this vault, oldest first (2026-12-24, 0.5.9):
-    a request belongs to the project of the folder it was said in. Said outside any project, it belongs to the
-    projects the session ran in or wrote to. Reading a memory from elsewhere never brings a request into it."""
-    home, seen, here, loose, linked = os.path.realpath(vault), {}, [], [], False
-
-    def owner(cwd):
-        if cwd not in seen:
-            found = vault_locate.resolve(cwd)[1] if isinstance(cwd, str) and os.path.isdir(cwd) else None
-            seen[cwd] = os.path.realpath(found) if found else None
-        return seen[cwd]
-
+def owned_requests(session):
+    """[(seq, text, set of vaults)] of a session, oldest first: one vault per project, nothing else in it (2026-12-24,
+    0.5.9). A request said inside a project belongs to it. Said outside any project, it belongs to the project its own
+    turn wrote to, or else to the only one its turn worked with; otherwise it is personal."""
+    import personal
+    import projets_connus
+    projects = [(p["root"], os.path.realpath(p["vault"])) for p in projets_connus.known() if p.get("vault")]
+    mine, seen, turns = os.path.realpath(personal.vault()), {}, []
     for line in session_log.read_lines(session_log.log_path(session)):
         try:
             obj = json.loads(line)
@@ -101,18 +123,40 @@ def _requests_of(session, vault):
             continue
         if not isinstance(obj, dict):
             continue
-        place = owner(obj.get("cwd"))
-        if place is None and obj.get("vault"):
+        if obj.get("event") != "prompt":
+            if turns and turns[-1][2] == "":
+                wrote, named = _touched(obj, seen, projects)
+                turns[-1][3].update(wrote)
+                turns[-1][4].update(named)
+            continue
+        seq, body, cwd = obj.get("seq"), obj.get("text"), obj.get("cwd")
+        if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(body, str) or not _is_request(body):
+            continue
+        place = _vault_at(cwd, seen) if isinstance(cwd, str) and os.path.isdir(cwd) else ""
+        if not place and obj.get("vault"):
             place = os.path.realpath(obj["vault"])  # the folder is gone (deleted worktree): its memory was noted then
-        linked = linked or place == home or _writes_to(obj, vault)
-        if obj.get("event") != "prompt" or place not in (home, None):
-            continue
-        seq, body = obj.get("seq"), obj.get("text")
-        if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(body, str):
-            continue
-        if _is_request(body):
-            (here if place == home else loose).append((seq, _clean(body)))
-    return sorted(here + (loose if linked else []))
+        nowhere = not isinstance(cwd, str) or personal.temporary(cwd)
+        turns.append((seq, _clean(body), place, set(), set(), nowhere))
+    out = []
+    for seq, body, place, wrote, named, nowhere in turns:
+        if place:
+            owners = {place}
+        elif mine in wrote:
+            owners = {mine}
+        elif wrote:
+            owners = wrote
+        elif len(named) == 1:
+            owners = named
+        else:
+            owners = set() if nowhere else {mine}
+        out.append((seq, body, owners))
+    return out
+
+
+def _requests_of(session, vault):
+    """(seq, text) pairs of the requests of a session that belong to this vault, oldest first."""
+    home = os.path.realpath(vault)
+    return [(seq, body) for seq, body, owners in owned_requests(session) if home in owners]
 
 
 def _batches(fresh):
@@ -166,7 +210,7 @@ def _written_until(log_text):
     return until
 
 
-def record(project, sessions=None):
+def record(project, sessions=None, vault=None):
     """Append one requests entry per session of project holding new user requests.
     `sessions` (2026-12-11, lot 52): an explicit list of session ids — only those sessions
     are recorded, whatever the age of their journal (the SessionEnd hook and start-up pass
@@ -174,8 +218,8 @@ def record(project, sessions=None):
     it, nothing changes: the sessions of the project since the last sealed close.
     Return the number of entries written."""
     project = os.path.abspath(project)
-    vault = vault_locate.resolve(project)[1]
-    if not vault:
+    vault = vault or vault_locate.resolve(project)[1]
+    if not vault or not os.path.isfile(os.path.join(vault, "log.md")):
         return 0
     log_text = ""
     try:
@@ -210,6 +254,21 @@ def record(project, sessions=None):
                 break  # the rest is taken again at the next recording: nothing is skipped
             written += 1
     return written
+
+
+def file_session(session):
+    """Give each memory its own requests of this session, the personal one included (created when first needed)."""
+    import personal
+    mine = os.path.realpath(personal.vault())
+    owners = set()
+    for _seq, _body, vaults in owned_requests(session):
+        owners |= vaults
+    for vault in sorted(owners):
+        if vault == mine:
+            personal.ensure()
+            record(personal.root(), [session])
+        else:
+            record(os.path.dirname(vault), [session], vault)
 
 
 def _autotest():
@@ -380,22 +439,7 @@ def _hook():
         if not isinstance(session, str) or not session.strip() \
                 or not isinstance(cwd, str) or not cwd.strip():
             return 0
-        # 2026-12-24 (0.5.9): a session that moved between projects gives each one its own requests
-        places = [cwd]
-        for line in session_log.read_lines(session_log.log_path(session)):
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                continue
-            place = obj.get("cwd") if isinstance(obj, dict) else None
-            if isinstance(place, str) and place not in places and os.path.isdir(place):
-                places.append(place)
-        done = set()
-        for place in places:
-            vault = vault_locate.resolve(place)[1]
-            if vault and os.path.realpath(vault) not in done:
-                done.add(os.path.realpath(vault))
-                record(place, [session])
+        file_session(session)
     except Exception as exc:  # a broken hook must never block the end of a session
         sys.stderr.write("requests_record --hook: " + str(exc) + "\n")
     return 0

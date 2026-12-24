@@ -70,7 +70,8 @@ def record(root, vault):
     Le dossier personnel (HOME) n'est jamais inscrit comme projet."""
     try:
         root = os.path.abspath(root)
-        if os.path.realpath(root) == os.path.realpath(os.path.expanduser("~")):
+        import personal
+        if os.path.realpath(root) == os.path.realpath(os.path.expanduser("~")) or personal.is_personal(root):
             return
         entry = {"name": os.path.basename(root), "root": root, "vault": vault}
         entries = known()

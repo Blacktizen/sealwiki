@@ -2789,6 +2789,87 @@ if run("cc"):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=ENV, cwd=z)
     report("cc", "(resume) the search given at start-up finds a word in a huge request and stays short", "MOTRARE" in r.stdout and len(r.stdout) < 3000, cmd + " -> %d" % len(r.stdout))
 
+# cd - 0.5.9: one memory per project and nothing else in it; what belongs to no project goes to a personal memory, never in git
+if run("cd"):
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
+
+    def text_of(v_):
+        try:
+            return open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+        except OSError:
+            return ""
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    PERSO = os.path.join(HOME, "sealwiki-personal")
+    VP = os.path.join(PERSO, "vault")
+    a, va = mkproj("cdalpha")
+    b, vb = mkproj("cdbeta")
+    spaced = os.path.join(HOME, "mon projet")
+    os.makedirs(spaced)
+    sw("init", "--project", spaced, "--name", "espace")
+    s_ = start("cdh", HOME)
+    report("cd", "(start) at home, Claude is told where the personal memory is", VP in s_ and os.path.isfile(os.path.join(VP, "log.md")), s_[-600:])
+    prompt("cdh", HOME, "PERSOUN mon medecin a change")
+    stop("cdh", HOME)
+    prompt("cdh", HOME, "ALPHAUN ajoute une note au projet alpha")
+    tool("cdh", HOME, "Bash", {"command": jadd(va, "note alpha", "Decision=alpha")})
+    prompt("cdh", HOME, "ALPHADEUX relis un fichier du projet")
+    tool("cdh", HOME, "Bash", {"command": "ls " + a})
+    prompt("cdh", HOME, "ESPACEUN ecris dans mon projet")
+    tool("cdh", HOME, "Write", {"file_path": os.path.join(spaced, "x.txt"), "content": "x"})
+    prompt("cdh", HOME, "PERSODEUX anniversaire de ma fille le 3 mai")
+    ended("cdh", HOME)
+    la, lb, lp, le = text_of(va), text_of(vb), text_of(VP), text_of(os.path.join(spaced, "vault"))
+    report("cd", "(one project) each request reaches its own memory", "ALPHAUN" in la and "ALPHADEUX" in la and "ESPACEUN" in le and "PERSOUN" in lp and "PERSODEUX" in lp,
+           str(["ALPHAUN" in la, "ALPHADEUX" in la, "ESPACEUN" in le, "PERSOUN" in lp, "PERSODEUX" in lp]))
+    report("cd", "(one project) and no other one", not any(x in la + lb + le for x in ("PERSOUN", "PERSODEUX")) and "ESPACEUN" not in la and "ALPHA" not in lp + le)
+    sw("close", "--seal", "--project", a)
+    report("cd", "(one project) closing the project brings nothing personal in", "PERSO" not in text_of(va))
+    entries_ = text_of(VP).count("\n## [")
+    ended("cdh", HOME)
+    report("cd", "(personal) recorded once", text_of(VP).count("\n## [") == entries_)
+    s_ = start("cdh2", HOME)
+    report("cd", "(personal) the next session at home sees it", "PERSODEUX" in s_)
+    s_ = start("cda2", a)
+    report("cd", "(personal) a project session never sees it", "PERSODEUX" not in s_ and "sealwiki-personal" not in s_)
+    known_ = open(os.path.join(ENV["SEALWIKI_HOME"], "projets.json"), encoding="utf-8").read()
+    report("cd", "(personal) it is never offered as a project to attach to", "sealwiki-personal" not in known_, known_)
+    other = os.path.join(HOME, "vrac")
+    os.makedirs(other)
+    start("cdv", other)
+    prompt("cdv", other, "VRACUN une question sans projet")
+    ended("cdv", other)
+    report("cd", "(personal) a talk in a folder without a project is kept there", "VRACUN" in text_of(VP))
+    prompt("cdx", HOME, "PLANTEE fenetre fermee")
+    for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", "cdx.jsonl")):
+        os.utime(f, (time.time() - 7200 * 6, time.time() - 7200 * 6))
+        made = time.time() - 7200 * 12
+        os.utime(os.path.join(PERSO, ".gitignore"), (made, made))
+    start("cdh3", HOME)
+    report("cd", "(personal) a window closed without an end is caught up at the next start", "PLANTEE" in text_of(VP))
+    r = tool("cdh3", HOME, "Bash", {"command": jadd(VP, "Medecin", "Decision=PERVENCHE")})
+    report("cd", "(personal) Claude can write a note there from home", r == "ok" and "PERVENCHE" in text_of(VP), r)
+    open(os.path.join(VP, "overview.md"), "a").write("- medecin\n")
+    c, o = sw("close", "--seal", "--commit", "--project", PERSO)
+    report("cd", "(git) the close works and commits nothing", c == 0 and "COMMITTED" not in o and not os.path.exists(os.path.join(PERSO, ".git")), o)
+    git(HOME, "init", "-q")
+    listed = git(HOME, "status", "--porcelain", "-uall").stdout
+    shutil.rmtree(os.path.join(HOME, ".git"))
+    report("cd", "(git) a git repository around it never takes it", "sealwiki-personal" not in listed and "projets.json" in listed, listed[:300])
+    git(PERSO, "init", "-q")
+    open(os.path.join(VP, "overview.md"), "a").write("- encore\n")
+    c, o = sw("close", "--seal", "--commit", "--project", PERSO)
+    report("cd", "(git) even turned into a repository, sealwiki commits nothing of it", c == 0 and "COMMITTED" not in o and git(PERSO, "log").returncode != 0, o)
+    shutil.rmtree(os.path.join(PERSO, ".git"))
+    tmp_ = tempfile.mkdtemp()
+    start("cdt", tmp_)
+    prompt("cdt", tmp_, "ROBOT tache automatique")
+    ended("cdt", tmp_)
+    shutil.rmtree(tmp_)
+    report("cd", "(personal) automatic runs in temporary folders do not fill it", "ROBOT" not in text_of(VP))
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

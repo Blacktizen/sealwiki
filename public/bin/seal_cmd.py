@@ -211,8 +211,9 @@ def commit_memory(project):
     error: the seal is already set. Only when the memory lives inside the project's own git repository; what the
     user staged elsewhere stays staged."""
     root, vault = vault_locate.resolve(os.path.abspath(project))
-    if not root or not vault:
-        return []
+    import personal
+    if not root or not vault or personal.is_personal(vault):
+        return []  # the personal memory never goes into git
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith(("GIT_AUTHOR", "GIT_COMMITTER"))}
 
     def git(*args):

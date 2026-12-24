@@ -422,6 +422,27 @@ def _a_reparer(noms):
     return "⚠️ à réparer : " + ", ".join(noms) + " — tapez /sealwiki:doctor"
 
 
+def _personal_context(session):
+    """2026-12-24 (0.5.9): in the home folder, the memory of what belongs to no project."""
+    try:
+        import personal
+        import requests_record
+        import resume_cmd
+        vault = personal.ensure()
+        for name in personal.left_behind(session):
+            requests_record.file_session(name)
+        lines, _ok = resume_cmd._build_resume_lines(vault, 5)
+    except Exception:
+        return ""
+    return ("Mémoire personnelle de l'utilisateur : " + vault + "\n"
+            "Un projet = une mémoire, et rien d'autre dedans. Ce qui n'appartient à aucun projet (santé, famille, idées, vie) se note ici : python3 "
+            + shlex.quote(os.path.join(BIN, "journal_add.py")) + " --vault " + shlex.quote(vault) + " --title T --field Decision=D. "
+            "N'écris jamais une information personnelle dans la mémoire d'un projet, et ne mets jamais cette mémoire dans git ni en ligne. "
+            "À la clôture d'une conversation personnelle : mets son overview.md à jour, puis python3 "
+            + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " close --seal --project " + shlex.quote(personal.root()) + ".\n\n"
+            + "\n".join(lines))
+
+
 def _doctor_hook():
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -457,6 +478,7 @@ def _doctor_hook():
                            "travaillé (liste ci-dessous) ; si ce n'est pas clair, demande lequel.")
                 if connus:
                     context += "\n" + liste
+                context += "\n" + _personal_context(payload.get("session_id") or "")
             # 2026-12-11 (lot 50): sans projet connu, il n'y a rien a confondre avec un projet
             # existant — la question ne sert a rien : la memoire se cree sans rien demander,
             # avec la commande complete (vrai dossier, nom du dossier).

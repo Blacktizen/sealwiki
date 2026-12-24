@@ -3,6 +3,7 @@
 ## 0.5.9 — unreleased
 - A lighter close: one command, `close --seal --commit`, checks, seals and commits the memory folder alone (what you staged elsewhere stays staged). `overview.md` and `todo.md` no longer need a journal entry of their own.
 - What you say is kept whole: a request was cut at 300 characters.
+- A personal memory, `~/sealwiki-personal`, for what belongs to no project (health, family, ideas): shown only in the home folder, never committed, never offered as a project. A session opened outside any project files each request where its own turn worked.
 - Each request goes to the memory of its own project; reading another project's memory no longer copies requests into it.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
