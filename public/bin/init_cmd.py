@@ -61,7 +61,12 @@ def init(project, name):
     project = os.path.abspath(project)
     home = vault_new.place(project)
     vault = os.path.join(home, "vault")
-    if (os.path.isdir(vault) and os.listdir(vault)) or os.path.exists(os.path.join(project, ".memoire")):
+    import vault_locate
+    link, parent = os.path.join(project, ".memoire"), vault_locate.resolve(os.path.dirname(project))[1]
+    if os.path.isdir(os.path.join(project, ".git")) and os.path.isfile(link) and parent \
+            and os.path.realpath(vault_locate.resolve(project)[1] or os.sep) == os.path.realpath(parent):
+        os.remove(link)  # a repository joined to the project around it, now asked to be a project of its own (0.5.9)
+    if (os.path.isdir(vault) and os.listdir(vault)) or os.path.exists(link):
         return (3, ["REFUS : vault déjà présent : " + vault])
     env = _git_env()
     top = subprocess.run(["git", "-C", project, "rev-parse", "--show-toplevel"], capture_output=True, text=True, env=env)

@@ -4251,6 +4251,38 @@ if run("ct"):
     x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "close", "--seal", "--commit", "--project", a, "--session", "none"], env=genv, capture_output=True, text=True)
     report("ct", "(closing) names the worktree whose notes are not in git", x.returncode == 0 and "ctwt" in x.stdout, (x.stdout + x.stderr)[-600:])
 
+# cu - 0.5.9: last check, what the corrections of the eighth round broke (2026-12-24)
+if run("cu"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    a, va = map(os.path.realpath, mkproj("cualpha"))
+    b, vb = map(os.path.realpath, mkproj("cubeta"))
+    start("cu0", b)
+    for d_ in ("web", "src"):
+        os.makedirs(os.path.join(a, d_))
+    for k_, before_ in enumerate(("(cd web && ls) && ", "cd src && ls && cd - && ", 'cd "$(git rev-parse --show-toplevel)" && ', 'cd "$PWD" && ', "cat <<'X' > /dev/null\ncd web\nX\n")):
+        sid = "cu1%d" % k_
+        ready(sid, a, va)
+        tool(sid, a, "Write", {"file_path": os.path.join(a, "x%d.py" % k_), "content": "x"})
+        tool(sid, a, "Bash", {"command": before_ + jadd("vault", "x%d" % k_, "Fait=x%d.py" % k_)})
+        x = stop(sid, a)
+        report("cu", "(--vault vault after %r) the note counts" % before_, not blocked(x), x[:400])
+
+    ready("cu2", a, va)
+    for p_, n_ in ((a, "mine.py"), (b, "theirs.py")):
+        tool("cu2", a, "Write", {"file_path": os.path.join(p_, n_), "content": "x"})
+    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "close", "--check", "--project", a, "--session", "cu2"], env=ENV, capture_output=True, text=True).stdout
+    mine_ = [l for l in x.splitlines() if "mine.py" in l]
+    theirs_ = [l for l in x.splitlines() if "theirs.py" in l]
+    report("cu", "(closing) one line per memory, with its own files", len(mine_) == len(theirs_) == 1 and mine_ != theirs_ and "--vault" not in mine_[0] and "cubeta/vault" in theirs_[0], x[:500])
+
+    sub_ = os.path.join(a, "sub")
+    subprocess.run(["git", "init", "-q", sub_], env=ENV)
+    ready("cu3", a, va)
+    tool("cu3", a, "Write", {"file_path": os.path.join(sub_, "README.md"), "content": "x"})
+    joined_ = os.path.isfile(os.path.join(sub_, ".memoire"))
+    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "init", "--project", sub_, "--name", "sub"], env=ENV, capture_output=True, text=True)
+    report("cu", "(a repository joined to its project) init makes it a project of its own", joined_ and x.returncode == 0 and os.path.isfile(os.path.join(sub_, "vault", "log.md")), (x.stdout + x.stderr)[-400:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

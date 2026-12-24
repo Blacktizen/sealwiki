@@ -458,7 +458,11 @@ def log_vaults(command, cwd=""):
             place = cwd
             for moved in CD_ARG.finditer(command[:match.start()]):
                 place = os.path.join(place, os.path.expanduser(strip_outer_quotes(moved.group(1)).replace("\\ ", " ")))
-            value = os.path.join(place, value)
+            # "(cd web && ls) && ...", "cd -", cd "$(git rev-parse ...)": when that folder holds no such memory, the one
+            # the command started in, then the root of its project
+            import vault_locate
+            tried = [os.path.join(p, value) for p in (place, cwd, vault_locate.resolve(cwd)[0]) if p]
+            value = next((p for p in tried if os.path.isfile(os.path.join(p, "log.md"))), tried[0])
         value = os.path.normpath(value)
         if value not in result:
             result.append(value)
