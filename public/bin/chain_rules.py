@@ -86,6 +86,62 @@ def verify(text):
     return (True, n, None, "")
 
 
+def rechain(text):
+    """Chain every entry of a broken log again, losing none (2026-12-24, 0.5.9). Return (new text, entries, titles
+    of the entries whose text no longer matches their seal, torn last entry), or (None, 0, [], reason)."""
+    _tail, genesis, err = history_seal.split(text)
+    if err is not None:
+        return (None, 0, [], err)
+    lines = text.split("\n")
+    start = next((i + 1 for i, l in enumerate(lines) if history_seal.MARKER.fullmatch(l)), 0)
+    merged = any(l.startswith("<<<<<<< ") for l in lines[start:])
+    out, prev, seen, changed, count = lines[:start], genesis, set(), [], 0
+    entry = None
+
+    def close(seal):
+        nonlocal prev, count
+        while entry and not entry[-1].strip():
+            entry.pop()
+        body = "".join(l + "\n" for l in entry)
+        intact = bool(seal) and seal.group(2) == entry_hash(seal.group(1), body)
+        key = (body, seal.group(1) if intact else None)
+        if key in seen:
+            return  # the two sides of a merge both hold it
+        seen.add(key)
+        if not intact:
+            changed.append(entry[0][3:])
+        digest = entry_hash(prev, body)
+        out.extend(entry + ["<!-- chain prev=" + prev + " hash=" + digest + " -->"])
+        prev = digest
+        count += 1
+
+    for line in lines[start:]:
+        if merged and re.match(r"^(?:<{7} .*|\|{7}.*|={7}|>{7} .*)$", line):
+            continue
+        seal = SEAL.fullmatch(line)
+        if line.startswith("## ["):
+            if entry is not None:
+                close(None)
+            entry = [line]
+        elif seal:
+            if entry is not None:
+                close(seal)
+                entry = None
+        elif entry is not None:
+            entry.append(" " + line if FAKE.match(line) else line)
+        elif not FAKE.match(line):
+            out.append(line)
+    torn = "\n".join(entry) if entry is not None else ""
+    if torn:
+        while out and not out[-1].strip():
+            out.pop()
+        out.append("")
+    new = "\n".join(out)
+    if not verify(new)[0]:
+        return (None, 0, [], "the log cannot be chained again")
+    return (new, count, changed, torn)
+
+
 def last_hash(text):
     """Return the hash of the last entry, GENESIS if none, None if unsealed."""
     tail, genesis, err = history_seal.split(text)

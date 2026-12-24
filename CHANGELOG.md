@@ -2,6 +2,11 @@
 
 ## 0.5.9 — unreleased
 - A lighter close: one command, `close --seal --commit`, checks, seals and commits the memory folder alone (what you staged elsewhere stays staged). `overview.md` and `todo.md` no longer need a journal entry of their own.
+- What you say is kept whole: a request was cut at 300 characters.
+- Each request goes to the memory of its own project; reading another project's memory no longer copies requests into it.
+- `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
+- Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
+- At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.
 
 ## 0.5.8 — unreleased
 - An entry counts however its vault path is written: `--vault ~/…`, `$HOME/…` or a variable holding `~/…` was looked for in a folder that does not exist, so an entry really written settled nothing and the close kept refusing.

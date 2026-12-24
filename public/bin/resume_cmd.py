@@ -173,7 +173,17 @@ def _build_resume_lines(vault_dir, entries_count):
     lines.append("")
     lines.append("## Recent decisions")
     if log_text is not None:
-        all_entries = chain_rules.entries(log_text)
+        every = chain_rules.entries(log_text)
+        # 2026-12-24 (0.5.9): requests and closings no longer push the decisions out of the recent window; the last
+        # requests stay, shortened, for a session that ended without a word.
+        housekeeping = ("setup", "cl\u00f4ture", "cl\u00f4ture scell\u00e9e", "Demandes de la session", "Gestes du tour (auto)")
+        all_entries = [e for e in every if _entry_title(e) not in housekeeping]
+        asked = [e for e in every if _entry_title(e) == "Demandes de la session"][-1:]
+        replaced = {}
+        for e in all_entries:
+            for bline in e["body"].splitlines()[1:]:
+                if bline.startswith("Remplace: "):
+                    replaced[bline[10:].strip()] = _entry_title(e)
         if entries_count < len(all_entries):
             recent = all_entries[-entries_count:]
         else:
@@ -185,7 +195,7 @@ def _build_resume_lines(vault_dir, entries_count):
         conventions = [e for e in all_entries
                        if id(e) not in recent_ids
                        and "convention" in _entry_title(e).lower()]
-        selected = conventions + recent
+        selected = conventions + recent + asked
         if selected:
             for entry in selected:
                 body = entry["body"]
@@ -194,9 +204,12 @@ def _build_resume_lines(vault_dir, entries_count):
                     first_line = body_lines[0]
                     if first_line.startswith("## "):
                         first_line = first_line[3:]
-                    lines.append("### " + first_line)
+                    by = replaced.get(_entry_title(entry))
+                    lines.append("### " + first_line + (" (replaced by: " + by + ")" if by else ""))
                     for bline in body_lines[1:]:
                         stripped = bline.rstrip()
+                        if stripped and entry in asked and len(stripped) > 1500:
+                            stripped = stripped[:1500] + " [... whole text in log.md]"
                         if stripped:
                             lines.append(stripped)
         else:
@@ -211,8 +224,6 @@ def _build_resume_lines(vault_dir, entries_count):
         # early entry (measured at the comparative bench compare/v2: sealwiki 0/5, a plain
         # CLAUDE.md 5/5). Every entry's title is listed, newest first, so the agent finds
         # the decision there or greps the log. Housekeeping entries are not decisions.
-        housekeeping = ("setup", "cl\u00f4ture", "cl\u00f4ture scell\u00e9e",
-                        "Demandes de la session", "Gestes du tour (auto)")
         shown_ids = set(id(e) for e in selected)
         heads = []
         for entry in reversed(all_entries):
@@ -222,7 +233,8 @@ def _build_resume_lines(vault_dir, entries_count):
             first = body_lines[0] if body_lines else ""
             if first.startswith("## "):
                 first = first[3:]
-            heads.append("- " + first)
+            by = replaced.get(_entry_title(entry))
+            heads.append("- " + first + (" (replaced by: " + by + ")" if by else ""))
         if heads:
             lines.extend(heads[:40])
             if len(heads) > 40:

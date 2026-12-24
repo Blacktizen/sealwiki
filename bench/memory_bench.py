@@ -2629,6 +2629,123 @@ if run("cb"):
             if os.path.exists(known + ".off"):
                 os.replace(known + ".off", known)
 
+# cc - 0.5.9: nothing the user said is lost or mixed (independent audit of 2026-12-24): whole requests, each in the
+# memory of its own project; a merged journal repaired without losing an entry; another branch is not a cut journal
+if run("cc"):
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")).stdout
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def add(p_, v_, w):
+        subprocess.run(jadd(v_, "note " + w, "Decision=" + w), shell=True, env=ENV, cwd=p_, capture_output=True)
+
+    a, va = mkproj("ccalpha")
+    b, vb = mkproj("ccbeta")
+    ready("cca", a, va)
+    prompt("cca", a, "Bonjour. " + "du texte utile " * 80 + "le code du portail est ZEBRE42. " + "la suite " * 300 + "FINDUTEXTE")
+    prompt("cca", a, "GEANT " + "abcdefghi " * 20000 + "FINGEANT")
+    stop("cca", a)
+    ended("cca", a)
+    t = log_of(va)
+    report("cc", "(whole) a long request is kept entirely, even 200,000 characters",
+           all(x in t for x in ("ZEBRE42", "FINDUTEXTE", "FINGEANT")) and t.count("abcdefghi") == 20000, t[-200:])
+    before = t.count("\n## [")
+    ended("cca", a)
+    report("cc", "(whole) recording twice writes nothing more", log_of(va).count("\n## [") == before)
+    ready("ccb", b, vb)
+    prompt("ccb", b, "SECRETBETA ma note privee")
+    tool("ccb", b, "Bash", {"command": "cat '%s/overview.md'" % va})
+    stop("ccb", b)
+    sw("close", "--seal", "--project", a)
+    report("cc", "(own project) reading another project's memory never copies the requests there", "SECRETBETA" not in log_of(va))
+    ended("ccb", b)
+    report("cc", "(own project) the request is in its own project", "SECRETBETA" in log_of(vb))
+    ready("ccm", b, vb)
+    prompt("ccm", b, "DEMANDEB")
+    prompt("ccm", a, "DEMANDEA")
+    ended("ccm", a)
+    report("cc", "(own project) a session that moved gives each project its own requests",
+           "DEMANDEB" in log_of(vb) and "DEMANDEA" in log_of(va) and "DEMANDEB" not in log_of(va) and "DEMANDEA" not in log_of(vb))
+    out_ = os.path.join(BANC, "cc nowhere")
+    os.makedirs(out_)
+    start("cco", out_)
+    prompt("cco", out_, "DEMANDEDAILLEURS")
+    did = tool("cco", out_, "Bash", {"command": jadd(va, "note from outside", "Decision=done from outside")})
+    open(os.path.join(va, "overview.md"), "a").write("- a note from outside\n")
+    c, o = sw("close", "--seal", "--project", a)
+    report("cc", "(own project) a session outside any project that writes to this memory still counts", "DEMANDEDAILLEURS" in log_of(va), did + o)
+
+    m, vm = mkproj("ccmerge")
+    add(m, vm, "common")
+    git(m, "add", "-A")
+    git(m, "commit", "-qm", "base")
+    git(m, "checkout", "-qb", "other")
+    add(m, vm, "fromother1")
+    add(m, vm, "fromother2")
+    git(m, "commit", "-qam", "other")
+    git(m, "checkout", "-q", "-")
+    add(m, vm, "frommain")
+    git(m, "commit", "-qam", "main")
+    git(m, "merge", "other")
+    report("cc", "(merge) the merge really conflicts", "<<<<<<<" in log_of(vm), log_of(vm)[-300:])
+    c, o = sw("repair", "--project", m)
+    c2, o2 = sw("check", "--project", m)
+    t = log_of(vm)
+    report("cc", "(merge) repair keeps every entry of both sides, once",
+           c == 0 and c2 == 0 and "<<<<" not in t
+           and all(t.count("Decision: " + w + "\n") == 1 for w in ("common", "fromother1", "fromother2", "frommain")), o + o2)
+    open(os.path.join(vm, "log.md"), "w", encoding="utf-8").write(t.replace("Decision: common", "Decision: common, changed"))
+    c, o = sw("repair", "--project", m)
+    report("cc", "(changed line) repair keeps every entry and names the changed one",
+           c == 0 and log_of(vm).count("\n## [") == t.count("\n## [") and "note common" in o
+           and sw("check", "--project", m)[0] == 0, o)
+
+    q, vq = mkproj("ccsealed")
+    add(q, vq, "one")
+    sw("close", "--seal", "--project", q)
+    t = log_of(vq)
+    open(os.path.join(vq, "log.md"), "w", encoding="utf-8").write(t.replace("Decision: one", "Decision: one, changed"))
+    c, o = sw("repair", "--project", q)
+    c2, o2 = sw("close", "--seal", "--project", q)
+    report("cc", "(changed line) the close works again after a repair", c == 0 and c2 == 0, o + o2)
+
+    g, vg = mkproj("ccbranch")
+    git(g, "add", "-A")
+    git(g, "commit", "-qm", "base")
+    git(g, "checkout", "-qb", "feat")
+    add(g, vg, "onfeat")
+    c0, o0 = sw("close", "--seal", "--commit", "--project", g)
+    git(g, "checkout", "-q", "-")
+    gone = "Decision: onfeat" not in log_of(vg)
+    s_ = json.dumps(start("ccg", g))
+    c, o = sw("close", "--seal", "--project", g)
+    report("cc", "(branch) back on another branch: no false alarm, the close works",
+           c0 == 0 and gone and c == 0 and "LOG CUT" not in s_, o0 + o + s_[:200])
+    add(g, vg, "k1")
+    open(os.path.join(vg, "overview.md"), "a").write("- k1\n")
+    c0, _o = sw("close", "--seal", "--project", g)
+    git(g, "checkout", "-q", "--", "vault/log.md")
+    c, o = sw("close", "--check", "--project", g)
+    report("cc", "(branch) entries really lost are still reported", c0 == 0 and c == 1 and "k1" not in log_of(vg).split("Demandes")[0], o)
+
+    r_, vr = mkproj("ccresume")
+    add(r_, vr, "oldport")
+    subprocess.run(jadd(vr, "note newport", "Decision=newport") + ' --remplace "note oldport"', shell=True, env=ENV, cwd=r_, capture_output=True)
+    for k in range(7):
+        prompt("ccr%d" % k, r_, "demande %d " % k + "mot " * 2000)
+        ended("ccr%d" % k, r_)
+    x = json.dumps(start("ccrs", r_), ensure_ascii=False)
+    report("cc", "(resume) requests do not push the decisions out, and stay short",
+           "Decision: newport" in x and "demande 6" in x and len(x) < 14000, "%d %s" % (len(x), x[:300]))
+    report("cc", "(resume) a replaced decision is marked", "replaced by: note newport" in x, x[-900:])
+
+    d, vd = mkproj("ccpages")
+    ready("ccd", d, vd)
+    tool("ccd", d, "Bash", {"command": "rm " + "vault/todo.md"})
+    report("cc", "(pages) deleting todo.md is still asked for", blocked(stop("ccd", d)))
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

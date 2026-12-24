@@ -508,8 +508,9 @@ def _parse_project_name(argv):
 
 
 def _repair(project):
-    """Remove the torn end of a log.md (a crash mid-write), saved to .sealwiki/repair-*.txt.
-    The kept text is verified before anything is written; a break deeper in the chain is refused."""
+    """Chain the log again without losing an entry (2026-12-24, 0.5.9): after a git merge, a line changed by hand or
+    a crash. Every entry is kept once, in the order of the file; only a last entry torn by a crash is set aside. The
+    log as it was is first copied to .sealwiki/repair-*.txt. It used to drop everything after the first break."""
     import chain_rules, history_seal, datetime, journal_add
     root, vault, has_log = _locate(project)
     if not has_log:
@@ -523,31 +524,31 @@ def _repair(project):
         if chain_rules.verify(text)[0]:
             print("REPAIR: nothing to repair")
             return 0
-        lines = text.split("\n")
-        cut, kept = None, None
-        for i in range(len(lines) - 1, -1, -1):
-            if chain_rules.SEAL.fullmatch(lines[i]) or history_seal.MARKER.fullmatch(lines[i]):
-                candidate = "\n".join(lines[:i + 1]) + "\n"
-                if chain_rules.verify(candidate)[0]:
-                    cut, kept = i, candidate
-                    break
-        if cut is None:
-            sys.stderr.write("REPAIR REFUSED: the chain is broken before the last entry\n")
+        kept, count, changed, torn = chain_rules.rechain(text)
+        if kept is None:
+            sys.stderr.write("REPAIR REFUSED: " + torn + "\n")
             return 4
-        torn = "\n".join(lines[cut + 1:])
         repair_dir = os.path.join(root, ".sealwiki")
         os.makedirs(repair_dir, exist_ok=True)
-        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         repair_path = os.path.join(repair_dir, "repair-" + stamp + ".txt")
         with open(repair_path, "w", encoding="utf-8") as handle:
-            handle.write(torn)
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        with open(log_path, "w", encoding="utf-8") as handle:
+        draft = log_path + ".repair"
+        with open(draft, "w", encoding="utf-8") as handle:
             handle.write(kept)
             handle.flush()
             os.fsync(handle.fileno())
-        print("REPAIRED: torn end removed, saved to " + repair_path)
+        os.replace(draft, log_path)
+        import seal_cmd
+        seal_cmd.reseal_manifest(root, count)
+        print("REPAIRED: " + str(count) + " entries kept and chained again; the log as it was is saved to " + repair_path)
+        if torn:
+            print("Set aside, cut by a crash: " + torn.split("\n")[0][:200])
+        for title in changed:
+            print("Changed since it was written, kept as it is now: " + title)
         return 0
     finally:
         lock.close()

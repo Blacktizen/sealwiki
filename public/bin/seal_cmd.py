@@ -166,6 +166,39 @@ def seal(project, session=None):
                 + str(len(man["raw"])) + " fichiers raw"])
 
 
+def _kept_in_git(vault, size, sha):
+    """True when a commit of any branch still holds the sealed log: the session only changed branch."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        found = subprocess.run(["git", "-C", vault, "log", "--all", "-n", "60", "--format=%H", "--", "log.md"],
+                               capture_output=True, text=True, env=env, timeout=10)
+        for commit in found.stdout.split():
+            data = subprocess.run(["git", "-C", vault, "show", commit + ":./log.md"], capture_output=True, env=env, timeout=10).stdout
+            if len(data) >= size and _sha(data[:size]) == sha:
+                return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
+def reseal_manifest(project, entries_before):
+    """After a repair, the manifest follows the re-chained log, unless entries sealed before are missing from it."""
+    path = _manifest_path(project)
+    vault = vault_locate.resolve(project)[1]
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            stored = json.load(handle)
+        with open(os.path.join(vault, "log.md"), "rb") as handle:
+            data = handle.read()
+        if entries_before < (stored.get("entries") or 0):
+            return
+        stored.update(log_sha256=_sha(data), log_bytes=len(data), entries=entries_before)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(stored, handle, ensure_ascii=False, indent=2)
+    except (OSError, ValueError, AttributeError):
+        return
+
+
 def commit_memory(project):
     """After the seal, commit the memory folder and nothing else (2026-12-24, 0.5.9). One line of report, never an
     error: the seal is already set. Only when the memory lives inside the project's own git repository; what the
@@ -260,6 +293,8 @@ def verify_manifest(project):
             amputated = True
     elif isinstance(sealed_entries, int) and n_now < sealed_entries:
         amputated = True
+    if amputated and isinstance(sealed_bytes, int) and _kept_in_git(vault, sealed_bytes, stored.get("log_sha256")):
+        amputated = False  # 2026-12-24 (0.5.9): another branch holds the sealed log, nothing is lost
     if amputated:
         return (9, ["JOURNAL AMPUT\u00c9 : le journal ne contient plus ce qui a \u00e9t\u00e9 "
                     "scell\u00e9 (" + str(sealed_entries) + " entr\u00e9es scell\u00e9es, "

@@ -311,6 +311,8 @@ def overview_decision_problem(root: str, vault: str) -> list[str]:
         if m and is_sealed_closing(m.group(1), body_lines[1:]):
             last_seal = i
 
+    if last_seal < 0:
+        return []  # 2026-12-24 (0.5.9): the seal of the manifest was set on another git branch
     n = 0
     for ent in ents[last_seal + 1:]:
         for line in ent["body"].split("\n")[1:]:

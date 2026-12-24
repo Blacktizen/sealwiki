@@ -28,7 +28,8 @@ FIELD_SESSION = "Demandes-de"
 FIELD_UNTIL = "Jusqu-a"
 FIELD_TEXTS = "Demandes"
 SEPARATOR = " \u00b7 "  # un point median : le litteral du code reste non accentue
-MAX_TEXT = 300
+MAX_ENTRY = 60000  # 2026-12-24 (0.5.9): a request is kept WHOLE; a longer one goes on in the next entry (Linux
+#                   refuses a command argument over 128 KB). It was cut at 300 characters: half of them lost their end.
 
 # Un evenement prompt n'est pas une demande de l'utilisateur quand son texte commence par
 # l'un de ces marqueurs poses par l'outil (notifications, commandes, relances de hook).
@@ -55,11 +56,8 @@ NOTICE = (
 
 
 def _clean(text):
-    """One-line request text: spaces and newlines reduced to one space, cut at MAX_TEXT."""
-    flat = " ".join(text.split())
-    if len(flat) > MAX_TEXT:
-        return flat[:MAX_TEXT] + "..."
-    return flat
+    """One-line request text: spaces and newlines reduced to one space, never cut."""
+    return " ".join(text.split())
 
 
 def _is_request(text):
@@ -73,21 +71,69 @@ def _is_request(text):
     return True
 
 
-def _requests_of(session):
-    """(seq, text) pairs of the request events of a session journal, oldest first."""
-    out = []
+def _writes_to(obj, vault):
+    """True when the call writes to this memory (journal_add or a file tool); a read is not enough."""
+    raw = obj.get("input")
+    if not isinstance(raw, str):
+        return False
+    home = os.path.expanduser("~")
+    raw = raw.replace("$HOME/", home + "/").replace("~/", home + "/")
+    return vault in raw and ("journal_add" in raw or obj.get("tool") in ("Write", "Edit", "MultiEdit"))
+
+
+def _requests_of(session, vault):
+    """(seq, text) pairs of the requests of a session that belong to this vault, oldest first (2026-12-24, 0.5.9):
+    a request belongs to the project of the folder it was said in. Said outside any project, it belongs to the
+    projects the session ran in or wrote to. Reading a memory from elsewhere never brings a request into it."""
+    home, seen, here, loose, linked = os.path.realpath(vault), {}, [], [], False
+
+    def owner(cwd):
+        if cwd not in seen:
+            found = vault_locate.resolve(cwd)[1] if isinstance(cwd, str) and os.path.isdir(cwd) else None
+            seen[cwd] = os.path.realpath(found) if found else None
+        return seen[cwd]
+
     for line in session_log.read_lines(session_log.log_path(session)):
         try:
             obj = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(obj, dict) or obj.get("event") != "prompt":
+        if not isinstance(obj, dict):
+            continue
+        place = owner(obj.get("cwd"))
+        linked = linked or place == home or _writes_to(obj, vault) \
+            or (place is None and bool(obj.get("vault")) and os.path.realpath(obj["vault"]) == home)
+        if obj.get("event") != "prompt" or place not in (home, None):
             continue
         seq, body = obj.get("seq"), obj.get("text")
         if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(body, str):
             continue
         if _is_request(body):
-            out.append((seq, _clean(body)))
+            (here if place == home else loose).append((seq, _clean(body)))
+    return sorted(here + (loose if linked else []))
+
+
+def _batches(fresh):
+    """Cut a list of (seq, text) into entries of at most MAX_ENTRY bytes: [(last whole seq, joined text)]."""
+    out, texts, size, done = [], [], 0, fresh[0][0] - 1
+    for rank, (seq, body) in enumerate(fresh, 1):
+        head, rest = "%d. " % rank, body
+        while True:
+            piece = rest.encode("utf-8")[:MAX_ENTRY].decode("utf-8", "ignore")
+            if len(piece) < len(rest) and " " in piece:
+                piece = piece[:piece.rindex(" ") + 1]  # never inside a word
+            weight = len((head + piece).encode("utf-8")) + len(SEPARATOR)
+            if texts and size + weight > MAX_ENTRY:
+                out.append((done, SEPARATOR.join(texts)))
+                texts, size = [], 0
+            texts.append(head + piece)
+            size += weight
+            rest = rest[len(piece):]
+            if not rest:
+                break
+            head = "%d (suite). " % rank
+        done = seq
+    out.append((done, SEPARATOR.join(texts)))
     return out
 
 
@@ -143,21 +189,20 @@ def record(project, sessions=None):
     else:
         candidates = list(sessions)
     for session in candidates:
-        fresh = [(seq, body) for (seq, body) in _requests_of(session)
+        fresh = [(seq, body) for (seq, body) in _requests_of(session, vault)
                  if seq > until.get(session, -1)]
         if not fresh:
             continue
-        last_seq = max(seq for (seq, _body) in fresh)
-        joined = SEPARATOR.join(
-            "%d. %s" % (rank, body) for rank, (_seq, body) in enumerate(fresh, 1))
-        proc = subprocess.run(
-            [sys.executable, "-I", os.path.join(BIN, "journal_add.py"),
-             "--vault", vault, "--title", TITLE,
-             "--field", FIELD_SESSION + "=" + session,
-             "--field", FIELD_UNTIL + "=" + str(last_seq),
-             "--field", FIELD_TEXTS + "=" + joined],
-            capture_output=True, text=True)
-        if proc.returncode == 0:
+        for last_seq, joined in _batches(fresh):
+            proc = subprocess.run(
+                [sys.executable, "-I", os.path.join(BIN, "journal_add.py"),
+                 "--vault", vault, "--title", TITLE,
+                 "--field", FIELD_SESSION + "=" + session,
+                 "--field", FIELD_UNTIL + "=" + str(last_seq),
+                 "--field", FIELD_TEXTS + "=" + joined],
+                capture_output=True, text=True)
+            if proc.returncode != 0:
+                break  # the rest is taken again at the next recording: nothing is skipped
             written += 1
     return written
 
@@ -281,16 +326,15 @@ def _autotest():
         report(4, ok4, "0 entree pour des prompts bruit, log.md inchange octet pour octet",
                "n=" + str(n) + " inchange=" + str(before4 == after4))
 
-        # 5: a 400-character request: the entry holds 300 characters plus "...", not more.
+        # 5: a 400-character request is kept whole (0.5.9).
         append_session("sreq", line(11, "prompt", "a" * 400))
         n = record(proj)
         log5 = read_log(vault)
         entry5 = last_requests_entry(log5)
-        ok5 = (n == 1 and "1. " + "a" * 300 + "..." in entry5
-               and "a" * 301 not in entry5 and "Jusqu-a: 11" in entry5)
-        report(5, ok5, "1 entree, la demande coupee a 300 caracteres suivie de ...",
-               "n=" + str(n) + " cut=" + str("a" * 300 + "..." in entry5)
-               + " over=" + str("a" * 301 in entry5))
+        ok5 = (n == 1 and "1. " + "a" * 400 in entry5
+               and "Jusqu-a: 11" in entry5)
+        report(5, ok5, "1 entree, la demande entiere",
+               "n=" + str(n) + " whole=" + str("a" * 400 in entry5))
 
         # 6: a second session of the same project: its own entry, Demandes-de sreq2.
         write_session("sreq2", [
@@ -331,7 +375,22 @@ def _hook():
         if not isinstance(session, str) or not session.strip() \
                 or not isinstance(cwd, str) or not cwd.strip():
             return 0
-        record(cwd, [session])
+        # 2026-12-24 (0.5.9): a session that moved between projects gives each one its own requests
+        places = [cwd]
+        for line in session_log.read_lines(session_log.log_path(session)):
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            place = obj.get("cwd") if isinstance(obj, dict) else None
+            if isinstance(place, str) and place not in places and os.path.isdir(place):
+                places.append(place)
+        done = set()
+        for place in places:
+            vault = vault_locate.resolve(place)[1]
+            if vault and os.path.realpath(vault) not in done:
+                done.add(os.path.realpath(vault))
+                record(place, [session])
     except Exception as exc:  # a broken hook must never block the end of a session
         sys.stderr.write("requests_record --hook: " + str(exc) + "\n")
     return 0

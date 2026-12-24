@@ -158,7 +158,7 @@ end). Against the answer key: sealwiki, CLAUDE.md and basic-memory 10/10, claude
 - **Decisions are kept:** when you state a decision in the conversation ("we go with SQLite", "from now on…"), the turn does not end until it is in the journal.
 - **An entry settles only what it names:** one vague note cannot clear several gestures at once.
 - **Every session of the project is checked** at the close, not only the last one.
-- **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` removes a torn last entry and keeps a copy.
+- **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` chains the log again without losing an entry and keeps a copy.
 - **Nothing lost at the end:** the seal records the size and fingerprint of the log; if its end disappears later (rollback, old copy, sync), `check`, `close --check` and the start-up resume say so.
 - **Fails closed:** an internal error of a guard refuses rather than lets through.
 - Push the vault's repository to a remote: the pushed history is your off-site copy.
@@ -221,7 +221,7 @@ sealwiki.py doctor              # one OK/FAIL line per component, with the fix
 sealwiki.py check               # is the journal chain intact?
 sealwiki.py close --check       # is the session complete?
 sealwiki.py close --seal --commit # same check, then seal and commit the memory
-sealwiki.py repair              # remove a torn last entry after a crash (a copy is kept)
+sealwiki.py repair              # chain the log again after a merge or a crash (a copy is kept)
 sealwiki.py init --name NAME    # create a vault by hand
 journal_add.py --vault V --title T --field "Décision=..."   # add an entry (also an MCP tool)
 ```
