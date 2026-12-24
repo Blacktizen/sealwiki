@@ -73,7 +73,13 @@ def _answers(payload):
                 return [["", source]] if source.strip() else []
         found = source.get("answers") if isinstance(source, dict) else None
         if isinstance(found, dict) and found:
-            return [[str(q), ", ".join(map(str, a)) if isinstance(a, list) else str(a)] for q, a in found.items()]
+            said = []
+            notes = source.get("annotations") if isinstance(source.get("annotations"), dict) else {}
+            for q, a in found.items():
+                a = ", ".join(map(str, a)) if isinstance(a, list) else str(a)
+                note = notes.get(q).get("notes") if isinstance(notes.get(q), dict) else ""
+                said.append([str(q), a + (" (" + str(note) + ")" if note else "")])
+            return said
     return []
 
 

@@ -583,7 +583,7 @@ def _repair(project):
                     start = i + 1
             first = next((i for i in range(start, len(lines)) if lines[i].startswith("## [")), len(lines))
             print("BROUGHT BACK from git: the sealed entries that were no longer on disk")
-            joined = back.rstrip("\n") + "\n\n" + "\n".join(lines[first:])
+            joined = back.rstrip("\n") + "\n\n" + chain_rules.without("\n".join(lines[first:]), back)
         else:
             joined = text
         kept, count, changed, torn = chain_rules.rechain(joined)
@@ -609,7 +609,7 @@ def _repair(project):
         if torn:
             print("Set aside, cut by a crash: " + torn.split("\n")[0][:200])
         import note_keep
-        note_keep.accept(vault, [str(t) for t in changed])
+        note_keep.accept(vault)
         for title in changed:
             print("Changed since it was written, kept as it is now: " + title)
         return 0

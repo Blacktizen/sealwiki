@@ -61,7 +61,7 @@ NOTICE = (
 def _clean(text):
     """One-line request text: spaces and newlines reduced to one space, never cut."""
     text = text.encode("utf-8", "replace").decode("utf-8")  # half an emoji, a null byte: the whole session was lost
-    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    return " ".join("".join(" " if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in text).split())
 
 
 def _is_request(text):
@@ -138,6 +138,18 @@ def owned_requests(session):
     import projets_connus
     projects = [(p["root"], os.path.realpath(p["vault"])) for p in projets_connus.known() if p.get("vault")]
     mine, seen, turns = os.path.realpath(personal.vault()), {}, []
+    def where(obj):
+        """(memory of the folder, written memories, named memories, said nowhere)"""
+        cwd = obj.get("cwd")
+        place = _vault_at(cwd, seen) if isinstance(cwd, str) and os.path.isdir(cwd) else ""
+        if not place and obj.get("vault"):
+            # the folder is gone (deleted worktree, renamed project): its memory was noted then
+            place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
+            if not os.path.isdir(place):  # a deleted project: what was said is kept in the personal memory
+                place = "<gone>" if personal.temporary(cwd) else mine
+        nowhere = not isinstance(cwd, str) or personal.temporary(cwd)
+        return (place, set(), set(), nowhere)
+
     for line in session_log.read_lines(session_log.log_path(session)):
         try:
             obj = json.loads(line)
@@ -147,8 +159,8 @@ def owned_requests(session):
             continue
         for question, answer in obj.get("answers") or ():
             # what the user answers to a question belongs to the same turn, and to the same project
-            if turns and isinstance(obj.get("seq"), int) and answer.strip():
-                last = turns[-1]
+            if isinstance(obj.get("seq"), int) and answer.strip():
+                last = turns[-1] if turns else (0, "") + where(obj)
                 turns.append((obj["seq"], _clean("(à la question « " + question + " ») " + answer if question else answer)) + last[2:])
                 SAID[(session, obj["seq"])] = str(obj.get("ts") or "")[:16].replace("T", " ")
         if obj.get("event") != "prompt":
@@ -160,14 +172,7 @@ def owned_requests(session):
         seq, body, cwd = obj.get("seq"), obj.get("text"), obj.get("cwd")
         if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(body, str) or not _is_request(body):
             continue
-        place = _vault_at(cwd, seen) if isinstance(cwd, str) and os.path.isdir(cwd) else ""
-        if not place and obj.get("vault"):
-            # the folder is gone (deleted worktree, renamed project): its memory was noted then
-            place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
-            if not os.path.isdir(place):  # a deleted project: what was said is kept in the personal memory
-                place = "<gone>" if personal.temporary(cwd) else mine
-        nowhere = not isinstance(cwd, str) or personal.temporary(cwd)
-        turns.append((seq, _clean(body), place, set(), set(), nowhere))
+        turns.append((seq, _clean(body)) + where(obj))
         SAID[(session, seq)] = str(obj.get("ts") or "")[:16].replace("T", " ")
     out = []
     for seq, body, place, wrote, named, nowhere in turns:

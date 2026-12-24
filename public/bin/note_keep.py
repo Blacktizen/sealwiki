@@ -18,20 +18,23 @@ NOTICE = (
     "READS     $SEALWIKI_HOME/notes/<memory>.jsonl, <vault>/log.md, the log.md of the other git branches and of the stash.\n"
     "WRITES    the copy (one line per entry: its text, the real instant it was written), and the missing entries at the end of log.md.\n"
     "PITFALLS  2026-12-24 \"git reset --hard\", \"git restore .\" or a revert dropped the notes not committed yet, and nobody said so.\n"
-    "          An entry that another branch or the stash still holds is not lost: it is left where it is.\n"
+    "          An entry that another branch, a tag or a stash still holds is not lost: it is left where it is. One written on\n"
+    "          a branch deleted since went with it.\n"
     "          Nothing is put back during a merge or a rebase, nor on a detached HEAD.\n"
 )
 KEPT = 3000  # lines; beyond, the oldest third goes: they are in the log, and in git
 
 
 def _path(vault):
+    """One file per memory, whatever the name of its folder; a worktree or a clone shares it, each note says its place."""
+    import projets_connus
     home = os.environ.get("SEALWIKI_HOME") or os.path.join(os.path.expanduser("~"), ".sealwiki")
-    return os.path.join(home, "notes", hashlib.sha256(os.path.realpath(vault).encode("utf-8")).hexdigest()[:20] + ".jsonl")
+    ident = projets_connus.memory_id(vault) or hashlib.sha256(os.path.realpath(vault).encode("utf-8")).hexdigest()
+    return os.path.join(home, "notes", ident[:20] + ".jsonl")
 
 
 def load(vault):
-    """The copies made on this machine for this very memory (another one may have lived in the same folder)."""
-    import projets_connus
+    """Every copy made on this machine for this memory."""
     out = []
     try:
         with open(_path(vault), "r", encoding="utf-8") as handle:
@@ -44,8 +47,7 @@ def load(vault):
                     out.append(note)
     except OSError:
         return []
-    ident = projets_connus.memory_id(vault) if out else ""
-    return [n for n in out if n.get("id") == ident]
+    return out
 
 
 def _write(vault, notes):
@@ -56,13 +58,31 @@ def _write(vault, notes):
     os.replace(draft, path)
 
 
+def _branch(vault):
+    """The current branch, read without starting git; "" outside git, None on a detached HEAD."""
+    folder = os.path.realpath(vault)
+    while not os.path.exists(os.path.join(folder, ".git")):
+        if os.path.dirname(folder) == folder:
+            return ""
+        folder = os.path.dirname(folder)
+    own = os.path.join(folder, ".git")
+    try:
+        if os.path.isfile(own):
+            with open(own, "r", encoding="utf-8") as handle:
+                own = os.path.join(folder, handle.readline().split(":", 1)[1].strip())
+        with open(os.path.join(own, "HEAD"), "r", encoding="utf-8") as handle:
+            head = handle.read().strip()
+    except (OSError, IndexError):
+        return ""
+    return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else None
+
+
 def keep(vault, body):
     """One more copy. Never raises: the entry itself is already written."""
-    import projets_connus
     try:
         path = _path(vault)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        note = {"id": projets_connus.memory_id(vault), "at": datetime.datetime.now().timestamp(), "body": body}
+        note = {"at": datetime.datetime.now().timestamp(), "place": os.path.realpath(vault), "branch": _branch(vault), "body": body}
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(note, ensure_ascii=False) + "\n")
         if os.path.getsize(path) > 1000000:
@@ -80,34 +100,56 @@ def instants(vault):
 
 def _git(vault, *args, **more):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    return subprocess.run(["git", "-C", vault] + list(args), capture_output=True, env=env, timeout=10, **more)
+    return subprocess.run(["git", "-C", vault] + list(args), capture_output=True, env=env, timeout=more.pop("timeout", 10), **more)
 
 
-def _elsewhere(vault):
-    """The entries held by the branches HEAD does not contain and by the stash; None when it is not the time to look
-    (merge, rebase, detached HEAD, git in trouble)."""
-    try:
-        inside = _git(vault, "rev-parse", "--absolute-git-dir", "--show-prefix")
-    except OSError:
-        return set()  # no git at all
+def _stashes(vault):
+    out = []
+    for commit in _git(vault, "stash", "list", "--format=%H").stdout.decode().split():
+        out += [commit, commit + "^3"]
+    return out
+
+
+def _lost(vault, missing):
+    """Among the notes missing from the log, those no branch, tag or stash holds. None when it is not the time to look
+    (merge, rebase, detached HEAD, git in trouble). Where a note was found is remembered in it: looked for once."""
+    inside = _git(vault, "rev-parse", "--absolute-git-dir", "--show-prefix")
     if inside.returncode != 0:
-        return set()
+        return missing  # no git at all
     folder, prefix = (inside.stdout.decode("utf-8", "replace").split("\n") + [""])[:2]
     if any(os.path.exists(os.path.join(folder, n)) for n in ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD")):
         return None
-    if _git(vault, "symbolic-ref", "-q", "HEAD").returncode != 0:
+    current = _branch(vault)
+    if current is None:
         return None
-    tips = _git(vault, "for-each-ref", "--no-merged", "HEAD", "--format=%(objectname)", "refs/heads", "refs/remotes")
-    names = sorted(set(tips.stdout.decode().split()))[:500] + ["refs/stash", "refs/stash^3"]
+    heads = set(_git(vault, "for-each-ref", "--format=%(refname)", "refs/heads").stdout.decode("utf-8", "replace").split("\n"))
+    # written on a branch deleted since: thrown away with it, on purpose (its decision may contradict a newer one)
+    missing = [n for n in missing if not n.get("branch") or n["branch"] == current or "refs/heads/" + n["branch"] in heads]
+    if not missing:
+        return []
+    tips = _git(vault, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes", "refs/tags")
+    names = sorted(set(tips.stdout.decode().split())) + _stashes(vault)
     asked = "".join(n + ":" + prefix + "log.md\n" for n in names)
-    blobs = set()
-    for line in _git(vault, "cat-file", "--batch-check=%(objecttype) %(objectname)", input=asked.encode("utf-8")).stdout.decode("utf-8", "replace").split("\n"):
-        if line.startswith("blob "):
-            blobs.add(line.split()[1])
-    held = set()
-    for blob in blobs:
-        held.update(e["body"] for e in chain_rules.entries(_git(vault, "cat-file", "blob", blob).stdout.decode("utf-8", "replace")))
-    return held
+    found = _git(vault, "cat-file", "--batch-check=%(objecttype) %(objectname)", input=asked.encode("utf-8"))
+    if tips.returncode != 0 or found.returncode != 0:
+        return None
+    blobs = {l.split()[1] for l in found.stdout.decode("utf-8", "replace").split("\n") if l.startswith("blob ")}
+    left = [n for n in missing if n.get("held") not in blobs]
+    if not left:
+        return []
+    asked = "".join(b + "\n" for b in sorted(blobs)).encode("utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    with subprocess.Popen(["git", "-C", vault, "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env) as reader:
+        import threading
+        threading.Thread(target=lambda: (reader.stdin.write(asked), reader.stdin.close()), daemon=True).start()
+        for _ in blobs:
+            head = reader.stdout.readline().split()
+            data = reader.stdout.read(int(head[2]))
+            reader.stdout.read(1)
+            for note in left:
+                if note["body"].encode("utf-8") in data:
+                    note["held"] = head[0].decode()
+    return [n for n in left if n.get("held") not in blobs]
 
 
 def put_back(vault, path):
@@ -119,25 +161,34 @@ def put_back(vault, path):
         with open(path, "r", encoding="utf-8") as handle:
             text = handle.read()
         here = {e["body"] for e in chain_rules.entries(text)}
-        if all(n["body"] in here for n in notes) or not chain_rules.verify(text)[0]:
+        place = os.path.realpath(vault)
+        # two memories made the same day before 0.5.9 have the same identity: there, the folder alone decides
+        own = "\nId: " in (chain_rules.entries(text) or [{"body": ""}])[0]["body"]
+        # a note belongs to the folder it was written in, or to this one when that folder was renamed
+        missing = [n for n in notes if n["body"] not in here and (n.get("place") == place or (own and not os.path.isdir(str(n.get("place")))))]
+        moved = [n for n in missing if n.get("place") != place]
+        if moved:  # ... a removed worktree is not a renamed project: its branch is not the one we are on
+            now = _branch(vault)
+            missing = [n for n in missing if n.get("place") == place or n.get("branch") in ("", now)]
+        if not missing or not chain_rules.verify(text)[0]:
             return 0
-        held = _elsewhere(vault)
-        if held is None:
+        known = [n.get("held") for n in missing]
+        lost = _lost(vault, missing)
+        if not lost:
+            if lost is not None and known != [n.get("held") for n in missing]:
+                _write(vault, notes)
             return 0
-        count = 0
-        for note in notes:
-            if note["body"] in here or note["body"] in held:
-                continue
+        for note in lost:
             head, _, rest = note["body"].partition("\n")
             last = chain_rules.entries(text)[-1]["body"][4:20] if here else ""
             if head[4:20] < last:  # the log never goes back in time
                 note["body"] = "## [" + last + head[20:] + "\n" + rest
+            note["place"] = place
             previous = chain_rules.last_hash(text)
             entry = note["body"] + "<!-- chain prev=" + previous + " hash=" + chain_rules.entry_hash(previous, note["body"]) + " -->\n"
             text += ("\n" if text.endswith("\n") else "\n\n") + entry
             here.add(note["body"])
-            count += 1
-        if not count or not chain_rules.verify(text)[0]:
+        if not chain_rules.verify(text)[0]:
             return 0
         draft = path + ".back"
         with open(draft, "w", encoding="utf-8") as handle:
@@ -146,20 +197,21 @@ def put_back(vault, path):
             os.fsync(handle.fileno())
         os.replace(draft, path)
         _write(vault, notes)
-        return count
+        return len(lost)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return 0
 
 
-def accept(vault, titles):
-    """After a repair: entries changed by hand stay as they are now, their old copy never comes back beside them."""
+def accept(vault):
+    """After a repair the log is what the user wants: a note changed or taken out by hand (a password) never comes back."""
     notes = load(vault)
-    if not notes or not titles:
+    if not notes:
         return
     try:
         with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
             here = {e["body"] for e in chain_rules.entries(handle.read())}
-        kept = [n for n in notes if n["body"] in here or not any(n["body"].split("\n", 1)[0].split("] ", 1)[-1] in t for t in titles)]
+        place = os.path.realpath(vault)
+        kept = [n for n in notes if n["body"] in here or n.get("place") != place]
         if len(kept) != len(notes):
             _write(vault, kept)
     except OSError:
@@ -175,7 +227,7 @@ def in_stash(vault):
         with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
             here = {e["body"] for e in chain_rules.entries(handle.read())}
         out = []
-        for tip in ("refs/stash", "refs/stash^3"):
+        for tip in _stashes(vault)[:20]:
             shown = _git(vault, "show", tip + ":" + prefix.stdout.decode("utf-8", "replace").strip() + "log.md")
             if shown.returncode == 0:
                 out += [e["body"].split("\n", 1)[0].split("] ", 1)[-1] for e in chain_rules.entries(shown.stdout.decode("utf-8", "replace")) if e["body"] not in here]

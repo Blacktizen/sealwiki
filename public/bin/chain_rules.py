@@ -86,6 +86,25 @@ def verify(text):
     return (True, n, None, "")
 
 
+def plain(body):
+    """An entry without its date: a note put back later is the same note."""
+    return body[20:]
+
+
+def without(text, other):
+    """The entries of text that other does not hold already."""
+    held = {plain(e["body"]) for e in entries(other)}
+    out, block = [], []
+    for line in text.split("\n"):
+        block.append(line)
+        if SEAL.fullmatch(line):
+            found = entries("\n".join(block) + "\n")
+            if not found or plain(found[0]["body"]) not in held:
+                out += block
+            block = []
+    return "\n".join(out + block)
+
+
 def rechain(text):
     """Chain every entry of a broken log again, losing none (2026-12-24, 0.5.9). Return (new text, entries, titles
     of the entries whose text no longer matches their seal, torn last entry), or (None, 0, [], reason)."""

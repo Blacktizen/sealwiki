@@ -151,6 +151,8 @@ def _run_server(lines):
 
 def _autotest():
     """Run the 5 proofs against the server as a subprocess. Print PASS/FAIL per proof. Return 0 or 1."""
+    import tempfile as _temp
+    os.environ.setdefault("SEALWIKI_HOME", os.path.join(_temp.mkdtemp(), "home"))  # never the real one
     tmp = tempfile.mkdtemp()
     results = []
     try:

@@ -49,8 +49,52 @@ def _notes(vault):
         if title in ("setup", requests_record.TITLE) or re.search(r"^Manifeste:", rest, re.M):
             continue
         out.append("- " + head[3:].strip() + " | " + " ; ".join(l.strip() for l in rest.split("\n") if l.strip()))
-    text = "\n".join(out)
-    return text if len(text) <= LIMIT else "... " + text[-LIMIT:]
+    kept, size = [], 0
+    for line in reversed(out):
+        size += len(line) + 1
+        if size > LIMIT:
+            break
+        kept.append(line)
+    return "\n".join(reversed(kept)), len(out) - len(kept)
+
+
+def _todos(vault):
+    """The open lines of the old todo.md, without the one every new memory starts with."""
+    try:
+        with open(os.path.join(vault, "todo.md"), "r", encoding="utf-8") as handle:
+            return [l.rstrip() for l in handle if l.startswith("- [ ]") and "Describe the project in overview.md at the first close" not in l]
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def _living(vault):
+    """The memory really written to: the project of this one may itself have been attached to another."""
+    import vault_locate
+    for _ in range(10):
+        after = vault_locate.resolve(os.path.dirname(vault))[1]
+        if not after or os.path.realpath(after) == vault:
+            break
+        vault = os.path.realpath(after)
+    return vault
+
+
+def _join(folder, vault):
+    """This folder now writes to that memory; the seal of its former memory is set aside, it says nothing of this one."""
+    import accueil_guard
+    import projets_connus
+    accueil_guard._link(folder, accueil_guard._git_home(folder), vault)
+    seal = os.path.join(folder, ".sealwiki", "manifest.json")
+    if os.path.isfile(seal):
+        os.replace(seal, seal + ".before-attach")
+    projets_connus.record(folder, vault)
+
+
+def _tracked(folder):
+    import subprocess
+    try:
+        return subprocess.run(["git", "-C", folder, "ls-files", "--error-unmatch", ".memoire"], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def attach(project, to):
@@ -63,7 +107,7 @@ def attach(project, to):
     vault, problem = _chosen(to)
     if problem:
         return 2, problem
-    vault = os.path.realpath(vault)
+    vault = _living(os.path.realpath(vault))
     root, old = vault_locate.resolve(project)
     folder = os.path.realpath(root or accueil_guard.folder_of(project) or project)
     if not os.path.isdir(folder) or accueil_guard._is_home(folder) or accueil_guard.always_shelf(folder):
@@ -72,19 +116,34 @@ def attach(project, to):
         return 0, ["DÉJÀ RATTACHÉ : " + folder + " -> " + vault]
     own = old if old and os.path.realpath(old).startswith(folder + os.sep) else ""
     fields = [("Décision", folder + " fait maintenant partie de ce projet (.memoire) ; ses notes s'écrivent ici")]
-    notes = _notes(old) if own else ""
+    notes, cut = _notes(old) if own else ("", 0)
+    todos = _todos(old) if own else []
     if own:
         fields.append(("Ancienne mémoire", old + " (gardée telle quelle, on n'y écrit plus)"))
     if notes:
         fields.append(("Déjà noté là-bas", "\n" + notes))
+    if cut:
+        fields.append(("Non repris", str(cut) + " notes plus anciennes, à lire dans " + os.path.join(old, "log.md")))
+    if todos:
+        fields.append(("Tâches reprises dans todo.md", "\n" + "\n".join(todos)))
     # the entry first: a memory that refuses it (broken chain, no right to write) leaves the folder as it was
     code, message = journal_add.append_locked(vault, None, "Dossier rattaché : " + os.path.basename(folder), fields)
     if code != 0:
         return 3, [message]
-    shared = accueil_guard._git_home(folder)
-    accueil_guard._link(folder, shared, vault)
-    projets_connus.record(folder, vault)
-    return 0, ["RATTACHÉ : " + folder + " -> " + vault, message,
+    if todos:
+        with open(os.path.join(vault, "todo.md"), "a", encoding="utf-8") as handle:
+            handle.write("\n## " + os.path.basename(folder) + "\n" + "\n".join(todos) + "\n")
+    _join(folder, vault)
+    said = []
+    for other in projets_connus.known() if own else ():  # folders attached to this one before: they follow it
+        if os.path.realpath(other["root"]) != folder and os.path.realpath(vault_locate.resolve(other["root"])[1] or "/") == os.path.realpath(own):
+            _join(other["root"], vault)
+            said.append("SUIT AUSSI : " + other["root"] + " -> " + vault)
+    if cut:
+        said.append("ATTENTION : " + str(cut) + " notes anciennes non recopiées, elles restent dans " + os.path.join(old, "log.md"))
+    if _tracked(folder):
+        said.append("ATTENTION : .memoire est suivi par git ici, un retour en arrière (git reset) annulerait le rattachement ; le retirer du suivi : git rm --cached .memoire")
+    return 0, said + ["RATTACHÉ : " + folder + " -> " + vault, message,
                "Ce qui était noté ici est repris dans cette entrée. Lis " + os.path.join(vault, "overview.md")
                + ", ajoutes-y ce dossier en une ligne, et note la suite avec --vault " + vault]
 

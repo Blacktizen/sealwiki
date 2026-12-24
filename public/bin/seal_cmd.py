@@ -62,6 +62,18 @@ def _manifest_path(project):
     return os.path.join(project, ".sealwiki", "manifest.json")
 
 
+def _bodies(text):
+    """A short print of each entry, date aside: sealed entries put back in another order are still there."""
+    return [hashlib.sha256(chain_rules.plain(e["body"]).encode("utf-8")).hexdigest()[:12] for e in chain_rules.entries(text)]
+
+
+def _all_there(stored, data):
+    """True when every sealed entry is in the log, wherever it stands (2026-12-24, 0.5.9)."""
+    from collections import Counter
+    bodies = stored.get("bodies")
+    return isinstance(bodies, list) and bool(bodies) and not Counter(bodies) - Counter(_bodies(data.decode("utf-8", "replace")))
+
+
 def _raw_sha_map(raw_dir):
     """Return dict relative path -> sha256 hex for every file under raw_dir except .keep."""
     raw = {}
@@ -92,6 +104,7 @@ def manifest(project):
         # verify side can tell a log that merely grew from a log whose end was cut away.
         "log_bytes": len(log_data),
         "entries": n,
+        "bodies": _bodies(text),
         "raw": _raw_sha_map(os.path.join(vault, "raw")),
     }
     # 2026-12-04: the seal also records the sha256 of overview.md, so the strict check
@@ -251,7 +264,7 @@ def find_lost(project):
         for commit in found.stdout.split():
             yield subprocess.run(["git", "-C", vault, "show", commit + ":./" + path], capture_output=True, env=env, timeout=10).stdout
 
-    cut = isinstance(size, int) and _sha(now[:size]) != sha
+    cut = isinstance(size, int) and _sha(now[:size]) != sha and not _all_there(stored, now)
     def sealed(rel):
         try:
             with open(os.path.join(vault, "raw", rel), "rb") as handle:
@@ -286,7 +299,7 @@ def reseal_manifest(project, entries_before):
             data = handle.read()
         if entries_before < (stored.get("entries") or 0):
             return
-        stored.update(log_sha256=_sha(data), log_bytes=len(data), entries=entries_before)
+        stored.update(log_sha256=_sha(data), log_bytes=len(data), entries=entries_before, bodies=_bodies(data.decode("utf-8")))
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(stored, handle, ensure_ascii=False, indent=2)
     except (OSError, ValueError, AttributeError):
@@ -414,7 +427,7 @@ def verify_manifest(project):
     amputated = False
     if isinstance(sealed_bytes, int):
         data = log_text.encode("utf-8")
-        if len(data) < sealed_bytes or _sha(data[:sealed_bytes]) != stored.get("log_sha256"):
+        if (len(data) < sealed_bytes or _sha(data[:sealed_bytes]) != stored.get("log_sha256")) and not _all_there(stored, data):
             amputated = True
     elif isinstance(sealed_entries, int) and n_now < sealed_entries:
         amputated = True

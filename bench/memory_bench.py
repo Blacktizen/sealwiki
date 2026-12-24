@@ -5,7 +5,7 @@ Banc mémoire : chaque façon d'oublier une décision ou un changement, rejouée
 usage: python3 bench/memory_bench.py [<sealwiki repo root>] [scenario...]   (exit 0 = all PASS)"""
 import re
 import time
-import glob, json, os, shutil, subprocess, sys, tempfile, time
+import datetime, glob, json, os, shutil, subprocess, sys, tempfile, time
 args = [a for a in sys.argv[1:]]
 root = os.path.abspath(args.pop(0)) if args and os.path.isdir(args[0]) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 want = set(args)
@@ -1352,6 +1352,10 @@ if run("at"):
     log_path = os.path.join(v, "log.md")
     text = open(log_path, encoding="utf-8").read()
     cut = text.find("## [", text.find("## [") + 1)
+    open(log_path, "w", encoding="utf-8").write(text[:cut])
+    c, o = sw("close", "--check", "--project", p)
+    report("at", "(b) the end of the log cut: the copies bring it back", "JOURNAL CUT" not in o and "note two" in open(log_path).read(), o[-300:])
+    shutil.rmtree(os.path.join(ENV["SEALWIKI_HOME"], "notes"))  # ... and with no copy left, it is said
     open(log_path, "w", encoding="utf-8").write(text[:cut])
     c, o = sw("check", "--project", p)
     report("at", "(b) log cut before its last sealed entry: check exits 9 and says JOURNAL AMPUTÉ",
@@ -4484,6 +4488,159 @@ if run("cw"):
     ENV["SEALWIKI_HOME"] = keep_
     os.chmod(ro, 0o700)
     report("cw", "(state folder not writable) the user's file is written all the same", r == "ok", r)
+
+# cx - 0.5.9: what the counter-check of the previous corrections proved (2026-12-24)
+if run("cx"):
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda p_, c_, **e_: subprocess.run(c_, shell=True, cwd=p_, env=dict(genv, **e_), capture_output=True, text=True)
+    sw = lambda *a_: subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py")] + list(a_), env=genv, capture_output=True, text=True)
+    n_ = lambda v_, w_: log_of(v_).count("] " + w_ + "\n")
+
+    def gitproj(name):
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        sh(p_, "git init -q -b main . 2>/dev/null; git config user.name t; git config user.email t@t; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    sys.path.insert(0, BIN)
+    import chain_rules
+    p, v = gitproj("cxfuture")
+    ready("cx1", p, v)
+    sw("close", "--seal", "--project", p)
+    t = log_of(v)
+    ahead = (datetime.datetime.now() + datetime.timedelta(hours=5)).strftime("%Y-%m-%d %H:%M")
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t + "\n" + chain_rules.render(chain_rules.last_hash(t), ahead, "cl\u00f4ture", [("Manifeste", "x" * 64)]))
+    tool("cx1", p, "Write", {"file_path": os.path.join(p, "missed.py"), "content": "x"})
+    c = sw("close", "--check", "--project", p)
+    report("cx", "(a colleague's seal in the future) a missed gesture is still seen", c.returncode == 1 and "missed.py" in c.stdout, c.stdout)
+
+    p, v = gitproj("cxorigin")
+    ready("cx2", p, v)
+    sh(p, "git clone -q --bare . ../cxorigin.git; git remote add origin ../cxorigin.git; git fetch -q; git clone -q ../cxorigin.git ../cxcoll")
+    sh(p + "/../cxcoll", jadd("vault", "COLL", "Decision=c") + " && git commit -qam c && git push -q")
+    sh(p, jadd(v, "MINE", "Decision=m"))
+    sw("close", "--seal", "--project", p)
+    sh(p, "git fetch -q; git reset -q --hard origin/main")
+    stop("cx2", p)
+    c = sw("check", "--project", p)
+    r = sw("repair", "--project", p)
+    report("cx", "(reset on the remote) mine and theirs, once, no false alarm", n_(v, "MINE") == 1 and n_(v, "COLL") == 1 and n_(v, "cl\u00f4ture") <= 1 and c.returncode == 0, c.stdout + r.stdout + log_of(v)[-300:])
+
+    p, v = gitproj("cxstash")
+    ready("cx3", p, v)
+    sh(p, jadd(v, "NOTEA", "Decision=a"))
+    sh(p, "git stash -q")
+    stop("cx3", p)
+    sh(p, "echo b > a.py; git stash -q")
+    stop("cx3", p)
+    r1, r2 = sh(p, "git stash pop"), sh(p, "git stash pop")
+    report("cx", "(two stashes) both come back, the note once", r1.returncode == 0 and r2.returncode == 0 and n_(v, "NOTEA") == 1, r2.stdout + r2.stderr)
+
+    p, v = gitproj("cxsecret")
+    ready("cx4", p, v)
+    for w_ in ("BEFORE", "SECRET", "AFTER"):
+        sh(p, jadd(v, w_, "Decision=d"))
+    t = log_of(v)
+    i, j = t.index("## [", t.index("] BEFORE")), t.index("## [", t.index("] SECRET"))
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t[:i] + t[j:])
+    r = sw("repair", "--project", p)
+    stop("cx4", p)
+    report("cx", "(a secret taken out by hand, then repair) it never comes back", n_(v, "SECRET") == 0 and n_(v, "AFTER") == 1 and r.returncode == 0, r.stdout)
+
+    p, v = gitproj("cxdead")
+    ready("cx5", p, v)
+    sh(p, "git checkout -qb feat")
+    sh(p, jadd(v, "portA", "Decision=port 1", "Sujet=port"))
+    sh(p, "git commit -qam a; git checkout -q main")
+    sh(p, jadd(v, "portB", "Decision=port 2", "Sujet=port"))
+    sh(p, "git commit -qam b; git branch -qD feat")
+    stop("cx5", p)
+    report("cx", "(deleted branch) its old decision does not come back after the new one", n_(v, "portA") == 0 and n_(v, "portB") == 1)
+    sh(p, "git checkout -qb feat2")
+    sh(p, jadd(v, "TAGGED", "Decision=t"))
+    sh(p, "git commit -qam t; git tag keep; git checkout -q main; git branch -qD feat2")
+    stop("cx5", p)
+    report("cx", "(held by a tag) left where it is", n_(v, "TAGGED") == 0)
+    sh(p, jadd(v, "LATE", "Decision=l"))
+    os.rename(p, p + "-new")
+    p, v = p + "-new", p + "-new/vault"
+    sh(p, "git reset -q --hard")
+    start("cx5b", p)
+    stop("cx5b", p)
+    report("cx", "(renamed project, then reset) the note comes back", n_(v, "LATE") == 1)
+
+    twins = []
+    for k_ in ("cxtwin1", "cxtwin2"):  # two memories of the same day, made before 0.5.9: same identity
+        p, v = gitproj(k_)
+        open(os.path.join(v, "log.md"), "w", encoding="utf-8").write("# Log\n\n" + chain_rules.render("0" * 64, "2026-12-01 00:00", "setup", [("Decision", "vault created by vault_new.py")]))
+        sh(p, "git add -A; git commit -qm old")
+        twins.append((p, v))
+    sh(twins[0][0], jadd(twins[0][1], "OTHERS", "Decision=private"))
+    shutil.rmtree(twins[0][0])
+    ready("cx5c", *twins[1])
+    stop("cx5c", twins[1][0])
+    r = sh(twins[1][0], jadd(twins[1][1], "OWN", "Decision=o"))
+    report("cx", "(two old memories of the same day, one deleted) nothing goes from one to the other", n_(twins[1][1], "OTHERS") == 0 and n_(twins[1][1], "OWN") == 1, r.stdout + log_of(twins[1][1]))
+
+    # attach
+    at = lambda p_, to_: sw("attach", "--project", p_, "--to", to_)
+    (a_, va), (b_, vb), (c_, vc) = gitproj("cxaaa"), gitproj("cxbbb"), gitproj("cxccc")
+    for k_, (p, v) in enumerate(((a_, va), (b_, vb), (c_, vc))):
+        ready("cx6%d" % k_, p, v)
+        sh(p, jadd(v, "note-" + os.path.basename(p), "Decision=d"))
+    open(os.path.join(vc, "todo.md"), "a").write("- [ ] OPENTASK\n")
+    os.makedirs(os.path.join(vc, "raw"), exist_ok=True)
+    open(os.path.join(vc, "raw", "r.txt"), "w").write("raw")
+    open(os.path.join(vc, "sources.md"), "a").write("\n- raw/r.txt : source\n")
+    sh(c_, jadd(vc, "pages", "Decision=raw/r.txt, sources.md, todo.md"))
+    sealed_ = sw("close", "--seal", "--project", c_)
+    r = at(c_, va)
+    report("cx", "(attach) the open tasks come along", r.returncode == 0 and "OPENTASK" in open(os.path.join(va, "todo.md")).read(), r.stdout + r.stderr)
+    r = at(a_, os.path.join(c_, "vault"))
+    report("cx", "(attach, crossed) no loop: the project stays its own", not os.path.isfile(os.path.join(a_, ".memoire")) or open(os.path.join(a_, ".memoire")).read().strip() in ("vault", va), r.stdout)
+    r = at(a_, vb)
+    report("cx", "(attach, chain) what was attached before follows", open(os.path.join(c_, ".memoire")).read().strip() == vb and "note-cxccc" in log_of(vb), r.stdout)
+    c = sw("close", "--check", "--project", c_)
+    report("cx", "(attach after a seal with raw files) no false alarm", sealed_.returncode == 0 and "raw" not in c.stdout.lower(), sealed_.stdout + c.stdout)
+    m, _v = gitproj("cxmono")
+    sub_ = os.path.join(m, "pkg")
+    os.makedirs(sub_)
+    subprocess.run([sys.executable, os.path.join(BIN, "vault_new.py"), "--root", sub_, "--name", "pkg"], env=ENV, capture_output=True)
+    sh(m, "git add -A; git commit -qm x")
+    at(sub_, vb)
+    report("cx", "(attach a sub-folder of a repository) git sees nothing to commit", not sh(m, "git status --porcelain").stdout, sh(m, "git status --porcelain").stdout)
+    p, v = gitproj("cxlong")
+    t = log_of(v)
+    prev, more = chain_rules.last_hash(t), []
+    for k_ in range(900):
+        e = chain_rules.render(prev, "2026-12-24 00:00", "old%d" % k_, [("Decision", "z" * 150)])
+        prev = chain_rules.entries(e)[0]["hash"]
+        more.append("\n" + e)
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t + "".join(more))
+    r = at(p, vb)
+    report("cx", "(attach a long past) what is not copied is said", "ATTENTION" in r.stdout and "cxlong" in r.stdout and "old899" in log_of(vb), r.stdout[:300])
+    report("cx", "(attach a long past) the project's own notes are still shown at the start", "note-cxbbb" in start("cx7", b_))
+
+    # answers and characters
+    p, v = gitproj("cxask")
+    ready("cx8", p, v)
+    prompt("cx8", p, "<command-message>plan</command-message>")
+    base = {"session_id": "cx8", "cwd": p, "transcript_path": "", "tool_name": "AskUserQuestion", "tool_use_id": "q", "tool_input": {"questions": []}}
+    fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), p)
+    fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response={"answers": {"Q ?": "ANSWER1"}, "annotations": {"Q ?": {"notes": "NOTE1"}}}), p)
+    fam = "\U0001f468\u200d\U0001f469\u200d\U0001f467 \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+    prompt("cx8", p, "voici " + fam)
+    fire("SessionEnd", {"session_id": "cx8", "cwd": p, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p)
+    report("cx", "(answer with a comment, after a slash command only) both kept", "ANSWER1" in log_of(v) and "NOTE1" in log_of(v), log_of(v)[-300:])
+    report("cx", "(joined emoji, Persian) kept as typed", fam in log_of(v), log_of(v)[-200:])
+
+    # an interrupted call that says "close" is not a window that closes
+    p, v = gitproj("cxterm")
+    ready("cx9", p, v); ready("cx10", p, v)
+    tool("cx9", p, "Write", {"file_path": os.path.join(p, "missed.py"), "content": "x"})
+    fire("PreToolUse", {"session_id": "cx10", "cwd": p, "transcript_path": "", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "z", "tool_input": {"command": "grep close x"}}, p)
+    c = sw("close", "--seal", "--project", p)
+    report("cx", "(closed from the terminal) an interrupted call does not hide a missed gesture", c.returncode != 0 and "missed.py" in c.stdout, c.stdout)
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

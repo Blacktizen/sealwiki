@@ -387,15 +387,21 @@ def _link(folder, shared, vault):
     """Écrit .memoire dans le dossier et le tient hors de git."""
     # le chemin est propre à cette machine : il ne doit jamais partir dans un commit
     exclude = os.path.join(shared, "info", "exclude")
-    text = "/.memoire" if not shared else ""  # no git: nothing to keep out
+    top = os.path.realpath(folder)
+    while not shared and os.path.dirname(top) != top:  # a sub-folder of a repository (2026-12-24, 0.5.9)
+        top = os.path.dirname(top)
+        shared = _git_home(top)
+    line = "/.memoire" if os.path.realpath(folder) == top or not shared else "/" + os.path.relpath(os.path.realpath(folder), top) + "/.memoire"
+    exclude = os.path.join(shared, "info", "exclude")
+    text = line if not shared else ""  # no git: nothing to keep out
     if shared:
         os.makedirs(os.path.dirname(exclude), exist_ok=True)
     if shared and os.path.isfile(exclude):
         with open(exclude, "r", encoding="utf-8") as handle:
             text = handle.read()
-    if "/.memoire" not in text.splitlines():
+    if line not in text.splitlines():
         with open(exclude, "a", encoding="utf-8") as handle:
-            handle.write(("" if not text or text.endswith("\n") else "\n") + "/.memoire\n")
+            handle.write(("" if not text or text.endswith("\n") else "\n") + line + "\n")
     draft = os.path.join(folder, ".sealwiki-memoire-" + str(os.getpid()))
     with open(draft, "w", encoding="utf-8") as handle:
         handle.write(vault + "\n")

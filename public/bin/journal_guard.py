@@ -299,11 +299,12 @@ def write_targets(tool, tool_input, cwd, assigns=None):
         assigns = assignments(command)
     for seg in segments(command):
         if seg[0] in ("cd", "pushd") and len(seg) == 2:
-            here = normal(uq(seg[1]), here)
+            there = resolve(uq(seg[1]), assigns)  # "cd $S/x" (2026-12-24: read as a folder named "$S")
+            here = "" if "$" in there or "`" in there or not (here or there.startswith(("/", "~"))) else normal(there, here)
             continue
         for t in _targets(seg):
             t = resolve(t, assigns)
-            t = "<unknown>" if ("$" in t and not t.startswith(("$HOME/", "${HOME}/"))) or "`" in t else normal(t, here)
+            t = "<unknown>" if ("$" in t and not t.startswith(("$HOME/", "${HOME}/"))) or "`" in t or not (here or t.startswith(("/", "~", "$"))) else normal(t, here)
             if t not in out:
                 out.append(t)
     return out
@@ -341,6 +342,8 @@ def run_autotest():
         ("sed -n with a script writes nothing", W("sed -n 's/x/y/p' f.txt") == []),
         ("cp a b writes b only", W("cp a b") == [os.path.join(d, "b")]),
         ("2>/dev/null is no write", W("ls 2>/dev/null") == []),
+        ("cd to a variable names the target", W("S=/tmp/x; cd $S/y; echo z > f") == [os.path.realpath("/tmp") + "/x/y/f"]),
+        ("cd to an unknown variable leaves it unknown", W("cd $NOPE; echo z > f; echo z > /tmp/g") == ["<unknown>", os.path.realpath("/tmp") + "/g"]),
         ("a variable target is unknown", W('echo x > "$OUT"') == ["<unknown>"]),
         ("S=/tmp/x names the scratch target", W("S=/tmp/x; printf 'y' > $S/f")
          == [os.path.join(os.path.realpath("/tmp/x"), "f")]),

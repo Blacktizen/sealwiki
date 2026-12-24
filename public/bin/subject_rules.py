@@ -85,6 +85,8 @@ def _fixture(tmp, name):
 
 def _autotest():
     """Run the five proofs; print one PASS/FAIL line per proof; return 0 only if all pass."""
+    import tempfile as _temp
+    os.environ.setdefault("SEALWIKI_HOME", os.path.join(_temp.mkdtemp(), "home"))  # never the real one
     tmp = tempfile.mkdtemp()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["PYTHONPYCACHEPREFIX"] = os.path.join(tmp, "pycache")

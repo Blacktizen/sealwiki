@@ -148,16 +148,34 @@ def last_closing_time(log_path: str) -> datetime.datetime | None:
     """Minute de la dernière entrée de clôture scellée (titre de clôture + ligne Manifeste),
     None si le journal n'en contient aucune."""
     when, mine = None, None
+    import chain_rules
     import note_keep
-    known = {b.split("\n", 1)[0] for b in note_keep.instants(os.path.dirname(os.path.abspath(log_path)))}
-    for minute, text in close_check.log_entries(log_path):
+    known, found = note_keep.instants(os.path.dirname(os.path.abspath(log_path))), close_check.log_entries(log_path)
+    bodies = []
+    if known:
+        with open(log_path, "r", encoding="utf-8") as handle:
+            bodies = [e["body"] for e in chain_rules.entries(handle.read())]
+    for rank, (minute, text) in enumerate(found):
         lines = text.split("\n")
         if is_sealed_closing(lines[0], lines[1:]) and not any(l.startswith(PARTIAL_PREFIX) for l in lines[1:]):
             when = minute  # 2026-12-24 (0.5.9): the seal of one session says nothing about the others
-            mine = minute if any(h.endswith("] " + lines[0]) for h in known) else mine
+            if len(bodies) == len(found) and bodies[rank] in known:
+                mine = minute  # sealed on this machine
     if when and when > datetime.datetime.now():
         return mine  # sealed on another clock (a colleague in another time zone): it says nothing about our sessions
     return when
+
+
+CLOSING = re.compile(r"sealwiki\S*\s+close\b|close_cmd\.py|close_scope\.py|seal_cmd\.py|sealwiki__close")
+
+
+def _fresh(ts):
+    """Asked less than ten minutes ago: an interrupted call is not a window that is closing."""
+    try:
+        asked = datetime.datetime.fromisoformat(str(ts))
+        return abs((datetime.datetime.now(asked.tzinfo) - asked).total_seconds()) < 600
+    except ValueError:
+        return False
 
 
 def window_asking(project: str) -> str | None:
@@ -165,7 +183,8 @@ def window_asking(project: str) -> str | None:
     for name in sessions_for_project(project):
         entries = close_check.r1_guard.load_entries(name)
         done = {e.get("id") for e in entries if e.get("event") == "tool_after"}
-        if any(e.get("event") == "tool_before" and e.get("id") not in done and "close" in str(e.get("input")) for e in entries[-20:]):
+        if any(e.get("event") == "tool_before" and e.get("id") not in done and _fresh(e.get("ts"))
+               and CLOSING.search(str(e.get("tool")) + " " + str(e.get("input"))) for e in entries[-20:]):
             return name
     return None
 

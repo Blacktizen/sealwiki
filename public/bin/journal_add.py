@@ -207,6 +207,8 @@ def _parse_args(args):
 
 def _autotest():
     """Run 5 proofs in a tempdir. Print one PASS/FAIL line per proof. Return exit code."""
+    import tempfile as _temp
+    os.environ.setdefault("SEALWIKI_HOME", os.path.join(_temp.mkdtemp(), "home"))  # never the real one
     tmp = tempfile.mkdtemp()
     results = []
     try:

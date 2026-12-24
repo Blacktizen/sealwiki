@@ -488,6 +488,8 @@ def _run_sub(args, stdin_data=None, env=None):
 
 
 def _autotest():
+    import tempfile as _temp
+    os.environ.setdefault("SEALWIKI_HOME", os.path.join(_temp.mkdtemp(), "home"))  # never the real one
     tmp = tempfile.mkdtemp()
     try:
         _autotest_body(tmp)

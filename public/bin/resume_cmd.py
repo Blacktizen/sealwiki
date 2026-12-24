@@ -223,6 +223,9 @@ def _build_resume_lines(vault_dir, entries_count):
                     if entry in asked and len("\n".join(rest)) > 1500:
                         whole = "\n".join(rest)
                         rest = (whole[:300] + "\n[... whole text in log.md ...]\n" + whole[-1200:]).splitlines()
+                    elif len("\n".join(rest)) > 6000:  # a whole past joined by attach must not hide the rest (0.5.9)
+                        whole = "\n".join(rest)
+                        rest = (whole[:2000] + "\n[... whole text in log.md ...]\n" + whole[-3000:]).splitlines()
                     for bline in rest:
                         stripped = bline.rstrip()
                         if stripped:
@@ -380,6 +383,8 @@ def main(argv):
 
 
 def _run_autotest():
+    import tempfile as _temp
+    os.environ.setdefault("SEALWIKI_HOME", os.path.join(_temp.mkdtemp(), "home"))  # never the real one
     bin_dir = os.path.dirname(os.path.abspath(__file__))
     tmp_dir = tempfile.mkdtemp()
     try:
