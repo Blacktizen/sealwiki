@@ -174,12 +174,12 @@ def run_hook(text):
 def welcome(payload, session):
     """The memory of the project folder this command has just made (accueil_guard.after)."""
     home = os.environ.get("SEALWIKI_HOME") or os.path.join(os.path.expanduser("~"), ".sealwiki")
-    if not os.path.exists(os.path.join(home, "accueil", os.path.basename(session) + ".txt")):
+    if not os.path.exists(os.path.join(home, "accueil", os.path.basename(payload.get("tool_use_id") or "") + ".txt")):
         return
     try:
         import accueil_guard
-        out, vault = accueil_guard.after(payload)
-        if vault:
+        out, vaults = accueil_guard.after(payload)
+        for vault in vaults:
             import verrou
             verrou.mark_read(vault, session)
         if out:
@@ -224,6 +224,7 @@ def frame_snapshots(entry, payload):
         import snap_writes
         if entry.get("event") == "tool_before":
             snap_writes.take(cwd, entry.get("id", ""))
+            snap_writes.take_others(cwd, entry.get("id", ""), str((payload.get("tool_input") or {}).get("command") or ""))
         elif entry.get("event") == "tool_after":
             found, framed, gestures = snap_writes.finish_full(cwd, entry.get("id", ""))
             if framed:
@@ -233,6 +234,11 @@ def frame_snapshots(entry, payload):
                 # HEAD and the refs read in the same instantane: a commit, a moved ref or a
                 # tag made by a script shows here and nowhere else (2026-12-08, lot 11)
                 entry["snap_refs"] = gestures
+            paths, refs = snap_writes.finish_others(entry.get("id", ""))
+            if paths or refs:
+                entry["snap_writes"] = entry.get("snap_writes", []) + paths
+                entry["snap_refs"] = entry.get("snap_refs", []) + list(refs)
+                entry["snap_ref_roots"] = refs
     except Exception:
         pass
 

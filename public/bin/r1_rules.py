@@ -833,9 +833,14 @@ def settle_bulk(paths, made, named):
     import entry_scope
     if entry_scope.is_requests_entry(named):
         return paths
-    gone = set()
-    for (_root, folder), files in bulk_folders(made).items():
-        name = os.path.basename(folder)
+    gone, big = set(), bulk_folders(made)
+    for (_root, folder), files in big.items():
+        name, parts, size = os.path.basename(folder), folder.split(os.sep), 1
+        # web/dist and api/dist: "dist/" says neither, the path that tells them apart is asked for
+        while name not in INSTALLED and size < len(parts) and any(
+                f != folder and f.split(os.sep)[-size:] == parts[-size:] for _r, f in big):
+            size += 1
+        name = "/".join(parts[-size:])
         after = r"(?![A-Za-z0-9_/-]|\.\w)|" if name in INSTALLED else ""
         if re.search(r"(?<![A-Za-z0-9_.-])" + re.escape(name) + "(?:" + after + r"/(?![\w.*-]))", named):
             gone.update(files)
@@ -1299,7 +1304,7 @@ def executed_calls(entries):
                     continue
                 seen.add(path)
                 yield entry, "write", path
-            for path in () if snap.get(call_id) and git_brings(command) else snap.get(call_id, ()):
+            for path in _not_brought(snap[call_id]) if snap.get(call_id) and git_brings(command) else snap.get(call_id, ()):
                 if path not in seen:
                     seen.add(path)
                     yield entry, "write", path
@@ -1318,6 +1323,40 @@ def executed_calls(entries):
                 # a Bash call whose command text cannot be read still shows what it changed
                 for path in snap.get(entry.get("id"), ()):
                     yield entry, "write", path
+
+
+def _not_brought(paths):
+    """Of the files seen during a merge, those git does not know: a hook or a program made them, git did not."""
+    out = []
+    for path in paths[:200]:
+        try:
+            known = subprocess.run(["git", "-C", os.path.dirname(path), "ls-files", "--error-unmatch", "--", path], capture_output=True, timeout=5)
+            if known.returncode == 1 and os.path.exists(path):
+                out.append(path)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return out
+
+
+def same_name_elsewhere(before, after, vaults):
+    """Of the paths an entry has just settled, those that belong to another project than the one it was written in,
+    when a file of the same name was settled there: config.json of alpha is not config.json of beta (0.5.9)."""
+    import vault_locate
+    gone = [p for p in before if p not in after]
+    names = [os.path.basename(p) for p in gone]
+    twice = [p for p in gone if names.count(os.path.basename(p)) > 1]
+    if not twice or not vaults:
+        return []
+    mine = {os.path.realpath(v) for v in vaults}
+    home = {p: os.path.realpath(vault_locate.resolve(os.path.dirname(p))[1] or os.sep) for p in twice}
+    return [p for p in twice if home[p] not in mine and home[p] != os.sep
+            and any(os.path.basename(q) == os.path.basename(p) and home[q] in mine for q in twice)]
+
+
+def note_refused(after_response):
+    """True when journal_add answered that it wrote nothing."""
+    text = str(after_response or "")
+    return "APPENDED entry" not in text and bool(re.search(r"\bREFUSED\b|\bREFUS\b", text))
 
 
 def gesture_pieces(command):
@@ -1375,8 +1414,10 @@ DECISION_MARKERS = [
     "c'est act[e\u00e9]",
 ]
 # before the marker, in its sentence: a question, a condition or an explanation asked for, not a decision (0.5.9)
-EMBEDDED = re.compile(r"(?:^|[\s,;:('])(?:si|pourquoi|comment|quand|lorsque|est-ce qu\w*|ce qu\w*|quel\w*|what|why|how|when|whether|"
-                      r"if|did|do|does|which|where|unless|before|avant)(?:[\s,']|$)", re.I)
+# Only the few words just before the marker count: "Before lunch we decided to use Redis" is a decision.
+EMBEDDED = re.compile(r"(?:^|[\s,;:('])(?:(?:si|pourquoi|comment|quand|lorsque|est-ce qu\w*|ce qu\w*|quel\w*|what|why|how|when|whether|"
+                      r"if|which|where|unless|cu[a\u00e1]ndo|c[o\u00f3]mo|qu[e\u00e9]|cu[a\u00e1]l\w*|d[o\u00f3]nde|cuando)(?:[\s,']+[^\s,;:]+){0,3}"
+                      r"|did|do|does|before|avant (?:que |qu')?|no|nunca|a[u\u00fa]n no|antes de que)[\s,']*$", re.I)
 DECISION_RE = re.compile(r"(?<!\w)(?:" + "|".join(DECISION_MARKERS) + r")(?![\w-])", re.IGNORECASE)  # whole words: "son garde-fou" is not "on garde"
 
 # What is cited between angle quotes (chr(171)/chr(187)), straight quotes "...", backticks `...`
@@ -1662,6 +1703,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     # what the snapshots of each finished Bash call saw HEAD and the refs do (lot 11):
     # a script run by its name commits, merges or tags without a git word in the command
     snaprefs = snapshot_refs(entries)
+    ref_roots = {t: root for e in entries if isinstance(e.get("snap_ref_roots"), dict) for t, root in e["snap_ref_roots"].items()}
     framed_refs = {e.get("id"): e["snap_refs"] for e in entries
                    if e.get("event") == "tool_after" and isinstance(e.get("snap_refs"), list)}
     # what the snapshots of each finished Bash call saw on the disk (lot 12): membership in this
@@ -1679,6 +1721,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     pending_since = None  # ts of the first pending gesture
     write_paths = []
     made = set()  # those a command wrote, by its snapshots or its text
+    pending_repo = {}  # pending git text -> the repository it ran in, when the command names one
     pending_extra = {}  # 2026-12-08 lot 10: pending MCP text -> [its full target], the word
     # that names this call alone (query included) when its other words are shared with another call
     for entry, kind, command in log_order_calls(entries):
@@ -1725,6 +1768,9 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                         text = piece
                         break
             pending.append(("git", gesture_full(text), minute))
+            repo = command_repo(command, entry.get("cwd", ""))
+            if repo != os.path.normpath(entry.get("cwd", "") or "."):
+                pending_repo[gesture_full(text)] = repo
             if pending_since is None:
                 pending_since = entry.get("ts")
         if gesture == "" and command not in mcp_texts and not is_close_command(command):
@@ -1735,6 +1781,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
             ref_texts = snaprefs.get(entry.get("id"), ())
             for ref_text in ref_texts:
                 pending.append(("git", ref_text, minute))
+                if ref_roots.get(ref_text):
+                    pending_repo[ref_text] = ref_roots[ref_text]
                 if pending_since is None:
                     pending_since = entry.get("ts")
             if not ref_texts and opaque_call(entry, command, snap,
@@ -1745,7 +1793,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                 pending.append(("git", gesture_full(command), minute))
                 if pending_since is None:
                     pending_since = entry.get("ts")
-        if is_log_call(command):
+        if is_log_call(command) and not note_refused(after_responses.get(entry.get("id"))):
             if pending_since is not None and landed is not None:
                 # 2026-12-11 (lot 54, corrected by lot 54b): a written path OUTSIDE the project
                 # of the journal call's cwd may ALSO be settled in the project of the PATH
@@ -1774,7 +1822,10 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     # lot 54b: the ordinary settle applies to ALL written paths, exactly as
                     # before lot 54 (no regression); the outside judgement below only ADDS a
                     # settlement for an outside path this settle left unsettled
+                    waiting = write_paths
                     write_paths = settle_bulk(entry_scope.settle(write_paths, named), made, named)
+                    twins = same_name_elsewhere(waiting, write_paths, log_vaults(command, entry.get("cwd", "")))
+                    write_paths = [p for p in waiting if p in write_paths or p in twins]
                     # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
                     # pending gestures settles neither of them alone (an entry saying
                     # "auth alpha committed" must not settle the commit auth beta either).
@@ -1825,6 +1876,15 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                         pending_since = pending_since if pending else None
+                away = [item for item in pending if item[0] == "git" and pending_repo.get(item[1])]
+                if away:  # "git -C ../beta commit": the note of that commit is in the memory of beta (2026-12-24, 0.5.9)
+                    import entry_scope
+                    named = entry_named(entry, command)
+                    for item in away:
+                        alt = dict(entry, cwd=pending_repo[item[1]])
+                        if entry_scope.names_gesture(item[1], named) and landed(command, alt, pending_since):
+                            pending.remove(item)
+                    pending_since = pending_since if pending else None
     if named_minutes and pending:
         # 2026-12-09 (0.4.7): an entry naming this session settles every gesture of this
         # session dated at its minute or before -- the renvoi of a whole session.

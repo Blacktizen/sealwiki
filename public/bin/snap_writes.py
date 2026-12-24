@@ -50,6 +50,7 @@ PITFALLS
 """
 
 import os
+import re
 import sys
 import json
 import glob
@@ -404,6 +405,67 @@ def _prune(folder):
                 os.remove(path)
         except OSError:
             pass
+
+
+def others(command, cwd):
+    """Roots of the other projects a command names: "cd ../beta && sh gen.sh" writes in beta, and the snapshots of the
+    project the session is open in saw nothing (2026-12-24, 0.5.9). Three at most, none for a command that only reads."""
+    try:
+        import projets_connus
+        import r1_rules
+        import safe_vars
+        command = safe_vars.resolve(command)
+        if not command or r1_rules.reads_only(command):
+            return []
+        named = [r1_rules.strip_outer_quotes(m.group(1)) for rule in (r1_rules.CD_ARG, r1_rules.GIT_DIR_ARG) for m in rule.finditer(command)]
+        folders = [os.path.join(cwd, os.path.expanduser(n)) for n in named]
+        folders += [p["root"] for p in projets_connus.known()
+                    if re.search(r"(?<![\w.-])" + re.escape(os.path.basename(p["root"])) + r"(?![\w-])", command)]
+        mine, out = os.path.realpath(_project(cwd)[0] or os.sep), []
+        for folder in folders:
+            root = _project(folder)[0] if os.path.isdir(folder) else ""
+            if root and os.path.realpath(root) not in [mine] + out:
+                out.append(os.path.realpath(root))
+        return out[:3]
+    except Exception:
+        return []
+
+
+def _keep_before(root, vault, call_id):
+    files = snapshot(root)
+    if files is None:
+        return False
+    folder = _snap_folder(root)
+    os.makedirs(folder, exist_ok=True)
+    _prune(folder)
+    with open(os.path.join(folder, _snap_name(call_id)), "w", encoding="utf-8") as handle:
+        json.dump({"root": root, "vault": vault, "files": files, "refs": refs_state(root)}, handle, ensure_ascii=True, sort_keys=True)
+    return True
+
+
+def take_others(cwd, call_id, command):
+    """The before snapshots of the other projects the command names; their roots are kept for finish_others()."""
+    kept = [root for root in others(command, cwd) if _keep_before(root, _project(root)[1], call_id)]
+    if kept:
+        os.makedirs(_index_folder(), exist_ok=True)
+        with open(os.path.join(_index_folder(), _safe_name(call_id) + ".others.txt"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(kept))
+
+
+def finish_others(call_id):
+    """(paths written in the other projects, {ref gesture: the project it was made in})."""
+    path = os.path.join(_index_folder(), _safe_name(call_id) + ".others.txt")
+    if not os.path.isfile(path):
+        return [], {}
+    with open(path, "r", encoding="utf-8") as handle:
+        roots = handle.read().split("\n")
+    os.remove(path)
+    paths, refs = [], {}
+    for root in roots:
+        found, _framed, gestures = finish_full(root, call_id)
+        paths += found
+        refs.update({text: root for text in gestures})
+    return paths, refs
 
 
 def take(cwd, call_id):

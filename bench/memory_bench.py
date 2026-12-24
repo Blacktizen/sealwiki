@@ -3878,6 +3878,158 @@ if run("co"):
     x = stop("co7", a)
     report("co", "(Spanish) a decision is heard", blocked(x) and "SQLite" in x, x[:300])
 
+# cp - 0.5.9: fifth round of the Sonnet testers, creation (2026-12-24)
+if run("cp"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    forget = lambda: os.path.exists(known) and os.remove(known)
+    has = lambda d: os.path.isfile(os.path.join(d, "vault", "log.md"))
+    text_of = lambda d: open(os.path.join(d, "vault", "log.md"), encoding="utf-8").read() if has(d) else ""
+    code = os.path.join(HOME, "code")
+    os.makedirs(code)
+    for name in ("app/main.py", "blog/i.html"):
+        forget()
+        start("cp1", code)
+        tool("cp1", code, "Write", {"file_path": os.path.join(code, name), "content": "x"})
+    report("cp", "(empty ~/code, project named app, then blog) one memory each", has(os.path.join(code, "app")) and has(os.path.join(code, "blog")) and not has(code), str(os.listdir(code)))
+
+    a, va = mkproj("cpalpha")
+    b, vb = mkproj("cpbeta")
+    subprocess.run("git add -A; git -c user.name=t -c user.email=t@t commit -qm init", shell=True, cwd=b, env=ENV)
+    for k, command in enumerate(("git -C ../cpbeta -c user.name=t -c user.email=t@t commit --allow-empty -qm 'beta work'", "cd ../cpbeta && git -c user.name=t -c user.email=t@t commit --allow-empty -qm 'beta more'")):
+        sid = "cp2%d" % k
+        ready(sid, a, va)
+        prompt(sid, a, "commite beta")
+        tool(sid, a, "Bash", {"command": command})
+        x = stop(sid, a)
+        tool(sid, a, "Bash", {"command": jadd(vb, "commit", "Decision=git commit " + ("beta work", "beta more")[k])})
+        y = stop(sid, a)
+        report("cp", "(commit in a neighbour, %s) asked for there, settled there" % command.split()[0], blocked(x) and "--vault " + vb in x and "--vault " + va not in x and not blocked(y), x[:500] + y[:300])
+    ready("cp3", a, va)
+    tool("cp3", a, "Bash", {"command": "git -c user.name=t -c user.email=t@t commit --allow-empty -qm 'alpha work'"})
+    tool("cp3", a, "Bash", {"command": jadd(vb, "commit", "Decision=git commit alpha work")})
+    x = stop("cp3", a)
+    report("cp", "(own commit noted in a neighbour) still claimed, here", blocked(x) and "--vault " + va in x, x[:300])
+
+    forget()
+    projects = os.path.join(HOME, "Projects")
+    os.makedirs(projects, exist_ok=True)
+    mine = os.path.join(HOME, "sealwiki-personal", "vault")
+    start("cp4", HOME)
+    prompt("cp4", HOME, "On garde le medecin du lundi.")
+    tool("cp4", HOME, "Write", {"file_path": os.path.join(projects, "site", "i.html"), "content": "x"})
+    x = stop("cp4", HOME)
+    report("cp", "(at home, a personal decision and a project file) each one to its memory", blocked(x) and "--vault " + os.path.join(projects, "site", "vault") in x
+           and "goes to the personal memory: note it with --vault " + mine in x, x[:900])
+    tool("cp4", HOME, "Bash", {"command": jadd(mine, "medecin", "Decision=medecin du lundi")})
+    tool("cp4", HOME, "Bash", {"command": jadd(os.path.join(projects, "site", "vault"), "page", "Decision=i.html")})
+    x = stop("cp4", HOME)
+    report("cp", "(at home) then the turn ends", not blocked(x), x[:300])
+
+    forget()
+    start("cp5", HOME)
+    tool("cp5", HOME, "Bash", {"command": "mkdir front back && echo a > front/a.js && echo b > back/b.py"})
+    report("cp", "(two folders in one command) two memories", has(os.path.join(HOME, "front")) and has(os.path.join(HOME, "back")))
+    forget()
+    base = lambda name: {"session_id": "cp6", "cwd": projects, "transcript_path": "", "tool_name": "Bash", "tool_use_id": "cp6" + name, "tool_input": {"command": "mkdir %s && echo a > %s/a.js" % (name, name)}}
+    start("cp6", projects)
+    for name in ("one", "two"):
+        fire("PreToolUse", dict(base(name), hook_event_name="PreToolUse"), projects)
+    said = ""
+    for name in ("one", "two"):
+        subprocess.run(base(name)["tool_input"]["command"], shell=True, cwd=projects, env=ENV)
+        said += fire("PostToolUse", dict(base(name), hook_event_name="PostToolUse", tool_response={"stdout": "", "exit": 0}), projects)
+    report("cp", "(two sub-agents at once) a memory for the first, the question for the second", has(os.path.join(projects, "one")) and (has(os.path.join(projects, "two")) or "two" in said), said[:500])
+
+    sys.path.insert(0, BIN)
+    import r1_rules
+    no = ["Todavía no hemos decidido nada.", "No sé cuándo lo decidimos.", "Explícame por qué decidimos usar React.", "Tell me what did we decide.", "Dis-moi si on garde l'ancien menu.",
+          "Explain why we decided to use React.", "Attends avant qu'on garde ce menu.", "Tell me when exactly we decided to use React."]
+    yes = ["Before lunch we decided to use Redis.", "I did the tests and we decided to use Vite.", "Decidimos usar SQLite.", "Ya hemos decidido usar SQLite.", "Avant midi, on a décidé de prendre Redis.", "Finalement on garde SQLite."]
+    bad = [t for t in no if r1_rules.said_decision(t)] + [t for t in yes if not r1_rules.said_decision(t)]
+    report("cp", "(decisions) questions and denials are silent, plain decisions are heard", not bad, str(bad))
+
+# cq - 0.5.9: fifth round of the Sonnet testers, closing, two projects in one session (2026-12-24)
+if run("cq"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=genv)
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    a, va = mkproj("cqalpha")
+    b, vb = mkproj("cqbeta")
+    for p in (a, b):
+        open(os.path.join(p, "gen.sh"), "w").write("echo x > made.txt\n")
+        git(p, "add", "-A")
+        git(p, "commit", "-qm", "init")
+    start("cq0", b)
+    files = lambda d: "mkdir -p %s; for i in $(seq 25); do echo x > %s/f$i.js; done; " % (d, d)
+    ready("cq1", a, va)
+    tool("cq1", a, "Bash", {"command": "sh -c '" + files("web/dist") + files("api/dist") + "'"})
+    tool("cq1", a, "Bash", {"command": jadd(va, "web", "Fait=built web/dist/")})
+    x = stop("cq1", a)
+    report("cq", "(web/dist and api/dist) naming one leaves the other", blocked(x) and "api/dist/ (25" in x and "web/dist" not in x, x[:400])
+    tool("cq1", a, "Bash", {"command": jadd(va, "api", "Fait=built api/dist/")})
+    x = stop("cq1", a)
+    report("cq", "(web/dist and api/dist) naming both ends the turn", not blocked(x), x[:300])
+
+    for k, (command, name) in enumerate((("cd ../cqbeta && sh gen.sh", "made.txt"), ("cd ../cqbeta && for i in 1 2; do echo x > g$i.txt; done", "g2.txt"),
+                                         ("python3 -c \"import os; open(os.path.join('..', 'cqbeta', 'calc' + '.txt'), 'w').write('x')\"", "calc.txt"))):
+        sid = "cq2%d" % k
+        ready(sid, a, va)
+        tool(sid, a, "Bash", {"command": command})
+        x = stop(sid, a)
+        tool(sid, a, "Bash", {"command": jadd(vb, "gen %d" % k, "Fait=made.txt g1.txt g2.txt calc.txt")})
+        y = stop(sid, a)
+        report("cq", "(script in another project, %d) claimed for that project, settled there" % k, blocked(x) and name in x and "cqbeta/vault" in x and "cqalpha/vault" not in x and not blocked(y), x[:500] + y[:300])
+    ready("cq2r", a, va)
+    tool("cq2r", a, "Bash", {"command": "cat ../cqbeta/gen.sh"})
+    x = stop("cq2r", a)
+    report("cq", "(another project only read) nothing is claimed", not blocked(x), x[:300])
+
+    ready("cq3", a, va)
+    for p in (a, b):
+        tool("cq3", a, "Write", {"file_path": os.path.join(p, "config.json"), "content": "x"})
+    tool("cq3", a, "Bash", {"command": jadd(va, "config", "Fait=config.json")})
+    x = stop("cq3", a)
+    report("cq", "(config.json in two projects) noted in one, still claimed for the other", blocked(x) and "config.json" in x and "cqbeta/vault" in x, x[:400])
+    tool("cq3", a, "Bash", {"command": jadd(vb, "config", "Fait=config.json")})
+    x = stop("cq3", a)
+    report("cq", "(config.json in two projects) noted in both, the turn ends", not blocked(x), x[:300])
+
+    ready("cq4", a, va)
+    prompt("cq4", a, "fais les deux")
+    tool("cq4", a, "Write", {"file_path": os.path.join(a, "own1.txt"), "content": "x"})
+    tool("cq4", a, "Bash", {"command": "echo x > ../cqbeta/beta1.txt"})
+    tool("cq4", a, "Bash", {"command": jadd(va, "other", "Fait=something")})
+    x = stop("cq4", a)
+    report("cq", "(automatic note) one per project, never mixed", not blocked(x) and "own1.txt" in log_of(va) and "beta1.txt" not in log_of(va) and "beta1.txt" in log_of(vb) and "own1.txt" not in log_of(vb),
+           x[:300] + log_of(va)[-300:] + log_of(vb)[-300:])
+
+    git(a, "add", "-A")
+    git(a, "commit", "-qm", "all")
+    main_ = git(a, "branch", "--show-current").stdout.strip()
+    git(a, "checkout", "-qb", "side")
+    open(os.path.join(a, "side.py"), "w").write("x")
+    git(a, "add", "side.py")
+    git(a, "commit", "-qm", "side")
+    git(a, "checkout", "-q", main_)
+    hook_ = os.path.join(a, ".sealwiki", "hooks", "post-merge")
+    open(hook_, "w").write("#!/bin/sh\necho x > hookfile.txt\n")
+    os.chmod(hook_, 0o755)
+    ready("cq5", a, va)
+    tool("cq5", a, "Bash", {"command": "git -c user.name=t -c user.email=t@t merge --no-ff side -m merged"})
+    tool("cq5", a, "Bash", {"command": jadd(va, "merge", "Fait=git merge side, merged")})
+    x = stop("cq5", a)
+    report("cq", "(merge) the file a hook made is claimed, the merged ones are not", blocked(x) and "hookfile.txt" in x and "side.py" not in x, x[:400])
+    tool("cq5", a, "Bash", {"command": jadd(va, "hook", "Fait=hookfile.txt")})
+
+    ready("cq6", a, va)
+    tool("cq6", a, "Bash", {"command": jadd(va, "wip", "Fait=start")})
+    tool("cq6", a, "Write", {"file_path": os.path.join(a, "late.txt"), "content": "x"})
+    tool("cq6", a, "Bash", {"command": jadd(va, "wip", "Fait=late.txt", when="2020-01-01 00:00")})
+    x = stop("cq6", a)
+    report("cq", "(a note that was refused) settles nothing", blocked(x) and "late.txt" in x, x[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

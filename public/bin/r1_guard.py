@@ -270,30 +270,56 @@ def exempt(command, entry):
         return False
 
 
-def memory_of(missing, folder, entries):
-    """(memory the note belongs to, files of another project as {memory: names}). One project, its own memory: files
-    written in beta from a session open in alpha are noted in beta; what is said outside any project is personal
+def placed(missing, folder, entries):
+    """[(vault, kind, text)] for each file, commit and decision still to note: one project, its own memory. A file or a
+    commit made in beta from a session open in alpha belongs to beta; what is said outside any project is personal
     (2026-12-24, 0.5.9)."""
     import vault_locate
     here = vault_locate.resolve(folder)[1] if folder else ""
-    names = {n for m in missing if str(m).startswith("write: ") for n in str(m)[len("write: "):].split(", ")}
+    written, git, out = {}, {}, []
+    paths = r1_rules.executed_writes(entries)
+    for path in paths:
+        written.setdefault(r1_rules.write_display(path), []).append(path)
+    for entry, command in r1_rules.executed_commands(entries):
+        if r1_rules.gesture_in(command):
+            git[r1_rules.gesture_full(command)] = r1_rules.command_repo(command, entry.get("cwd", ""))
+    for entry in entries:
+        if isinstance(entry.get("snap_ref_roots"), dict):
+            git.update(entry["snap_ref_roots"])
+    for item in map(str, missing):
+        if item.startswith("write: "):
+            for name in item[len("write: "):].split(", "):
+                held = written.get(name)
+                if not held:  # "web/dist/ (25 files: name the folder)"
+                    held = [p for p in paths if "/" + name.split(" (")[0] in p][:1] or [""]
+                for path in held:
+                    out.append((vault_locate.resolve(os.path.dirname(path))[1] or here, "write", name))
+        elif item.startswith("decision said: "):
+            vault = here
+            if not here:
+                import personal
+                vault = "" if personal.temporary(folder or os.sep) else personal.ensure()
+            out.append((vault, "decision" if here else "personal", item))
+        else:
+            out.append((vault_locate.resolve(git[item])[1] or here if item in git else here, "git", item))
+    return list(dict.fromkeys(out))
+
+
+LABELS = {"git": "the git command", "decision": "the decision", "personal": "what was decided outside any project"}
+
+
+def memory_of(missing, folder, entries):
+    """(memory the note belongs to, what belongs to other memories as {memory: names})."""
+    import vault_locate
+    here = vault_locate.resolve(folder)[1] if folder else ""
     places = {}
-    for path in r1_rules.executed_writes(entries):
-        if r1_rules.write_display(path) in names:
-            vault = vault_locate.resolve(os.path.dirname(path))[1]
-            if vault and os.path.basename(path) not in places.setdefault(vault, []):
-                places[vault].append(os.path.basename(path))
-    only_writes = all(str(m).startswith("write: ") for m in missing)
-    if len(places) == 1 and only_writes:
-        return next(iter(places)), {}
-    if here:
-        return here, {v: n for v, n in places.items() if v != here}
-    if places:
-        return next(iter(places)), {v: n for v, n in list(places.items())[1:]}
-    import personal
-    if folder and all(str(m).startswith("decision said: ") for m in missing) and not personal.temporary(folder):
-        return personal.ensure(), {}
-    return "", {}
+    for vault, kind, text in placed(missing, folder, entries):
+        label = LABELS.get(kind, text)
+        if label not in places.setdefault(vault, []):
+            places[vault].append(label)
+    projects = [v for v, n in places.items() if n != [LABELS["personal"]]]
+    main = here if here in places else (projects or list(places) or [""])[0]
+    return main, {v: n for v, n in places.items() if v and v != main}
 
 
 def reason(missing, folder="", entries=()):
@@ -306,7 +332,7 @@ def reason(missing, folder="", entries=()):
     except Exception:
         vault, others = "", {}
     vault = vault or (written_vaults(entries) or [""])[-1]
-    elsewhere = "".join(" " + ", ".join(names) + " belongs to another project: note it with --vault " + place + "." for place, names in others.items())
+    elsewhere = "".join(" " + ", ".join(names) + (" goes to the personal memory" if names == ["what was decided outside any project"] else " belongs to another project") + ": note it with --vault " + place + "." for place, names in others.items())
     # 2026-12-11 (lot 46): under claude -p only the LAST message reaches the user, so the answer must be
     # given again. 2026-12-16 (lot 58): in an attended session (the app, the terminal) every message is
     # on screen, and repeating the answer showed it twice. Claude Code says which: 1 attended, 0 not.
@@ -510,27 +536,32 @@ def auto_entry(session, payload, entries, missing):
         return False
     if not any((i > last_index or entry is last_entry) and entry_landed(command, entry, since) for i, entry, command in log_calls):
         return False  # no entry added after the last gesture of the turn
-    vault = auto_vault(payload, [entry for _i, entry in gestures], entries[start:])
-    if not vault:
+    fallback = auto_vault(payload, [entry for _i, entry in gestures], entries[start:])
+    groups = {}  # one entry per project: what was written in beta never goes to the memory of alpha
+    for vault, kind, text in placed(missing, payload.get("cwd") or "", entries):
+        group = groups.setdefault(vault or fallback, {"write": [], "git": []})
+        group["write" if kind == "write" else "git"].append(text)
+    if not groups or not all(groups):
         return False
     import journal_add
     now = datetime.datetime.now().astimezone()
     when = now.replace(tzinfo=None).isoformat(timespec="minutes").replace("T", " ")
-    values = "; ".join(str(text) for text in missing)
-    code, message = journal_add.append_locked(vault, when, AUTO_TITLE, [("Gestes", values)])
-    if code != 0:
-        return False  # the entry did not land: the turn blocks as before
-    command = shlex.join([
-        "python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py"),
-        "--vault", vault, "--title", AUTO_TITLE, "--field", "Gestes=" + values])
-    ident = "r1-auto-" + now.strftime("%H%M%S")
-    line = before(ident, command, payload.get("cwd") or "")
-    line["session"] = session
-    line["auto_entry"] = True  # the entry the guard wrote itself: never a decision settled by it
-    line["entry_title"] = AUTO_TITLE
-    line["entry_fields"] = [["Gestes", values]]
-    session_log.append(session, line)
-    session_log.append(session, after(ident, message))
+    for number, (vault, group) in enumerate(groups.items()):
+        values = "; ".join((["write: " + ", ".join(group["write"])] if group["write"] else []) + group["git"])
+        code, message = journal_add.append_locked(vault, when, AUTO_TITLE, [("Gestes", values)])
+        if code != 0:
+            return False  # the entry did not land: the turn blocks as before
+        command = shlex.join([
+            "python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py"),
+            "--vault", vault, "--title", AUTO_TITLE, "--field", "Gestes=" + values])
+        ident = "r1-auto-" + now.strftime("%H%M%S") + ("-" + str(number) if number else "")
+        line = before(ident, command, payload.get("cwd") or "")
+        line["session"] = session
+        line["auto_entry"] = True  # the entry the guard wrote itself: never a decision settled by it
+        line["entry_title"] = AUTO_TITLE
+        line["entry_fields"] = [["Gestes", values]]
+        session_log.append(session, line)
+        session_log.append(session, after(ident, message))
     return True
 
 

@@ -92,7 +92,7 @@ def is_shelf(folder):
         inside = [n for n in os.listdir(folder) if not n.startswith(".")]
     except OSError:
         inside = []
-    git = lambda n: os.path.exists(os.path.join(folder, n, ".git"))  # a repository named app or docs is a project
+    git = lambda n: any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault"))  # a repository named app is a project
     if any(os.path.isfile(os.path.join(folder, n)) or n.lower() in INNER and not git(n) for n in inside):
         return False
     held = sum(1 for n in inside if any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault")))
@@ -100,8 +100,13 @@ def is_shelf(folder):
 
 
 def under_shelf(shelf, tool, tool_input, cwd):
+    return next(iter(all_under_shelf(shelf, tool, tool_input, cwd)), "")
+
+
+def all_under_shelf(shelf, tool, tool_input, cwd):
     """The project of a shelf that a call writes in: the git repository, else the first folder that is not a shelf
-    itself (~/Documents/GitHub/site is site, 2026-12-24). "" for a file of the shelf."""
+    itself (~/Documents/GitHub/site is site, 2026-12-24). None for a file of the shelf. One per project written in."""
+    out = []
     import journal_guard
     for target in journal_guard.write_targets(tool, tool_input, cwd) if isinstance(tool_input, dict) else ():
         if target != "<unknown>" and _inside(target, shelf):
@@ -109,18 +114,20 @@ def under_shelf(shelf, tool, tool_input, cwd):
             path = [os.path.join(shelf, *rel[:k]) for k in range(1, len(rel))]
             if not path or not _may_hold(shelf, rel[0]):
                 continue
-            for folder in path:
-                if os.path.exists(os.path.join(folder, ".git")):
-                    return folder
-            for k, folder in enumerate(path):
+            found = next((f for f in path if os.path.exists(os.path.join(f, ".git"))), "")
+            for k, folder in enumerate(path if not found else ()):
                 if k + 1 == len(path) or not is_shelf(folder) or not _may_hold(folder, rel[k + 1]):
-                    return "" if always_shelf(folder) else folder
-    return ""
+                    found = "" if always_shelf(folder) else folder
+                    break
+            if found and found not in out:
+                out.append(found)
+    return out
 
 
 def _may_hold(shelf, name):
     """A folder named app or test is a project under ~/Projects or with its own git, a part of one anywhere else."""
-    return always_shelf(shelf) or name.lower() not in INNER or os.path.exists(os.path.join(shelf, name, ".git"))
+    return (always_shelf(shelf) or name.lower() not in INNER or os.path.exists(os.path.join(shelf, name, ".git"))
+            or name.lower() in ("app", "test", "data", "scripts") and is_shelf(shelf))
 
 
 def projects_in(shelf, depth=2):
@@ -215,11 +222,16 @@ def aimed_folder(target, since):
 
 
 def from_home(payload):
+    return next(iter(all_from_home(payload)), "")
+
+
+def all_from_home(payload):
     """Session ouverte dans le dossier personnel ou à la racine du disque : le dossier sans mémoire que l'appel vise."""
     import journal_guard
     cwd, tool_input = payload.get("cwd") or "", payload.get("tool_input") or {}
+    out = []
     if not cwd or not _is_home(cwd) or not isinstance(tool_input, dict):
-        return ""
+        return out
     since = None
     for target in journal_guard.write_targets(payload.get("tool_name") or "", tool_input, cwd):
         if target == "<unknown>":
@@ -227,9 +239,9 @@ def from_home(payload):
         if since is None:
             since = _started(payload.get("session_id") or "", any_event=True)
         folder = aimed_folder(target, since)
-        if folder and not vault_locate.resolve(folder)[0] and not refused_memory(folder):
-            return folder
-    return ""
+        if folder and folder not in out and not vault_locate.resolve(folder)[0] and not refused_memory(folder):
+            out.append(folder)
+    return out
 
 
 def _deferred(session):
@@ -237,36 +249,45 @@ def _deferred(session):
     return os.path.join(home, "accueil", os.path.basename(session) + ".txt")
 
 
-def _defer(session, folder):
+def _defer(session, folders):
     try:
         os.makedirs(os.path.dirname(_deferred(session)), exist_ok=True)
         with open(_deferred(session), "w", encoding="utf-8") as handle:
-            handle.write(folder)
+            handle.write("\n".join(folders))
     except OSError:
         pass
 
 
 def after(payload):
-    """The end of a command that made a project folder: its memory now. (hook output, vault created)."""
-    path = _deferred(payload.get("session_id") or "")
+    """The end of a command that made project folders: their memory now. (hook output, vaults created)."""
+    path = _deferred(payload.get("tool_use_id") or "")
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            folder = handle.read()
+            folders = handle.read().split("\n")
         os.remove(path)
     except OSError:
-        return "", ""
+        return "", []
+    projects, texts, vaults = attachable(), [], []
+    for folder in folders:
+        text, vault = _after_one(folder, projects, payload.get("session_id") or "")
+        texts += [text] if text else []
+        vaults += [vault] if vault else []
+    if not texts:
+        return "", vaults
+    return json.dumps({"hookSpecificOutput": {"hookEventName": payload.get("hook_event_name") or "PostToolUse",
+                                              "additionalContext": "\n".join(texts)}}, ensure_ascii=False), vaults
+
+
+def _after_one(folder, projects, session):
     if not os.path.isdir(folder) or vault_locate.resolve(folder)[0] or refused_memory(folder):
         return "", ""
-    say = lambda text: json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}, ensure_ascii=False)
-    projects = attachable()
     joined = attach_same_repo(folder, projects)
     if joined:
-        return say(attached_text(folder, joined)), ""
+        return attached_text(folder, joined), ""
     if projects:
-        return say(question(folder, projects, session_vault(payload.get("session_id") or ""))
-                   .replace("écriture refusée, le dossier", "la commande est passée, mais le dossier")), ""
+        return question(folder, projects, session_vault(session)).replace("écriture refusée, le dossier", "la commande est passée, mais le dossier"), ""
     vault = create(folder)
-    return (say(created_text(vault)), vault) if vault else ("", "")
+    return (created_text(vault), vault) if vault else ("", "")
 
 
 def vault_asked(command):
@@ -435,7 +456,8 @@ def pre(payload):
         if asked and os.path.isabs(asked) and not os.path.exists(asked):
             return "", asked  # la page que cet appel va créer n'a rien à relire
     folder = folder or from_home(payload)
-    if folder and is_shelf(folder):
+    shelf = folder if folder and is_shelf(folder) else ""
+    if shelf:
         folder = under_shelf(folder, tool, tool_input, cwd) or ("" if always_shelf(folder) else folder)
         if not folder or vault_locate.resolve(folder)[0] or refused_memory(folder):
             return "", ""
@@ -444,7 +466,8 @@ def pre(payload):
     if tool == "Bash" and not os.path.exists(folder):
         # "mkdir site && ..." or "git clone URL site" makes the folder itself: a memory put there first made the
         # command fail (2026-12-24, 0.5.9). It is given right after the call, by after().
-        _defer(payload.get("session_id") or "", folder)
+        found = all_from_home(payload) or all_under_shelf(shelf or folder, tool, tool_input, cwd)
+        _defer(payload.get("tool_use_id") or "", [f for f in found if not os.path.exists(f)] or [folder])
         return "", ""
     lost = broken_link(folder)
     if lost:
