@@ -24,6 +24,8 @@
 - Decisions: more ways to say them are read, and a question without its mark never blocks.
 - A note really written counts, however its command is spelled: a quoted variable, a shell function, a loop, a script. The log itself is read.
 - Projects kept in a folder of projects inside another (`~/Documents/GitHub/site`), or named `app` or `test`, get their own memory. Noting a file from such a folder settles it.
+- Dozens of files made in one folder (`node_modules/`, `venv/`) are noted by the name of the folder. Files brought by a merge or a pull are not claimed again.
+- `repair` brings a changed `raw/` file back as it was sealed and keeps your version aside.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

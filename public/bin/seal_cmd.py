@@ -245,7 +245,14 @@ def find_lost(project):
             yield subprocess.run(["git", "-C", vault, "show", commit + ":./" + path], capture_output=True, env=env, timeout=10).stdout
 
     cut = isinstance(size, int) and _sha(now[:size]) != sha
-    gone = [rel for rel in raw if not os.path.isfile(os.path.join(vault, "raw", rel))]
+    def sealed(rel):
+        try:
+            with open(os.path.join(vault, "raw", rel), "rb") as handle:
+                return _sha(handle.read()) == raw[rel]
+        except OSError:
+            return False
+
+    gone = [rel for rel in raw if not sealed(rel) and not _raw_kept_in_git(vault, rel, raw[rel])]
     if not cut and not gone:
         return None
     text, files = None, {}

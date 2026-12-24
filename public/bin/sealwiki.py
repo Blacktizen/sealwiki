@@ -564,7 +564,12 @@ def _repair(project):
                 return 0
             back, files, missing = lost
             for rel, data in files.items():
-                os.makedirs(os.path.dirname(os.path.join(vault, "raw", rel)), exist_ok=True)
+                place = os.path.join(vault, "raw", rel)
+                os.makedirs(os.path.dirname(place), exist_ok=True)
+                if os.path.isfile(place):  # changed since the seal: the new version is kept aside, never lost
+                    aside = os.path.join(root, ".sealwiki", "raw-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + os.path.basename(rel))
+                    os.replace(place, aside)
+                    print("CHANGED SINCE THE SEAL, your version is kept in " + aside)
                 with open(os.path.join(vault, "raw", rel), "wb") as handle:
                     handle.write(data)
                 print("BROUGHT BACK from git: raw/" + rel)

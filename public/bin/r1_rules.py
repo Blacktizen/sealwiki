@@ -28,7 +28,7 @@ GESTURES = [
 LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*|\bdo\s+)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|\S+)\s+)*(?:\S*/)?python3?(?:\s+-\S+)*\s+\S*(?:journal_add|journal-ajout)\.py(?:\s|$)")
 # 2026-12-24: one shell word, quoted parts included. A folder with a space ('/x/summer fair/vault') was cut
 # at the space: no entry of that project ever settled anything, and the assistant wrote it again and again.
-VAULT_ARG = re.compile(r"""--vault(?:\s+|=)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+)""")
+VAULT_ARG = re.compile(r"""--vault(?:(?:\s|\\\n)+|=)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+)""")
 QUOTED_ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=("[^"`]*"|'[^']*')(?=\s|;|&|\||$)""")
 TILDE_ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=((?:~|\$HOME|\$\{HOME\})/[^\s;&|"'$`\\]*)(?=\s|;|&|\||$)""")
 VAR_USE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
@@ -38,7 +38,7 @@ GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
 
 APPENDED = re.compile(r"APPENDED entry \d+ to ([^\s\\\"]+)")
 
-TITLE_ARG = re.compile(r"--(?:title|titre)(?:\s+|=)")
+TITLE_ARG = re.compile(r"--(?:title|titre)(?:(?:\s|\\\n)+|=)")
 
 
 def project_root(folder):
@@ -338,7 +338,7 @@ def title_of(command):
     return shell_word(command, match.end())[0] if match else ""
 
 
-FIELD_ARG = re.compile(r"--(?:field|champ)(?:\s+|=)")
+FIELD_ARG = re.compile(r"--(?:field|champ)(?:(?:\s|\\\n)+|=)")
 
 
 def entry_text(command):
@@ -804,6 +804,50 @@ def write_display(path):
     return name
 
 
+BULK = 20  # as many files left under one folder are one gesture: node_modules, venv, a generated site
+
+
+def bulk_folders(paths):
+    """{folder: files under it} for the highest folders of their project that hold at least BULK of these paths."""
+    import vault_locate
+    held, roots = {}, {}
+    for path in paths:
+        folder = os.path.dirname(path)
+        if folder not in roots:
+            roots[folder] = os.path.realpath(vault_locate.resolve(folder)[0] or os.sep)
+        root, real, chain = roots[folder], os.path.realpath(folder), []
+        while root != os.sep and real != root and real.startswith(root + os.sep):
+            chain.append(real)
+            real = os.path.dirname(real)
+        for level in chain:
+            held.setdefault(level, []).append(path)
+    big = {f: p for f, p in held.items() if len(p) >= BULK}
+    return {f: p for f, p in big.items() if os.path.dirname(f) not in big}
+
+
+def settle_bulk(paths, named):
+    """Files made by the dozen in one folder are settled by the name of that folder (2026-12-24, 0.5.9: sixty files
+    in venv/ had to be named one by one, and the project could not be closed)."""
+    if len(paths) < BULK or not isinstance(named, str):
+        return paths
+    import entry_scope
+    if entry_scope.is_requests_entry(named):
+        return paths
+    gone = set()
+    for folder, files in bulk_folders(paths).items():
+        if re.search(r"(?<![A-Za-z0-9_.-])" + re.escape(os.path.basename(folder)) + r"(?![A-Za-z0-9_-]|\.\w)", named):
+            gone.update(files)
+    return [p for p in paths if p not in gone]
+
+
+def bulk_names(paths):
+    """The names a blocking message shows: a folder that holds dozens of the files is shown once."""
+    folders = bulk_folders(paths) if len(paths) >= BULK else {}
+    hidden = {p for files in folders.values() for p in files}
+    return ([os.path.basename(f) + "/ (" + str(len(files)) + " files: name the folder)" for f, files in folders.items()]
+            + list(dict.fromkeys(write_display(p) for p in paths if p not in hidden)))
+
+
 # 2026-12-11 (lot 49): the line Claude Code writes at the end of a background task's output file.
 BACKGROUND_EXIT_MARK = "[exited with code "
 
@@ -1178,7 +1222,19 @@ def opaque_call(entry, command, snap, bg_launch=False):
     return True
 
 
-ONLY_STASH = re.compile(r"\s*(?:cd\s+(?:\"[^\"]*\"|'[^']*'|[^\s;&|]+)\s*&&\s*)?git(?:\s+-C\s+\S+)?\s+stash\b[^;&|\n]*$")
+ONLY_STASH = re.compile(r"\s*(?:cd\s+(?:\"[^\"]*\"|'[^']*'|[^\s;&|]+)\s*&&\s*)?git" + GIT_GLOBAL + r"\s+stash\b(?:[^;&|\n>]|\d?>\s*/dev/null|\d?>&\d)*$")
+GIT_BRINGS = re.compile(r"\s*git" + GIT_GLOBAL + r"\s+(?:merge|pull|rebase|cherry-pick|revert)\b[^>]*$")
+
+
+def git_brings(command):
+    """True when a command only merges, pulls or replays commits (and reads): the files it puts on disk were noted
+    where they were written, the merge is the only thing to note (2026-12-24, 0.5.9)."""
+    import shell_split
+    try:
+        pieces = [re.sub(r"\d?>\s*/dev/null|\d?>&\d", "", p) for p in shell_split.split_segments(command)]
+    except Exception:
+        return False
+    return any(GIT_BRINGS.match(p) for p in pieces) and all(GIT_BRINGS.match(p) or reads_only(p) for p in pieces if p.strip())
 
 
 def executed_calls(entries):
@@ -1212,7 +1268,7 @@ def executed_calls(entries):
                     continue
                 seen.add(path)
                 yield entry, "write", path
-            for path in snap.get(call_id, ()):
+            for path in () if snap.get(call_id) and git_brings(command) else snap.get(call_id, ()):
                 if path not in seen:
                     seen.add(path)
                     yield entry, "write", path
@@ -1680,7 +1736,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     # lot 54b: the ordinary settle applies to ALL written paths, exactly as
                     # before lot 54 (no regression); the outside judgement below only ADDS a
                     # settlement for an outside path this settle left unsettled
-                    write_paths = entry_scope.settle(write_paths, named)
+                    write_paths = settle_bulk(entry_scope.settle(write_paths, named), named)
                     # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
                     # pending gestures settles neither of them alone (an entry saying
                     # "auth alpha committed" must not settle the commit auth beta either).
@@ -1741,7 +1797,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     for kind, text, _minute in pending:
         if kind == "write":
             if write_paths and not write_line_done:
-                names = list(dict.fromkeys(write_display(p) for p in write_paths))
+                names = bulk_names(write_paths)
                 result.append("write: " + ", ".join(names))
                 write_line_done = True
         elif kind == "said":

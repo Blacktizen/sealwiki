@@ -26,7 +26,7 @@ def _other_branches(log_file, title):
     import subprocess
     try:
         with open(log_file, "r", encoding="utf-8") as handle:
-            if title and title in handle.read():
+            if title and any(r1_rules.title_fits(title, h) for h in re.findall(r"^## \[[^\]]*\] (.+)$", handle.read(), re.M)):
                 return []
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         base = ["git", "-C", os.path.dirname(log_file)]
@@ -392,6 +392,7 @@ def turn_calls(entries, start):
     import call_outcome
     done = call_outcome.finished_ids(entries)
     gestures, log_calls = [], []
+    wrote = {id(e) for e, kind, _path in r1_rules.executed_calls(entries[max(start, 0):]) if kind == "write"}
     for i in range(max(start, 0), len(entries)):
         entry = entries[i]
         if entry.get("event") != "tool_before" or entry.get("id") not in done:
@@ -420,6 +421,8 @@ def turn_calls(entries, start):
             continue
         if r1_rules.is_log_call(command):
             log_calls.append((i, entry, command))
+            if id(entry) in wrote:  # written and noted in one command, like in two (2026-12-24, 0.5.9)
+                gestures.append((i, entry))
         elif r1_rules.is_close_command(command):
             continue
         elif r1_rules.gesture_in(command) or not r1_rules.reads_only(command):
@@ -482,7 +485,7 @@ def auto_entry(session, payload, entries, missing):
     since = last_entry.get("ts")
     if not isinstance(since, str) or not since:
         return False
-    if not any(i > last_index and entry_landed(command, entry, since) for i, entry, command in log_calls):
+    if not any((i > last_index or entry is last_entry) and entry_landed(command, entry, since) for i, entry, command in log_calls):
         return False  # no entry added after the last gesture of the turn
     vault = auto_vault(payload, [entry for _i, entry in gestures], entries[start:])
     if not vault:
