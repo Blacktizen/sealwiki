@@ -8,6 +8,7 @@
 - Same thing when Claude is opened in the home folder and the project is created elsewhere.
 - A new memory is known at once, so a second project opened the same day gets the question too.
 - A project folder with a space in its name works: its entries were never recognised, and the same ones were asked for again and again. Same fix for a vault path held in a quoted variable.
+- “Seal, then commit” in one command works: the seal no longer refuses itself because of the commit still to come.
 - A commit of the memory alone is no longer asked for when a code commit follows within two minutes.
 - The first entry of a brand-new memory is no longer refused, and its exact command is given.
 - No memory wanted in a folder: write the single word `none` in its `.memoire` file.

@@ -1298,6 +1298,64 @@ def _event_minute(ts):
         return None
 
 
+CLOSE_REFUSED = re.compile("SCEAU REFUS|SEAL REFUSED|CLÔTURE INCOMPL|CLOSE INCOMPLETE")
+
+
+def _around_close(command):
+    """(text up to the close call, gesture pieces after it, True when only && leads to the last of them), or None."""
+    if not is_close_command(command, 0):
+        return None
+    import safe_vars
+    import shell_split
+    raw = shell_split.split_segments(command)
+    seen = shell_split.split_segments(safe_vars.resolve_scripts(safe_vars.resolve(command)))
+    if len(raw) != len(seen):
+        return None
+    last = max((i for i, piece in enumerate(seen) if _close_segment(piece)), default=None)
+    if last is None:
+        return None
+    after = [piece for piece in raw[last + 1:] if gesture_in(piece)]
+    start = command.find(raw[last])
+    if not after or start < 0 or any(is_log_call(piece) for piece in raw[last + 1:]):
+        return None
+    end = start + len(raw[last])
+    stop = command.find(after[-1], end)
+    between = shell_quotes.mask_quotes(command[end:stop]) if stop >= 0 else ";"
+    straight = not re.search(r"[;|\n]", between) and between.lstrip().startswith("&&")
+    return command[:end], after, straight
+
+
+def without_unrun(entry, command, returned, refs):
+    """The command without the gestures chained after a close that have not happened (2026-12-24).
+
+    "close --seal && git add vault && git commit": while the seal runs, that commit is still to come, yet it
+    was asked for, so the seal refused itself; and once refused, the commit that never ran stayed asked for.
+    Two cases only: the call is running now (not returned, less than 10 minutes old); or it returned, its
+    snapshots saw no commit in this project, and nothing but that commit, or what && chains to it, follows."""
+    try:
+        parts = _around_close(command)
+        if parts is None:
+            return command
+        head, after, only_and = parts
+        call_id = entry.get("id")
+        if call_id not in returned:
+            begun = datetime.datetime.fromisoformat(entry["ts"]).timestamp()
+            return head if 0 <= datetime.datetime.now().timestamp() - begun < 600 else command
+        if only_and and CLOSE_REFUSED.search(str(returned[call_id])):
+            return head  # the close failed: nothing && chains to it ran, snapshots or not
+        if call_id not in refs or refs[call_id]:
+            return command
+        cwd = entry.get("cwd", "")
+        root = os.path.realpath(project_root(cwd) or os.sep)
+        repo = os.path.realpath(command_repo(command, cwd))
+        if root == os.sep or not (repo == root or repo.startswith(root + os.sep)):
+            return command
+        commits = [bool(re.match(r"\s*git\b.*\bcommit\b", effective_command(piece), re.S)) for piece in after]
+        return head if all(commits) or (commits[0] and only_and) else command
+    except Exception:
+        return command
+
+
 def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     """Return list of gesture commands still waiting for a log entry.
 
@@ -1358,6 +1416,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     # what the snapshots of each finished Bash call saw HEAD and the refs do (lot 11):
     # a script run by its name commits, merges or tags without a git word in the command
     snaprefs = snapshot_refs(entries)
+    framed_refs = {e.get("id"): e["snap_refs"] for e in entries
+                   if e.get("event") == "tool_after" and isinstance(e.get("snap_refs"), list)}
     # what the snapshots of each finished Bash call saw on the disk (lot 12): membership in this
     # dict is what says the call WAS framed -- a call that was never framed is judged by its name
     snap = snapshot_writes(entries)
@@ -1389,6 +1449,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
             if pending_since is None:
                 pending_since = entry.get("ts")
             continue
+        if entry.get("tool") == "Bash" and command not in mcp_texts:
+            command = without_unrun(entry, command, after_responses, framed_refs)
         gesture = gesture_in(command)
         text = command
         if gesture == "" and command in mcp_texts:

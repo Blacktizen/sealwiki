@@ -2460,6 +2460,25 @@ if run("bz"):
     s1 = stop("sbz7", p)
     report("bz", "(two commits) the memory commit is not asked for, the code commit after it is",
            blocked(s1) and "code-after" in s1 and "memory-only" not in s1, s1[:400])
+    # seal then commit in ONE command: the commit still to come never makes the seal refuse itself,
+    # a commit a refused seal kept from running is not asked for, and one that really ran is
+    p, v = mkproj("seal then commit")
+    ready("sbz6", p, v)
+    SW = "python3 " + os.path.join(BIN, "sealwiki.py")
+    tail_ = " && git add -A && git commit -q -m \"$(cat <<'EOF'\nsave the session\n\nbody\nEOF\n)\""
+    tool("sbz6", p, "Write", {"file_path": os.path.join(p, "one.py"), "content": "x\n"})
+    tool("sbz6", p, "Bash", {"command": SW + " close --seal --project '" + p + "'" + tail_})
+    s1 = stop("sbz6", p)
+    report("bz", "(seal then commit) refused seal: the file is asked for, the commit that never ran is not",
+           blocked(s1) and "one.py" in s1 and "save the session" not in s1, s1[:400])
+    tool("sbz6", p, "Edit", {"file_path": os.path.join(v, "overview.md")})
+    open(os.path.join(v, "overview.md"), "a").write("\n- one.py written\n")
+    tool("sbz6", p, "Bash", {"command": jadd("'" + v + "'", "wrote one.py", "Decision=one.py, overview.md")})
+    tool("sbz6", p, "Bash", {"command": SW + " close --seal --project '" + p + "'" + tail_})
+    head = subprocess.run(["git", "-C", p, "log", "-1", "--format=%s"], capture_output=True, text=True, env=ENV).stdout
+    s1 = stop("sbz6", p)
+    report("bz", "(seal then commit) all logged: the seal passes, the commit runs, and being code it is asked for",
+           head.strip() == "save the session" and blocked(s1) and "save the session" in s1, head + s1[:400])
     # the start command of a new memory is not work to log twice
     d = os.path.join(BANC, "new folder"); os.makedirs(d)
     start("sbz9", d)
