@@ -51,7 +51,7 @@ Inside Claude Code:
 
 Restart Claude Code. That's it.
 
-1. **Open any project folder.** No memory yet? sealwiki makes sure one exists before the first file is written: a first project gets its `vault/` straight away; if you already have other projects, nothing is written until you say whether to attach this folder to one of them or start a new, independent project.
+1. **Open any project folder.** No memory yet? sealwiki makes sure one exists before the first file is written: the folder gets its own `vault/` straight away, without a question. If it is really a part of another project, say “attach it to” and its name, at any time: from then on it uses that project's memory.
 2. **Work as usual.** Every change and every decision goes into the project's journal, on its own.
 3. **Say "close" before leaving.** Claude writes where the project stands and seals the session. Tomorrow, ask "where were we?": Claude starts where you stopped.
 

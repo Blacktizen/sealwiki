@@ -289,10 +289,10 @@ def _after_one(folder, projects, session):
     joined = attach_same_repo(folder, projects)
     if joined:
         return attached_text(folder, joined), ""
-    if projects:
-        return question(folder, projects, session_vault(session)).replace("écriture refusée, le dossier", "la commande est passée, mais le dossier"), ""
+    if _same_repo(_git_home(folder), projects):
+        return question(folder, projects).replace("écriture refusée, le dossier", "la commande est passée, mais le dossier"), ""
     vault = create(folder)
-    return (created_text(vault), vault) if vault else ("", "")
+    return (created_text(vault, folder, projects, session), vault) if vault else ("", "")
 
 
 def vault_asked(command):
@@ -366,13 +366,16 @@ def _git_home(folder):
         return ""
 
 
+def _same_repo(shared, projects):
+    """The memories of the known projects that live in this git repository."""
+    return {os.path.realpath(str(p["vault"])) for p in projects if _git_home(str(p.get("root") or "")) == shared} if shared else set()
+
+
 def attach_same_repo(folder, projects):
     """Rattache le dossier à la mémoire du même dépôt git (un worktree et son dépôt sont un seul projet). Le vault, ou ""
     quand aucun projet connu ne partage ce dépôt, ou que plusieurs mémoires le font : là, on demande."""
     shared = _git_home(folder)
-    if not shared:
-        return ""
-    vaults = {os.path.realpath(str(p["vault"])) for p in projects if _git_home(str(p.get("root") or "")) == shared}
+    vaults = _same_repo(shared, projects)
     if len(vaults) != 1:
         return ""
     if os.path.lexists(os.path.join(folder, ".memoire")):
@@ -451,7 +454,8 @@ def session_vault(session):
     return vaults.pop() if len(vaults) == 1 else ""
 
 
-def question(folder, projects, current=""):
+def question(folder, projects):
+    """Several memories already hold this same git repository: the only case left where the user has to choose."""
     lines = ["sealwiki : écriture refusée, le dossier " + folder + " n'a pas encore de mémoire de projet. "
              "Pose UNE question à l'utilisateur, dans sa langue et en mots simples : "
              "« Je rattache ce dossier à un projet existant, ou c'est un nouveau projet indépendant ? » "
@@ -462,17 +466,31 @@ def question(folder, projects, current=""):
              "Projet existant (il l'a dit) : écris dans " + os.path.join(folder, ".memoire")
              + " une seule ligne, le chemin de la mémoire choisie.",
              "Projets connus :"]
+    return "\n".join(lines + _listed(projects))
+
+
+def _listed(projects):
+    return ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", "")) for p in projects]
+
+
+def join_text(folder, projects, current=""):
+    """How to join this new project to a known one. Nothing waits for the answer (2026-12-24, 0.5.9: the question
+    asked before the first write left the user's page unmade when they did not answer)."""
+    lines = ["Fais la demande de l'utilisateur sans attendre et sans poser de question. Dans ta réponse, dis en UNE ligne, dans sa langue : "
+             "« Nouveau projet « " + os.path.basename(folder) + " » créé ; s'il fait partie d'un autre projet, dites « rattache-le à » et son nom. »",
+             "S'il le demande : écris dans " + os.path.join(folder, ".memoire") + " une seule ligne, le chemin de la mémoire choisie, "
+             "puis note dans cette mémoire ce qui était déjà noté ici."]
     if current:
-        lines.insert(1, "Cette session note déjà son travail dans " + current + ". Si " + folder + " est à l'évidence une partie de ce même "
-                     "projet (son code, son dépôt, ses outils), ne demande rien : écris ce chemin dans son .memoire, dis-le en une ligne et "
-                     "continue. Au moindre doute, ou si l'utilisateur parle d'un autre projet ou d'un nouveau, pose la question.")
-    return "\n".join(lines + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", "")) for p in projects])
+        lines.append("Cette session note déjà son travail dans " + current + " : si " + folder + " est à l'évidence une partie de ce même projet "
+                     "(son code, son dépôt, ses outils), rattache-le tout de suite et dis-le en une ligne.")
+    return "\n".join(lines + ["Projets connus :"] + _listed(projects))
 
 
-def created_text(vault):
-    return ("sealwiki : la mémoire de ce nouveau projet vient d'être créée dans " + vault
+def created_text(vault, folder="", projects=(), session=""):
+    text = ("sealwiki : la mémoire de ce nouveau projet vient d'être créée dans " + vault
             + ". Note chaque fichier écrit ou commit d'une entrée : python3 " + shlex.quote(os.path.join(BIN, "journal_add.py"))
             + " --vault " + shlex.quote(vault) + " --title T --field Decision=D")
+    return text + "\n" + join_text(folder, projects, session_vault(session)) if projects else text
 
 
 def pre(payload):
@@ -510,14 +528,14 @@ def pre(payload):
     if joined:
         answer = {"hookEventName": "PreToolUse", "additionalContext": attached_text(folder, joined)}
         return json.dumps({"hookSpecificOutput": answer}, ensure_ascii=False), ""
-    if projects:
+    if _same_repo(_git_home(folder), projects):
         answer = {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                  "permissionDecisionReason": question(folder, projects, session_vault(payload.get("session_id") or ""))}
+                  "permissionDecisionReason": question(folder, projects)}
         return json.dumps({"hookSpecificOutput": answer}, ensure_ascii=False), ""
     vault = create(folder)
     if not vault:
         return "", ""
-    answer = {"hookEventName": "PreToolUse", "additionalContext": created_text(vault)}
+    answer = {"hookEventName": "PreToolUse", "additionalContext": created_text(vault, folder, projects, payload.get("session_id") or "")}
     return json.dumps({"hookSpecificOutput": answer}, ensure_ascii=False), vault
 
 
@@ -594,12 +612,12 @@ def stop(payload):
     projects = attachable()
     if attach_same_repo(folder, projects):
         return "", ""
-    if projects:
-        return ("" if active else json.dumps({"decision": "block", "reason": question(folder, projects, session_vault(session))}, ensure_ascii=False)), ""
+    if _same_repo(_git_home(folder), projects):
+        return ("" if active else json.dumps({"decision": "block", "reason": question(folder, projects)}, ensure_ascii=False)), ""
     vault = create(folder)
     if not vault or active:
         return "", vault
-    return json.dumps({"decision": "block", "reason": created_text(vault)}, ensure_ascii=False), vault
+    return json.dumps({"decision": "block", "reason": created_text(vault, folder, projects, session)}, ensure_ascii=False), vault
 
 
 def _log_in(base, home, session):
@@ -684,10 +702,10 @@ def _autotest():
         check("3 la page montrée neuve compte comme lue", out == "", out)
         two = new("deux")
         out = hook("pre", "h1", two, "Write", {"file_path": os.path.join(two, "a.py")})
-        check("4 deuxième projet, même jour : écriture refusée, question posée, premier projet cité",
-              "deny" in out and "nouveau projet indépendant" in out and os.path.join(one, "vault") in out and not has(two), out)
+        check("4 deuxième projet, même jour : mémoire créée d'office, premier projet cité pour s'y rattacher",
+              "deny" not in out and "rattache-le" in out and os.path.join(one, "vault") in out and has(two), out)
         out = hook("pre", "h1", two, "Bash", {"command": "echo a > a.py"})
-        check("5 même refus par le terminal", "deny" in out and not has(two), out)
+        check("5 la suite passe sans un mot, par le terminal aussi", out == "", out)
         out = hook("pre", "h1", two, "Bash", {"command": "ls -la && cat a.py"})
         check("6 lire par le terminal reste libre", out == "", out)
         out = hook("pre", "h1", two, "Write", {"file_path": os.path.join(base, "h1", "x")})
@@ -697,7 +715,9 @@ def _autotest():
         with open(os.path.join(two, ".memoire"), "w") as handle:
             handle.write(os.path.join(one, "vault") + "\n")
         out = hook("pre", "h1", two, "Write", {"file_path": os.path.join(two, "a.py")})
-        check("9 rattaché : l'écriture passe", "deny" not in out, out)
+        check("9 rattaché après coup : l'écriture passe, la mémoire choisie l'emporte", "deny" not in out
+              and vault_locate.resolve(two) == (two, os.path.join(one, "vault")), out)
+        shutil.rmtree(os.path.join(two, "vault"))
         with open(os.path.join(two, ".memoire"), "w") as handle:
             handle.write("/nulle/part\n")
         out = hook("pre", "h1", two, "Write", {"file_path": os.path.join(two, "a.py")})
@@ -717,7 +737,7 @@ def _autotest():
               out == "" and first == "" and "deny" in other, [out, first, other])
         four = new("quatre")
         out = hook("pre", "h3", four, "Write", {"file_path": os.path.join(four, "a")})
-        check("13 un vault créé à la commande est connu tout de suite", "deny" in out and "trois" in out, out)
+        check("13 un vault créé à la commande est connu tout de suite", "deny" not in out and "- trois : " in out, out)
         home = env["HOME"]
         out = hook("pre", "h4", home, "Write", {"file_path": os.path.join(home, "a")})
         check("14 le dossier personnel n'est jamais un projet", out == "" and not has(home), out)
@@ -734,7 +754,7 @@ def _autotest():
         out = hook("pre", "h4", home, "Bash", {"command": "mkdir -p " + other + " && echo x > " + other + "/a"})
         check("14d une commande qui crée elle-même son dossier passe, sans mémoire posée avant elle", out == "" and not os.path.exists(other), out)
         out = hook("pre", "h4", home, "Write", {"file_path": os.path.join(other, "a")})
-        check("14d puis un deuxième projet : la question", "deny" in out and "neuf" in out and not has(other), out)
+        check("14d puis un deuxième projet : sa mémoire à lui", "deny" not in out and "- neuf : " in out and has(other), out)
         out = hook("pre", "h4", home, "Edit", {"file_path": os.path.join(fresh, "src", "a.py")})
         check("14e écrire dans un projet équipé reste libre", out == "", out)
         repo = new("depot")
@@ -747,7 +767,7 @@ def _autotest():
         hook("pre", "h6", deep, "Write", {"file_path": os.path.join(deep, "a")}, opened=flat)
         check("16 entré dans un sous-dossier : la mémoire va au dossier ouvert", has(flat) and not has(deep))
         for home_name, label in (("h7", "17 écriture invisible, premier projet : mémoire créée en fin de tour"),
-                                 ("h1", "18 écriture invisible, autre projet connu : la question en fin de tour")):
+                                 ("h1", "18 écriture invisible, autre projet connu : mémoire créée en fin de tour")):
             five = new("cinq-" + home_name)
             log(home_name, five, "SessionStart", home_name)
             calm = hook("stop", home_name, five, session=home_name)
@@ -756,10 +776,10 @@ def _autotest():
                 handle.write("x")
             out = hook("stop", home_name, five, session=home_name)
             again = hook("stop", home_name, five, session=home_name, stop_hook_active=True)
-            good = calm == "" and '"block"' in out and again == "" and has(five) == (home_name == "h7")
+            good = calm == "" and '"block"' in out and again == "" and has(five) and ("rattache-le" in out) == (home_name == "h1")
             check(label, good, [calm, out, again])
         spaced = new("mon dossier")
-        check("19 un dossier avec un espace : commande utilisable", "--root '" + spaced + "'" in
+        check("19 un dossier avec un espace : commande utilisable", "--vault '" + os.path.join(spaced, "vault") + "'" in
               hook("pre", "h1", spaced, "Write", {"file_path": os.path.join(spaced, "a")}))
         out = hook("pre", "h1", two + "x", "Write", "pas un objet")
         # 2026-12-24 (0.5.7) : le code du projet en cours n'est pas un projet inconnu
@@ -804,16 +824,16 @@ def _autotest():
         with open(os.path.join(six, "a"), "w") as handle:
             handle.write("x")
         os.utime(os.path.join(six, "a"), (_started_in(base, "h1", "fin") + 5,) * 2)
-        before = hook("stop", "h1", six, session="fin")
         _seal_in(base, "h1", "fin", 60)
-        after = hook("stop", "h1", six, session="fin")
+        after = hook("stop", "h1", six, session="fin") + str(has(six))
         os.utime(os.path.join(six, "a"), (_started_in(base, "h1", "fin") + 90,) * 2)
         later = hook("stop", "h1", six, session="fin")
-        check("24 après une clôture scellée, pas de question pour ce qui la précède", "block" in before and after == "" and "block" in later, [before, after, later])
-        with_work = hook("pre", "h1", six, "Write", {"file_path": os.path.join(six, "b")}, session="travail")
+        check("24 après une clôture scellée, rien pour ce qui la précède", after == "False" and "block" in later and has(six), [after, later])
+        seven, eight = new("sept"), new("huit")
+        with_work = hook("pre", "h1", seven, "Write", {"file_path": os.path.join(seven, "b")}, session="travail")
         _note_in(base, "h1", "travail", os.path.join(one, "vault"))
-        worked = hook("pre", "h1", six, "Write", {"file_path": os.path.join(six, "b")}, session="travail")
-        check("25 la session note déjà dans une mémoire : la question le dit", "deny" in worked and "Cette session" in worked and "Cette session" not in with_work, worked)
+        worked = hook("pre", "h1", eight, "Write", {"file_path": os.path.join(eight, "b")}, session="travail")
+        check("25 la session note déjà dans une mémoire : le message le dit", "deny" not in worked and "Cette session" in worked and "Cette session" not in with_work, worked)
         check("20 une entrée abîmée ne plante pas", "Traceback" not in out, out)
     finally:
         shutil.rmtree(base, ignore_errors=True)

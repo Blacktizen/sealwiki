@@ -25,12 +25,9 @@ API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); m
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
 
 NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
-              "Si la demande de l'utilisateur dit déjà que c'est un nouveau projet, crée la mémoire sans rien demander : "
-              "python3 %s --root %s --name <nom du dossier>, puis fais sa demande. "
-              "Sinon, AVANT d'écrire quoi que ce soit, pose UNE question, dans sa langue et en mots simples : "
-              "« Je rattache ce dossier à un projet existant, ou c'est un nouveau projet indépendant ? » "
-              "en citant les projets connus, puis attends sa réponse. "
-              "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
+              "C'est un nouveau projet : sa mémoire se crée toute seule avant le premier fichier écrit, ne pose aucune question et fais sa demande. "
+              "Seulement si l'utilisateur dit que ce dossier fait partie d'un projet connu : "
+              "écris d'abord dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
 # 2026-12-11 (lot 50): when no project is known, there is no existing project to confuse the folder
 # with — the question serves nothing: the memory is created right away, with the exact command.
 NO_PROJECT_SANS = ("sealwiki : le dossier %s n'a pas encore de m\u00e9moire de projet. "
@@ -472,7 +469,7 @@ def _doctor_hook():
             connus = projets_connus.known()
             ici = accueil_guard.folder_of(cwd) or cwd  # le dossier qui portera la mémoire (racine du dépôt git)
             bandeau = [_ligne_version(),
-                       "➡️ pas encore de mémoire ici : Claude vous demandera si le projet est nouveau" if connus
+                       "➡️ nouveau projet : sa mémoire se crée toute seule ; s'il fait partie d'un autre, dites « rattache-le à » et son nom" if connus
                        else "➡️ nouveau projet : sa mémoire se crée toute seule, dites « clôture » pour y enregistrer"]
             if any(s[0] != "VERT" for s in states):
                 bandeau.append(_a_reparer(["garde-fous"]))
@@ -497,8 +494,8 @@ def _doctor_hook():
                 context = "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas."
                 bandeau[1] = "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)"
             elif connus:
-                context = NO_PROJECT % (ici, shlex.quote(os.path.join(BIN, "vault_new.py")), shlex.quote(ici), ici)
-                context += "\n" + liste
+                context = NO_PROJECT % (ici, ici)
+                context += "\n" + liste + "\n" + SIMPLE
             else:
                 context = NO_PROJECT_SANS % (ici, shlex.quote(os.path.join(BIN, "vault_new.py")), shlex.quote(ici),
                                              shlex.quote(os.path.basename(os.path.normpath(ici)))) + "\n" + SIMPLE

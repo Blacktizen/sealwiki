@@ -35,7 +35,7 @@ TABLE = {
     # 2026-12-17 : l'accueil en deux lignes.
     " branché ✅": " is on ✅",
     "➡️ « clôture » pour enregistrer dans la mémoire du projet": "➡️ say “close” to save to the project memory",
-    "➡️ pas encore de mémoire ici : Claude vous demandera si le projet est nouveau": "➡️ no memory here yet: Claude will ask if this project is new",
+    "➡️ nouveau projet : sa mémoire se crée toute seule ; s'il fait partie d'un autre, dites « rattache-le à » et son nom": "➡️ new project: its memory creates itself; if it is part of another one, say “attach it to” and its name",
     "➡️ nouveau projet : sa mémoire se crée toute seule, dites « clôture » pour y enregistrer": "➡️ new project: its memory creates itself, say “close” to save to it",
     "Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau ": "With the user, simply speak of “the project memory”: no hook, log, seal ",
     "ni de nombre de fichiers, sauf s'il le demande. Si le projet est sous git, la mémoire (vault/) ": "or file count, unless they ask. If the project uses git, the memory (vault/) ",
@@ -160,11 +160,7 @@ TABLE = {
     "REFUS : geste sans entrée : ": "REFUSED: gesture without an entry: ",
     # 2026-12-10 (lot 37) : hors projet, un nouveau projet reçoit sa mémoire sans qu'on demande.
     "sealwiki : le dossier %s n'a pas encore de mémoire de projet. ": "sealwiki: the folder %s has no project memory yet. ",
-    "Si la demande de l'utilisateur dit déjà que c'est un nouveau projet, crée la mémoire sans rien demander : ": "If the user's request already says this is a new project, create the memory without asking: ",
-    "--name <nom du dossier>, puis fais sa demande.": "--name <folder name>, then do what they asked.",
-    "Sinon, AVANT d'écrire quoi que ce soit, pose UNE question, dans sa langue et en mots simples : ": "Otherwise, BEFORE writing anything, ask ONE question, in their language and in simple words: ",
     "« Je rattache ce dossier à un projet existant, ou c'est un nouveau projet indépendant ? »": "“Should I attach this folder to an existing project, or is it a new, independent project?”",
-    " en citant les projets connus, puis attends sa réponse. ": " naming the known projects, then wait for the answer. ",
     # 2026-12-24 : le verrou d'accueil (accueil_guard.py).
     "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas.": "sealwiki: the user wants no memory in this folder, do not create one and do not mention it.",
     "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)": "➡️ no memory in this folder (choice written in .memoire)",
@@ -175,8 +171,15 @@ TABLE = {
     "Projet existant (il l'a dit) : écris dans ": "Existing project (they said so): write in ",
     " une seule ligne, le chemin de la mémoire choisie.": " a single line, the path of the chosen memory.",
     "sealwiki : la mémoire de ce nouveau projet vient d'être créée dans ": "sealwiki: the memory of this new project has just been created in ",
+    "C'est un nouveau projet : sa mémoire se crée toute seule avant le premier fichier écrit, ne pose aucune question et fais sa demande. ": "This is a new project: its memory creates itself before the first file is written, ask no question and do what they asked. ",
+    "Seulement si l'utilisateur dit que ce dossier fait partie d'un projet connu : écris d'abord dans ": "Only if the user says this folder is part of a known project: first write in ",
+    "Fais la demande de l'utilisateur sans attendre et sans poser de question. Dans ta réponse, dis en UNE ligne, dans sa langue : « Nouveau projet « ": "Do what the user asked without waiting and without a question. In your answer, say in ONE line, in their language: “New project “",
+    " » créé ; s'il fait partie d'un autre projet, dites « rattache-le à » et son nom. »": "” created; if it is part of another project, say “attach it to” and its name.”",
+    "S'il le demande : écris dans ": "If they ask for it: write in ",
+    ", puis note dans cette mémoire ce qui était déjà noté ici.": ", then note in that memory what was already noted here.",
+    "Cette session note déjà son travail dans ": "This session already notes its work in ",
+    " est à l'évidence une partie de ce même projet (son code, son dépôt, ses outils), rattache-le tout de suite et dis-le en une ligne.": " is clearly a part of that same project (its code, its repository, its tools), attach it right away and say so in one line.",
     ". Note chaque fichier écrit ou commit d'une entrée : ": ". Log each file written or commit with one entry: ",
-    "Existant : écrire dans ": "Existing: write in ",
     " le chemin absolu du vault de ce projet (une ligne).": " the absolute path of this project's vault (one line).",
     # 2026-12-11 (lot 50): premier projet sans memoire — sans projet connu, la memoire se cree
     # sans question, avec la commande exacte ; fragments du message neuf.

@@ -1602,7 +1602,7 @@ if run("ba"):
                "« clôture » pour enregistrer" in s1 and "mémoire du projet" in s1, s1[:300])
         s2 = start("sba2", g)
         report("ba", "(b) in a git folder without a vault, a new project gets its memory without asking",
-               "crée la mémoire sans rien demander" in s2 and "Avant tout autre geste" not in s2, s2[:300])
+               ("sans rien demander" in s2 or "ne pose aucune question" in s2) and "Avant tout autre geste" not in s2, s2[:300])
     finally:
         if old_lang is None:
             ENV.pop("SEALWIKI_LANG", None)
@@ -2093,19 +2093,19 @@ if run("bm"):
     s2 = stop("sbm2", d)
     report("bm", "(c) no known project: the first write finds its memory created, and R1 asks for the entry",
            blocked(s2) and os.path.isfile(os.path.join(d, "vault", "log.md")) and "<folder>" not in s2, s2[:300])
-    # (b) another project is known (opened once): the start-up keeps asking the single question.
+    # (b) another project is known (opened once): no question either, one line says how to attach (2026-12-24).
     p2, v2 = mkproj("autre")
     start("sbm3", p2)  # verrou start records the project as known
     d3 = os.path.join(BANC, "encore"); os.makedirs(d3)
     s3 = start("sbm4", d3)
-    report("bm", "(b) a known project exists: the start-up still asks the new-or-existing question",
-           "projet existant" in s3 or "existing project" in s3, s3[:300])
-    # (d) 2026-12-24: and a write there waits for the user's answer, whatever the assistant does.
+    report("bm", "(b) a known project exists: no question, the start-up says how to attach and names it",
+           "existing project" not in s3 and "attach it to" in s3 and "- autre : " in s3, s3[:300])
+    # (d) 2026-12-24: and a write there passes, its memory made just before it.
     refused = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "pre"], capture_output=True, text=True, env=ENV,
                              input=json.dumps({"session_id": "sbm4", "cwd": d3, "tool_name": "Write",
                                                "tool_input": {"file_path": os.path.join(d3, "a.txt")}})).stdout
-    report("bm", "(d) a known project exists: a write waits for the answer, attach or new",
-           '"deny"' in refused and "autre" in refused and not os.path.exists(os.path.join(d3, "vault")), refused[:300])
+    report("bm", "(d) a known project exists: the write passes with a memory of its own",
+           '"deny"' not in refused and "autre" in refused and os.path.isfile(os.path.join(d3, "vault", "log.md")), refused[:300])
 
 # bn — the read mark counts for the VAULT (any folder attached to it), and an overview shown
 # whole at start-up counts as read (lot 51, 11/12)
@@ -2627,8 +2627,8 @@ if run("cb"):
             os.makedirs(d); git(d, "init", "-q")
             start(sid_, d); prompt(sid_, d, text)
             r = tool(sid_, d, "Write", {"file_path": os.path.join(d, "a.csv"), "content": "a\n"})
-            report("cb", "(always kept, others=%s) « %s » : a memory, or the question" % (others, text),
-                   (r == "deny") if others else os.path.isfile(os.path.join(d, "vault", "log.md")), r)
+            report("cb", "(always kept, others=%s) « %s » : a memory" % (others, text),
+                   r == "ok" and os.path.isfile(os.path.join(d, "vault", "log.md")), r)
             if os.path.exists(known + ".off"):
                 os.replace(known + ".off", known)
 
@@ -2891,9 +2891,6 @@ if run("ce"):
     prompt("cef", f_, "ETRANGER ajoute une page")
     page = os.path.join(f_, "a.txt")
     r = tool("cef", f_, "Write", {"file_path": page, "content": "x"})
-    if r == "deny":  # other projects are known: the question; the user answers "a new project"
-        c = tool("cef", f_, "Bash", {"command": "python3 %s --root '%s' --name hashi" % (os.path.join(BIN, "vault_new.py"), f_)})
-        r = tool("cef", f_, "Write", {"file_path": page, "content": "x"})
     v_, log_ = entry_of(f_)
     report("ce", "(foreign vault/) the memory is created beside it, nothing is stuck", r == "ok" and log_ != "" and sorted(os.listdir(os.path.join(f_, "vault"))) == ["config.hcl"], str((r, v_)))
     s_ = stop("cef", f_)
@@ -3846,8 +3843,8 @@ if run("co"):
     subprocess.run(base["tool_input"]["command"], shell=True, cwd=projects, env=ENV)
     y = fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response={"stdout": "", "exit": 0}), projects)
     r = tool("co31", projects, "Write", {"file_path": os.path.join(projects, "known", "b.py"), "content": "x"})
-    report("co", "(projects already known) the command passes, the question comes right after, the next write waits",
-           '"deny"' not in x and "coalpha" in y and "known" in y and r == "deny", x[:200] + y[:400] + r)
+    report("co", "(projects already known) the command passes, the memory comes right after, the next write passes",
+           '"deny"' not in x and "coalpha" in y and "known" in y and r == "ok" and has(os.path.join(projects, "known")), x[:200] + y[:400] + r)
 
     ready("co4", a, va)
     prompt("co4", a, "ajoute la page")
@@ -4282,6 +4279,44 @@ if run("cu"):
     joined_ = os.path.isfile(os.path.join(sub_, ".memoire"))
     x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "init", "--project", sub_, "--name", "sub"], env=ENV, capture_output=True, text=True)
     report("cu", "(a repository joined to its project) init makes it a project of its own", joined_ and x.returncode == 0 and os.path.isfile(os.path.join(sub_, "vault", "log.md")), (x.stdout + x.stderr)[-400:])
+
+# cv - 0.5.9: other projects are known: a new folder gets its own memory without a question, and can
+# be attached to one of them later without losing or blocking anything (2026-12-24)
+if run("cv"):
+    a, va = map(os.path.realpath, mkproj("cvalpha"))
+    start("cv0", a)
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    where = lambda p_: subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import vault_locate; print(vault_locate.resolve(%r)[1])" % (BIN, p_)], capture_output=True, text=True, env=ENV).stdout.strip()
+    d = os.path.realpath(BANC) + "/cvsite"
+    vd = os.path.join(d, "vault")
+    subprocess.run("git init -q %s; cd %s; git config user.name t; git config user.email t@t" % (d, d), shell=True, env=ENV)
+    s_ = start("cv1", d)
+    report("cv", "(start-up) no question, one line says how to attach", "attach it to" in s_ and "ask no question" in s_ and "- cvalpha : " in s_ and "existing project" not in s_, s_[:600])
+    prompt("cv1", d, "SITEMOT fais la page et commite")
+    r = tool("cv1", d, "Bash", {"command": "echo x > index.html && git add index.html && git commit -qm page"})
+    report("cv", "(first write, by a command) done at once, in its own memory", r == "ok" and os.path.exists(os.path.join(d, "index.html")) and where(d) == vd, r + where(d))
+    s_ = stop("cv1", d)
+    report("cv", "(end of turn) the entry is asked for in this memory, not in the other one", blocked(s_) and vd in s_ and va not in s_, s_[:400])
+    tool("cv1", d, "Bash", {"command": jadd(vd, "page", "Decision=index.html, commit page")})
+    s_ = stop("cv1", d)
+    report("cv", "(end of turn) once noted, it ends", not blocked(s_), s_[:400])
+
+    prompt("cv1", d, "RATTACHEMOT rattache-le a cvalpha")
+    r = tool("cv1", d, "Write", {"file_path": os.path.join(d, ".memoire"), "content": va + "\n"})
+    report("cv", "(attached later) allowed, and the chosen memory wins", r == "ok" and where(d) == va, r + where(d))
+    tool("cv1", d, "Read", {"file_path": os.path.join(va, "overview.md")})
+    r = tool("cv1", d, "Bash", {"command": jadd(va, "cvsite rattache", "Decision=index.html, commit page, .memoire : cvsite fait partie de cvalpha")})
+    s_ = stop("cv1", d)
+    report("cv", "(attached later) one entry in the chosen memory ends the turn", r == "ok" and not blocked(s_), r + s_[:500])
+    fire("SessionEnd", {"session_id": "cv1", "cwd": d, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d)
+    both = log_of(va) + log_of(vd)
+    report("cv", "(attached later) every request is kept", "SITEMOT" in both and "RATTACHEMOT" in log_of(va), both[-500:])
+    s_ = start("cv2", d)
+    report("cv", "(next session) opens with the chosen memory", "cvsite rattache" in s_ and "ask no question" not in s_, s_[:400])
+    tool("cv2", d, "Read", {"file_path": os.path.join(va, "overview.md")})
+    r = tool("cv2", d, "Write", {"file_path": os.path.join(d, "b.html"), "content": "x"})
+    s_ = stop("cv2", d)
+    report("cv", "(next session) work is asked for in the chosen memory", r == "ok" and blocked(s_) and vd not in s_, r + s_[:400])
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
