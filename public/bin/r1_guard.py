@@ -194,10 +194,13 @@ def load_entries(session):
     return entries
 
 
-def commit_files(repo, start, end):
+def commit_files(repo, start, end, moment=None, command=""):
+    """Les fichiers des commits de cette fenêtre ; avec moment (secondes), ceux du seul commit que la commande a
+    fait : celui dont elle porte le titre, sinon le premier à partir de cet instant. 2026-12-24 : la fenêtre entière prenait aussi le commit suivant,
+    et un commit de la mémoire seule, suivi d'un commit de code dans les deux minutes, était réclamé."""
     try:
         proc = subprocess.run(
-            ["git", "-C", repo, "log", "--since=" + start, "--until=" + end, "--name-only", "--pretty=format:"],
+            ["git", "-C", repo, "log", "--since=" + start, "--until=" + end, "--name-only", "--pretty=format:%x01%ct%x02%s"],
             capture_output=True,
             text=True,
         )
@@ -205,12 +208,22 @@ def commit_files(repo, start, end):
             return []
     except Exception:
         return []
-    lines = []
-    for raw in proc.stdout.splitlines():
-        stripped = raw.strip()
-        if stripped:
-            lines.append(stripped)
-    return lines
+    commits = []
+    for block in proc.stdout.split("\x01")[1:]:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        when, subject = lines[0].split("\x02", 1)
+        commits.append((int(when), lines[1:], subject.strip()))
+    if moment is not None:
+        after = sorted((c for c in commits if c[0] >= int(moment)), key=lambda c: c[0])
+        named = [c for c in after if c[2] and c[2] in command]
+        if named:
+            longest = max(len(c[2]) for c in named)
+            commits = [c for c in named if len(c[2]) == longest]  # « fix » est aussi dans « fix the plan »
+        elif after:
+            # dans la seconde même de l'appel, un commit peut être celui d'avant : le suivant compte aussi
+            sure = next((c[0] for c in after if c[0] > int(moment)), after[-1][0])
+            commits = [c for c in after if c[0] <= (sure if after[0][0] == int(moment) else after[0][0])]
+    return [name for _when, names, _subject in commits for name in names]
 
 
 def exempt(command, entry):
@@ -229,6 +242,8 @@ def exempt(command, entry):
             repo,
             (moment - datetime.timedelta(seconds=5)).isoformat(),
             (moment + datetime.timedelta(seconds=120)).isoformat(),
+            moment.timestamp(),
+            command,
         )
         return r1_rules.trace_only(files)
     except Exception:
@@ -491,8 +506,8 @@ def run_hook(text):
         # to attach the folder to: the memory is created now, then the entry is written.
         import projets_connus
         folder = payload.get("cwd") or ""
-        commande = ("python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "vault_new.py")
-                    + " --root " + folder + " --name " + os.path.basename(os.path.normpath(folder)))
+        commande = ("python3 " + shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vault_new.py"))
+                    + " --root " + shlex.quote(folder) + " --name " + shlex.quote(os.path.basename(os.path.normpath(folder))))
         if not projets_connus.known():
             text += " No project vault here and no known project: create it now with " + commande + ", then write the entry."
         else:

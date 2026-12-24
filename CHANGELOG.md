@@ -4,6 +4,13 @@
 - Documentation corrected: since 0.5.5 sealwiki does read its latest version number from GitHub, so “no network” was no longer true. README, SECURITY, CONTRIBUTING and the demo say so, with how to turn it off (`SEALWIKI_LATEST=` empty).
 - README figures completed: the flask run and the time cost (1.4–2.7×).
 - The marketplace entry shows the same version as the plugin.
+- A folder you work in always gets a memory. With no other project known, sealwiki creates it itself just before the first write; until now it only asked the assistant to, and a hurried request was enough to end up with none. With other projects known, the write waits until you say: attach to an existing project, or new and independent. Files made by a script are caught at the end of the turn.
+- Same thing when Claude is opened in the home folder and the project is created elsewhere.
+- A new memory is known at once, so a second project opened the same day gets the question too.
+- A project folder with a space in its name works: its entries were never recognised, and the same ones were asked for again and again. Same fix for a vault path held in a quoted variable.
+- A commit of the memory alone is no longer asked for when a code commit follows within two minutes.
+- The first entry of a brand-new memory is no longer refused, and its exact command is given.
+- No memory wanted in a folder: write the single word `none` in its `.memoire` file.
 
 ## 0.5.5 — unreleased
 - The welcome line now says whether sealwiki is up to date: it reads the version published on GitHub (cached one day, 2 s at most, silent when offline). An older install shows 🔴 the installed and the available version, with the way to update: close, `claude plugin update sealwiki@sealwiki`, then /clear.
