@@ -42,7 +42,8 @@ def templates(name, today):
     d["sources.md"] = SOURCES.replace("{name}", name).replace("{today}", today)
     d["log.md"] = LOG_HEAD + chain_rules.render(
         chain_rules.GENESIS, today + " 00:00", "setup",
-        [("Decision", "vault created by vault_new.py")])
+        [("Decision", "vault created by vault_new.py"),
+         ("Id", os.urandom(6).hex())])  # two memories created the same day are never taken for one (0.5.9)
     for dir_name in DIRS:
         d[dir_name + "/.keep"] = ""
     return d

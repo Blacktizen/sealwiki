@@ -84,7 +84,8 @@ def init(project, name):
     # 2026-12-24 (0.5.9): the folder name is never written in the hook (a "$" in it was executed, a renamed project
     # refused every commit), and a plugin updated or removed never blocks the user's commits
     own = shlex.quote(os.path.join(BIN, "sealwiki.py"))
-    own = "if [ -f " + own + " ]; then python3 " + own + " check --project \"$(git rev-parse --show-toplevel)\" || exit $?; fi"
+    own = ("if [ -f " + own + " ]; then python3 " + own + " check --project \"$(git rev-parse --show-toplevel)\"; code=$?; "
+           "[ $code -eq 0 ] || [ $code -eq 3 ] || exit $code; fi")  # 3: this branch holds no memory, nothing to check
     code, lines = hooks_chain.install(project, own, env)
     if code != 0:
         return (code, lines)

@@ -66,16 +66,33 @@ SHELVES = ("projets", "projects", "projet", "code", "dev", "developer", "repos",
            "gitlab", "sites", "clients", "documents", "desktop", "bureau", "downloads", "travail", "work", "proyectos")
 
 
+ALWAYS = ("documents", "desktop", "bureau", "downloads", "téléchargements", "projets", "projects", "proyectos", "repos",
+          "github", "gitlab", "workspaces")
+INNER = ("src", "docs", "doc", "lib", "test", "tests", "app", "public", "assets", "bin", "scripts", "images", "img", "css", "js",
+         "data", "components", "pages")  # what a project holds, never a project of its own
+
+
+def always_shelf(folder):
+    """True for ~/Documents, ~/Desktop, ~/Projects...: never a project, whatever lies in them. A file at their root
+    belongs to no project: what is said there goes to the personal memory."""
+    import unicodedata
+    folder = os.path.realpath(folder)
+    return (unicodedata.normalize("NFC", os.path.basename(folder)).lower() in ALWAYS and not os.path.exists(os.path.join(folder, ".git"))
+            and (_is_home(os.path.dirname(folder)) or os.path.basename(os.path.dirname(folder)) == "com~apple~CloudDocs"))
+
+
 def is_shelf(folder):
     """True for a folder that holds projects and is not one: a usual name, or several projects inside, no file of its
     own and no git (2026-12-24, 0.5.9: ~/Projects got a memory and swallowed every project under it)."""
     if os.path.exists(os.path.join(folder, ".git")):
         return False
+    if always_shelf(folder):
+        return True
     try:
         inside = [n for n in os.listdir(folder) if not n.startswith(".")]
     except OSError:
         inside = []
-    if any(os.path.isfile(os.path.join(folder, n)) for n in inside):
+    if any(os.path.isfile(os.path.join(folder, n)) or n.lower() in INNER for n in inside):
         return False
     held = sum(1 for n in inside if any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault")))
     return held > 1 or os.path.basename(folder).lower() in SHELVES
@@ -87,29 +104,36 @@ def under_shelf(shelf, tool, tool_input, cwd):
     for target in journal_guard.write_targets(tool, tool_input, cwd) if isinstance(tool_input, dict) else ():
         if target != "<unknown>" and _inside(target, shelf):
             rel = os.path.relpath(os.path.realpath(target), os.path.realpath(shelf)).split(os.sep)
-            if len(rel) > 1:
+            if len(rel) > 1 and rel[0].lower() not in INNER:
                 return os.path.join(shelf, rel[0])
     return ""
 
 
+def _mark(folder):
+    """(folder, first word) of the nearest .memoire from here up to the git root or the home folder."""
+    current = os.path.abspath(folder)
+    while not _is_home(current):
+        try:
+            with open(os.path.join(current, ".memoire"), "r", encoding="utf-8") as handle:
+                lines = [l.strip() for l in handle if l.strip() and not l.startswith("#")]
+            return current, lines[0] if lines else ""
+        except (OSError, ValueError):
+            pass
+        if os.path.exists(os.path.join(current, ".git")) or os.path.dirname(current) == current:
+            break
+        current = os.path.dirname(current)
+    return "", ""
+
+
 def broken_link(folder):
     """The memory a .memoire points to when it is not there any more, else ""."""
-    try:
-        with open(os.path.join(folder, ".memoire"), "r", encoding="utf-8") as handle:
-            lines = [l.strip() for l in handle if l.strip() and not l.startswith("#")]
-    except (OSError, ValueError):
-        return ""
-    target = os.path.expanduser(lines[0]) if lines else ""
+    target = os.path.expanduser(_mark(folder)[1])
     return target if os.path.isabs(target) and not os.path.exists(target) else ""
 
 
 def refused_memory(folder):
-    """True quand l'utilisateur a écrit lui-même « none » ou « aucune » dans .memoire."""
-    try:
-        with open(os.path.join(folder, ".memoire"), "r", encoding="utf-8") as handle:
-            return handle.read().strip().lower() in AUCUNE
-    except (OSError, ValueError):
-        return False
+    """True quand l'utilisateur a écrit lui-même « none » ou « aucune » dans .memoire, ici ou au-dessus."""
+    return _mark(folder)[1].lower() in AUCUNE
 
 
 def attachable():
@@ -118,11 +142,13 @@ def attachable():
     return [p for p in projets_connus.known() if os.path.isfile(os.path.join(str(p.get("vault") or ""), "log.md"))]
 
 
-def without_memory(cwd):
+def without_memory(cwd, shelves=False):
     """Le dossier à équiper, ou "" s'il n'y a rien à faire."""
     if vault_locate.resolve(cwd)[0]:
         return ""
     folder = folder_of(cwd)
+    if folder and not shelves and always_shelf(folder):
+        return ""
     if not folder or vault_locate.resolve(folder)[0] or refused_memory(folder):
         return ""
     return folder
@@ -134,6 +160,8 @@ def _passing(path):
     if not _inside(path, home):
         return any(_inside(path, spot) for spot in (tempfile.gettempdir(), "/tmp", "/var/tmp"))
     parts = os.path.relpath(path, home).split(os.sep)
+    if parts[:2] == ["Library", "Mobile Documents"]:  # iCloud Drive
+        parts = parts[2:]
     return parts[0] == "Library" or any(part.startswith(".") and part != ".." for part in parts[:-1])
 
 
@@ -144,15 +172,15 @@ def aimed_folder(target, since):
     if _is_home(here) or _passing(target):
         return ""
     fresh = ""
-    while not _is_home(here):
+    while not _is_home(here) and os.path.basename(here) != "com~apple~CloudDocs":
         if os.path.exists(os.path.join(here, ".git")):
             return here
         try:
             born = getattr(os.stat(here), "st_birthtime", None)  # absent sous Linux : seul un dossier pas encore créé compte
-            if born is not None and since is not None and born >= since:
+            if born is not None and since is not None and born >= since and not always_shelf(here):
                 fresh = here if not (fresh and is_shelf(here)) else fresh
         except OSError:
-            fresh = here if not (fresh and is_shelf(here)) else fresh
+            fresh = here if not (fresh and is_shelf(here)) and not always_shelf(here) else fresh
         here = os.path.dirname(here)
     return fresh
 
@@ -334,7 +362,7 @@ def created_text(vault):
 def pre(payload):
     """(sortie du crochet PreToolUse, vault créé). ("", "") s'il n'y a rien à dire."""
     cwd = payload.get("cwd") or ""
-    folder = without_memory(cwd)
+    folder = without_memory(cwd, shelves=True)
     tool, tool_input = payload.get("tool_name") or "", payload.get("tool_input") or {}
     if tool == "Bash" and isinstance(tool_input, dict) and (folder or _is_home(cwd or os.sep)):
         asked = vault_asked(str(tool_input.get("command") or ""))
@@ -342,8 +370,8 @@ def pre(payload):
             return "", asked  # la page que cet appel va créer n'a rien à relire
     folder = folder or from_home(payload)
     if folder and is_shelf(folder):
-        folder = under_shelf(folder, tool, tool_input, cwd) or folder
-        if vault_locate.resolve(folder)[0] or refused_memory(folder):
+        folder = under_shelf(folder, tool, tool_input, cwd) or ("" if always_shelf(folder) else folder)
+        if not folder or vault_locate.resolve(folder)[0] or refused_memory(folder):
             return "", ""
     if not folder or settles(tool, tool_input) or not writes_in(folder, tool, tool_input, cwd):
         return "", ""
@@ -351,7 +379,7 @@ def pre(payload):
     if lost:
         answer = {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                   "permissionDecisionReason": "La mémoire de ce dossier est introuvable : " + lost + " (projet déplacé ou renommé ?). "
-                  "Demande à l'utilisateur où elle est, puis écris son nouveau chemin dans " + os.path.join(folder, ".memoire")
+                  "Demande à l'utilisateur où elle est, puis écris son nouveau chemin dans " + os.path.join(_mark(folder)[0], ".memoire")
                   + " ; pour repartir d'une mémoire neuve, supprime ce fichier .memoire."}
         return json.dumps({"hookSpecificOutput": answer}, ensure_ascii=False), ""
     projects = attachable()
@@ -423,13 +451,20 @@ def _last_seal(session):
 
 def stop(payload):
     """Le filet de fin de tour : (sortie du crochet Stop, vault créé)."""
-    folder = without_memory(payload.get("cwd") or "")
+    folder = without_memory(payload.get("cwd") or "", shelves=True)
     if not folder:
         return "", ""
     session = payload.get("session_id") or ""
     since = _started(session)
     if since is None:
         return "", ""
+    if is_shelf(folder):  # a script made a project in a folder of projects: that one needs a memory, not the shelf
+        held = [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if not n.startswith(".") and n.lower() not in INNER]
+        held = [d for d in held if os.path.isdir(d) and not vault_locate.resolve(d)[0] and not refused_memory(d)
+                and changed_since(d, max(since, _last_seal(session)))]
+        folder = held[0] if held else ("" if always_shelf(folder) else folder)
+        if not folder:
+            return "", ""
     # ce qui précède une clôture scellée est réglé : on n'y revient pas une fois la session close
     if not changed_since(folder, max(since, _last_seal(session))):
         return "", ""

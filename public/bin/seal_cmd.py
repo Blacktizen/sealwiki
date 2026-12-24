@@ -189,7 +189,7 @@ def _kept_in_git(vault, size, sha):
             now = handle.read()
         if head.returncode != 0 or not head.stdout or not now.startswith(head.stdout):
             return False
-        found = subprocess.run(["git", "-C", vault, "log", "--all", "-n", "60", "--format=%H", "--", "log.md"],
+        found = subprocess.run(["git", "-C", vault, "log", "--branches", "--remotes", "--tags", "-n", "60", "--format=%H", "--", "log.md"],
                                capture_output=True, text=True, env=env, timeout=10)
         for commit in found.stdout.split():
             data = subprocess.run(["git", "-C", vault, "show", commit + ":./log.md"], capture_output=True, env=env, timeout=10).stdout
@@ -217,10 +217,48 @@ def _raw_kept_in_git(vault, rel, sha):
                 now = handle.read()
         if now != (head.stdout if head.returncode == 0 else None):
             return False
-        found = git("log", "--all", "-n", "60", "--format=%H", "--not", "HEAD", "--", path)
+        found = git("log", "--branches", "--remotes", "--tags", "-n", "60", "--format=%H", "--not", "HEAD", "--", path)
         return any(_sha(git("show", c + ":" + path).stdout) == sha for c in found.stdout.decode().split())
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def find_lost(project):
+    """What was sealed and is not on disk any more, looked for in the whole git history, deleted branches and stashes
+    included (2026-12-24, 0.5.9). Return (log text or None, {raw file: bytes}, [raw files not found]), or None when
+    nothing sealed is missing."""
+    vault = vault_locate.resolve(project)[1]
+    try:
+        with open(_manifest_path(project), "r", encoding="utf-8") as handle:
+            stored = json.load(handle)
+        size, sha, raw = stored.get("log_bytes"), stored.get("log_sha256"), stored.get("raw") or {}
+        with open(os.path.join(vault, "log.md"), "rb") as handle:
+            now = handle.read()
+    except (OSError, ValueError, AttributeError):
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def versions(path):
+        found = subprocess.run(["git", "-C", vault, "log", "--all", "--reflog", "-n", "300", "--format=%H", "--", path],
+                               capture_output=True, text=True, env=env, timeout=30)
+        for commit in found.stdout.split():
+            yield subprocess.run(["git", "-C", vault, "show", commit + ":./" + path], capture_output=True, env=env, timeout=10).stdout
+
+    cut = isinstance(size, int) and _sha(now[:size]) != sha
+    gone = [rel for rel in raw if not os.path.isfile(os.path.join(vault, "raw", rel))]
+    if not cut and not gone:
+        return None
+    text, files = None, {}
+    try:
+        if cut:
+            text = next((d.decode("utf-8") for d in versions("log.md") if len(d) >= size and _sha(d[:size]) == sha), None)
+        for rel in gone:
+            data = next((d for d in versions("raw/" + rel) if _sha(d) == raw[rel]), None)
+            if data is not None:
+                files[rel] = data
+    except (OSError, UnicodeDecodeError, subprocess.SubprocessError):
+        pass
+    return text, files, [rel for rel in gone if rel not in files]
 
 
 def reseal_manifest(project, entries_before):
@@ -259,14 +297,17 @@ def commit_memory(project):
     try:
         top = git("rev-parse", "--show-toplevel")
         real = os.path.realpath(vault)
-        if top.returncode != 0 or os.path.realpath(top.stdout.strip()) != os.path.realpath(root) \
-                or not real.startswith(os.path.realpath(root) + os.sep):
+        over = os.path.realpath(top.stdout.strip()) if top.returncode == 0 else ""
+        # a project in a sub-folder of a repository is committed there, except in a repository of the whole home folder
+        if not over or over == os.path.realpath(os.path.expanduser("~")) or not real.startswith(os.path.realpath(root) + os.sep):
             return ["MÉMOIRE NON COMMITÉE : elle n'est pas dans un dépôt git du projet ; elle est bien enregistrée sur le disque"]
         if git("check-ignore", "-q", "--", real).returncode == 0:
             return ["MÉMOIRE NON COMMITÉE : git l'ignore (.gitignore) ; elle est bien enregistrée sur le disque"]
-        for state in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"):
-            if git("rev-parse", "-q", "--verify", state).returncode == 0:
+        for state in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply"):  # REBASE_HEAD outlives the rebase
+            if os.path.exists(os.path.join(root, git("rev-parse", "--git-path", state).stdout.strip())):
                 return ["MÉMOIRE NON COMMITÉE : une fusion (git merge, rebase) est en cours ; elle est bien enregistrée sur le disque"]
+        if git("symbolic-ref", "-q", "HEAD").returncode != 0:
+            return ["MÉMOIRE NON COMMITÉE : git n'est sur aucune branche (HEAD détachée) ; elle est bien enregistrée sur le disque"]
         staged = git("diff", "--cached", "--quiet", "--", real).returncode != 0
         done = git("add", "--", real)
         if done.returncode == 0 and git("diff", "--cached", "--quiet", "--", real).returncode == 0:
@@ -322,7 +363,7 @@ def verify_manifest(project):
         if not same and not (vault and _raw_kept_in_git(vault, rel, raw[rel])):
             lignes.append("CHECK ROUGE : raw modifié : " + rel)
     if lignes:
-        return (7, lignes)
+        return (7, lignes + ["Pour corriger sans perdre une seule entrée : sealwiki.py repair --project " + shlex.quote(project)])
     # 2026-12-09 (0.4.8 lot 29): the END of the journal gone since the seal is seen. The manifest
     # records log_bytes, the byte length of the log whose sha it records: a log that merely grew
     # (entries added at the end) stays normal; a log whose tail was cut away no longer starts with
@@ -350,8 +391,7 @@ def verify_manifest(project):
         return (9, ["JOURNAL AMPUT\u00c9 : le journal ne contient plus ce qui a \u00e9t\u00e9 "
                     "scell\u00e9 (" + str(sealed_entries) + " entr\u00e9es scell\u00e9es, "
                     + str(n_now) + " aujourd'hui) \u2014 "
-                    + ("le restaurer depuis git ou une sauvegarde" if _ok else
-                       "pour corriger sans perdre une seule entr\u00e9e : sealwiki.py repair --project " + shlex.quote(project))])
+                    + "pour corriger sans perdre une seule entr\u00e9e : sealwiki.py repair --project " + shlex.quote(project)])
     return (0, [])
 
 

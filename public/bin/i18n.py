@@ -132,6 +132,7 @@ TABLE = {
     " aujourd'hui) — pour corriger sans perdre une seule entrée : ": " now): to fix without losing a single entry: ",
     "une fusion (git merge, rebase) est en cours ; elle est bien enregistrée sur le disque": "a git merge or rebase is in progress; it is saved on disk",
     "DÉJÀ SCELLÉ": "ALREADY SEALED",
+    "git n'est sur aucune branche (HEAD détachée) ; elle est bien enregistrée sur le disque": "git is on no branch (detached HEAD); it is saved on disk",
     "OVERVIEW À REVOIR : ": "OVERVIEW TO REVIEW: ",
     " décision(s) journalisée(s) depuis le dernier sceau, ": " decision(s) logged since the last seal, ",
     "overview.md n'a pas bougé : relis-la et mets-la d'accord avec elles.": "overview.md did not change: reread it and bring it in line with them.",

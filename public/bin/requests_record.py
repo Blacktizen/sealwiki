@@ -147,6 +147,8 @@ def owned_requests(session):
         if not place and obj.get("vault"):
             # the folder is gone (deleted worktree, renamed project): its memory was noted then
             place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
+            if not os.path.isdir(place):  # a deleted project: what was said is kept in the personal memory
+                place = "<gone>" if personal.temporary(cwd) else mine
         nowhere = not isinstance(cwd, str) or personal.temporary(cwd)
         turns.append((seq, _clean(body), place, set(), set(), nowhere))
         SAID[(session, seq)] = str(obj.get("ts") or "")[:16].replace("T", " ")

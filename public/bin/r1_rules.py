@@ -38,7 +38,7 @@ GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
 
 APPENDED = re.compile(r"APPENDED entry \d+ to ([^\s\\\"]+)")
 
-TITLE_ARG = re.compile(r'--(?:title|titre)\s+("([^"]*)"|\'([^\']*)\'|(\S+))')
+TITLE_ARG = re.compile(r"--(?:title|titre)(?:\s+|=)")
 
 
 def project_root(folder):
@@ -284,29 +284,56 @@ def landed_in(response):
     return ""
 
 
-QUOTE_IN = "'\\''"
+def shell_word(text, i=0):
+    """(value, end) of the shell word starting at i: 'a'\\''b', "say \\"hi\\"", $'x', 'a '"b" are one word each
+    (2026-12-24, 0.5.9: a title written that way was cut at its first quote, and its entry settled nothing)."""
+    out, n = [], len(text)
+    while i < n:
+        c = text[i]
+        if c.isspace() or c in ";&|)":
+            break
+        if c == "'" or text.startswith("$'", i):
+            ansi = c == "$"
+            i += 2 if ansi else 1
+            while i < n and text[i] != "'":
+                if ansi and text[i] == "\\" and i + 1 < n:
+                    i += 1
+                    out.append({"n": "\n", "t": "\t"}.get(text[i], text[i]))
+                else:
+                    out.append(text[i])
+                i += 1
+            i += 1
+        elif c == '"':
+            i += 1
+            depth = 0
+            while i < n and (text[i] != '"' or depth):
+                if text[i] == "\\" and i + 1 < n:
+                    out.append(text[i + 1] if text[i + 1] in '$`"\\' else text[i:i + 2])
+                    i += 2
+                    continue
+                if text.startswith("$(", i):
+                    depth += 1
+                elif text[i] == ")" and depth:
+                    depth -= 1
+                out.append(text[i])
+                i += 1
+            i += 1
+        elif c == "\\" and i + 1 < n:
+            out.append(text[i + 1])
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out), i
 
 
 def title_of(command):
     """Return the --title value from a journal_add command, or empty string."""
-    if QUOTE_IN in command:  # 'l'\''ete' : one quoted word holding an apostrophe (2026-12-24, 0.5.9)
-        return title_of(command.replace(QUOTE_IN, "\0")).replace("\0", "'")
     match = TITLE_ARG.search(command)
-    if match:
-        # Group 2: double-quoted content, Group 3: single-quoted content, Group 4: unquoted
-        if match.group(2) is not None:
-            import entry_scope  # the shell drops the backslash of \$ inside "..." (2026-12-03)
-            return entry_scope.unescape_double_quoted(match.group(2))
-        if match.group(3) is not None:
-            return match.group(3)
-        if match.group(4) is not None:
-            return match.group(4)
-    return ""
+    return shell_word(command, match.end())[0] if match else ""
 
 
-# a field written --field Cle="value with spaces" reaches the parser as ONE argument
-# Cle=value with spaces (2026-12-09, 0.4.8 lot 35): read it whole, quotes dropped
-FIELD_ARG = re.compile(r'--(?:field|champ)\s+("([^"]*)"|\'([^\']*)\'|([^\'"\s=]+)="([^"]*)"|([^\'"\s=]+)=\'([^\']*)\'|(\S+))')
+FIELD_ARG = re.compile(r"--(?:field|champ)(?:\s+|=)")
 
 
 def entry_text(command):
@@ -315,26 +342,7 @@ def entry_text(command):
     the other pieces of that command are not named by the entry (2026-12-08)."""
     if not isinstance(command, str):
         return ""
-    if QUOTE_IN in command:
-        return entry_text(command.replace(QUOTE_IN, "\0")).replace("\0", "'")
-    parts = []
-    title = title_of(command)
-    if title:
-        parts.append(title)
-    import entry_scope  # the shell drops the backslash of \$ inside "..." (2026-12-03)
-    for match in FIELD_ARG.finditer(command):
-        if match.group(2) is not None:
-            parts.append(entry_scope.unescape_double_quoted(match.group(2)))
-        elif match.group(3) is not None:
-            parts.append(match.group(3))
-        elif match.group(4) is not None:
-            # --field Cle="value with spaces": Cle=value, the whole value, quotes dropped
-            parts.append(match.group(4) + "=" + entry_scope.unescape_double_quoted(match.group(5)))
-        elif match.group(6) is not None:
-            parts.append(match.group(6) + "=" + match.group(7))
-        elif match.group(8) is not None:
-            parts.append(match.group(8))
-    return " ".join(parts)
+    return " ".join(p for p in [title_of(command)] + [shell_word(command, m.end())[0] for m in FIELD_ARG.finditer(command)] if p)
 
 
 def entry_named(entry, command):
@@ -1114,6 +1122,9 @@ def opaque_call(entry, command, snap, bg_launch=False):
     return True
 
 
+ONLY_STASH = re.compile(r"\s*(?:cd\s+(?:\"[^\"]*\"|'[^']*'|[^\s;&|]+)\s*&&\s*)?git(?:\s+-C\s+\S+)?\s+stash\b[^;&|\n]*$")
+
+
 def executed_calls(entries):
     """In log order: (entry, "bash", command) and (entry, "write", absolute path) for finished calls.
 
@@ -1129,6 +1140,9 @@ def executed_calls(entries):
     for entry in entries:
         if id(entry) in bash:
             command = bash[id(entry)]
+            if ONLY_STASH.match(command):  # work set aside or taken back: nothing new to note, and a note written
+                yield entry, "bash", command  # in between made "git stash pop" fail (2026-12-24, 0.5.9)
+                continue
             import shell_writes  # a write made through the terminal is a write too (2026-12-03)
             call_id = entry.get("id")
             framed = call_id in snap  # the two snapshots ran for this call (lot 4)

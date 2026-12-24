@@ -16,6 +16,10 @@
 - Closing one window never buries the unlogged work of another one; back on main, what was noted and closed on another branch is not claimed again.
 - A refused commit or a merge in progress never leaves the memory staged for your next commit; a broken journal names `repair`, not a restore.
 - `init` in a sub-folder never nests a git repository.
+- A file written by a sub-agent that outlives your turn is seen, and its scratch scripts are no longer claimed.
+- `repair` also brings back, from the git history, what was sealed on a deleted branch or left in a stash. The memory is never committed on a detached HEAD.
+- `~/Documents`, `~/Desktop`, `~/Projects`... never become a project; two memories created the same day are never taken for one; `none` in a sub-folder is respected; projects in iCloud Drive get their memory.
+- An entry whose title holds quotes settles its work; `git stash` and `git stash pop` ask for nothing.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

@@ -63,6 +63,7 @@ DELAY = 5.0  # seconds: past it there is no snapshot at all, and the tool is nev
 ABSENT = "absent"  # the value of a file the status lists but the disk no longer holds
 STATUS = b" MARCUTD!?~TV"  # porcelain status letters (space = unchanged in that column)
 KEEP = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+IN_FLIGHT = 900  # seconds: a call can run for 10 minutes, and outlive the turn when a sub-agent made it
 STALE = 24 * 3600  # a snapshot left by a call that never came back is dropped after a day
 SNAP_DIR = os.path.join(".sealwiki", "instantanes")
 INDEX_DIR = "instantanes-index"  # under sessions_root(): call id -> the folder the call started in
@@ -527,9 +528,9 @@ def drop_unreturned(cwd, entries):
 
     A call refused at PreToolUse has a before-snapshot and no after-snapshot at all: it never
     ran, so its snapshot is not the trace of a gesture and would sit on the disk for a day
-    (_prune drops only a snapshot older than STALE). Called at the end of the turn, when no
-    call of this session is still in flight: an id this session never returned is a call that
-    never acted (2026-12-08, lot 9). Never raises."""
+    (_prune drops only a snapshot older than STALE). Called at the end of the turn: an id
+    this session never returned, older than IN_FLIGHT, is a call that never acted
+    (2026-12-08, lot 9). Never raises."""
     try:
         root, vault = _project(cwd)
         if not root:
@@ -556,6 +557,8 @@ def drop_unreturned(cwd, entries):
                 continue
             path = os.path.join(folder, _snap_name(call_id))
             try:
+                if time.time() - os.path.getmtime(path) < IN_FLIGHT:
+                    continue  # 2026-12-24 (0.5.9): a sub-agent may still run it after the main turn ended
                 os.remove(path)
                 gone.append(path)
             except OSError:

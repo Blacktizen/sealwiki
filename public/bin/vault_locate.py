@@ -67,6 +67,21 @@ def vault_of(folder):
     return ""
 
 
+def closed_here(folder):
+    """True when the .memoire of this folder says "none", or names a memory that is not there any more."""
+    try:
+        with open(os.path.join(folder, ".memoire"), "r", encoding="utf-8") as handle:
+            lines = [l.strip() for l in handle if l.strip() and not l.startswith("#")]
+    except (OSError, ValueError):
+        return False
+    if not lines:
+        return False
+    if lines[0].lower() in ("none", "aucune"):
+        return True
+    target = os.path.expanduser(lines[0])
+    return os.path.isabs(target) and not os.path.exists(target)
+
+
 def resolve(folder):
     if folder is None or folder == "":
         return ("", "")
@@ -83,6 +98,8 @@ def resolve(folder):
             if vault == current and vault_of(os.path.dirname(current)) == current:
                 return (os.path.dirname(current), vault)
             return (current, vault)
+        if closed_here(current):  # "none", or a memory that moved: never the memory of the parent (0.5.9)
+            return ("", "")
         if os.path.exists(os.path.join(current, ".git")):
             # 2026-12-08 lot 5 : un .git FICHIER (worktree git, submodule) est une frontiere
             # comme un dossier .git : le projet attache ne remonte pas au vault du parent.

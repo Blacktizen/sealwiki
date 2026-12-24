@@ -22,7 +22,7 @@ COMMIT = re.compile(r"\bgit" + r1_rules.GIT_GLOBAL + r"\s+commit\b")
 
 def _other_branches(log_file, title):
     """The versions of a log committed on other branches, when the title is not in the one on disk: work noted and
-    closed on a branch is still noted once the user is back on main (2026-12-24, 0.5.9)."""
+    closed on a branch is still noted once the user is back on main, and a note set aside by git stash comes back with it (2026-12-24, 0.5.9)."""
     import subprocess
     try:
         with open(log_file, "r", encoding="utf-8") as handle:
@@ -30,7 +30,7 @@ def _other_branches(log_file, title):
                 return []
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         base = ["git", "-C", os.path.dirname(log_file)]
-        tips = subprocess.run(base + ["log", "--branches", "-n", "20", "--format=%H", "--not", "HEAD", "--", "log.md"],
+        tips = subprocess.run(base + ["log", "--all", "-n", "20", "--format=%H", "--not", "HEAD", "--", "log.md"],
                               capture_output=True, text=True, env=env, timeout=10).stdout.split()
         return [subprocess.run(base + ["show", c + ":./log.md"], capture_output=True, text=True, env=env, timeout=10).stdout
                 for c in tips]

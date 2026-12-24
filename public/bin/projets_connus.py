@@ -90,7 +90,7 @@ def _follow_rename(entry):
     """The same memory under another folder, while the old folder is gone: what was said there follows it."""
     gone = _state("projets_partis.json")
     old = [v for v, i in gone.items() if i and i == entry["id"] and not os.path.isdir(v)]
-    if not old:
+    if len(old) != 1:
         return
     moved = _state("projets_renommes.json")
     for vault in old:
@@ -143,7 +143,9 @@ def record(root, vault):
             return
         entry = {"name": os.path.basename(root), "root": root, "vault": vault, "id": memory_id(vault)}
         entries = known()
-        _follow_rename(entry)
+        # a memory already known did not move; an id several memories share (made before 0.5.9) proves nothing
+        if entry["id"] and not any(p.get("root") == root or p.get("id") == entry["id"] for p in entries):
+            _follow_rename(entry)
         updated = [entry if p.get("root") == root else p for p in entries]
         if not any(p.get("root") == root for p in updated):
             updated.append(entry)

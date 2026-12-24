@@ -481,7 +481,8 @@ def _doctor_hook():
             # 2026-12-17 : le dossier personnel n'est pas un projet ; y créer une mémoire surprendrait.
             liste = "\n".join(["Projets connus :"] + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", ""))
                                                      for p in connus])
-            if os.path.realpath(cwd) in (os.path.realpath(os.path.expanduser("~")), os.sep):
+            if os.path.realpath(cwd) in (os.path.realpath(os.path.expanduser("~")), os.sep) or (
+                    accueil_guard.always_shelf(cwd) and not accueil_guard.vault_locate.resolve(cwd)[0]):
                 bandeau[1] = CLOTURE
                 context = ("sealwiki : ce dossier n'est pas un projet, n'y crée pas de mémoire. "
                            "Si l'utilisateur démarre un projet, crée-lui un dossier et, avant son premier fichier, sa mémoire : python3 "
@@ -557,10 +558,34 @@ def _repair(project):
     try:
         with open(log_path, "r", encoding="utf-8") as handle:
             text = handle.read()
+        import seal_cmd
         if chain_rules.verify(text)[0]:
-            print("REPAIR: nothing to repair")
-            return 0
-        kept, count, changed, torn = chain_rules.rechain(text)
+            lost = seal_cmd.find_lost(root)
+            if lost is None:
+                print("REPAIR: nothing to repair")
+                return 0
+            back, files, missing = lost
+            for rel, data in files.items():
+                os.makedirs(os.path.dirname(os.path.join(vault, "raw", rel)), exist_ok=True)
+                with open(os.path.join(vault, "raw", rel), "wb") as handle:
+                    handle.write(data)
+                print("BROUGHT BACK from git: raw/" + rel)
+            manifest = seal_cmd._manifest_path(root)
+            if back is None:  # nowhere in git: say it, and let the work go on
+                os.replace(manifest, manifest + ".lost")
+                print("The last seal is set aside. Not found anywhere in git, TELL THE USER: "
+                      + ", ".join(["raw/" + m for m in missing] or ["sealed log entries"]))
+                return 0
+            lines, start = text.split("\n"), 0
+            for i, line in enumerate(lines):
+                if history_seal.MARKER.fullmatch(line):
+                    start = i + 1
+            first = next((i for i in range(start, len(lines)) if lines[i].startswith("## [")), len(lines))
+            print("BROUGHT BACK from git: the sealed entries that were no longer on disk")
+            joined = back.rstrip("\n") + "\n\n" + "\n".join(lines[first:])
+        else:
+            joined = text
+        kept, count, changed, torn = chain_rules.rechain(joined)
         if kept is None:
             sys.stderr.write("REPAIR REFUSED: " + torn + "\n")
             return 4
@@ -578,7 +603,6 @@ def _repair(project):
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(draft, log_path)
-        import seal_cmd
         seal_cmd.reseal_manifest(root, count)
         print("REPAIRED: " + str(count) + " entries kept and chained again; the log as it was is saved to " + repair_path)
         if torn:
