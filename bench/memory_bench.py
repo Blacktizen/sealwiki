@@ -4030,6 +4030,72 @@ if run("cq"):
     x = stop("cq6", a)
     report("cq", "(a note that was refused) settles nothing", blocked(x) and "late.txt" in x, x[:300])
 
+# cr - 0.5.9: sixth round of the Sonnet testers, creation (2026-12-24)
+if run("cr"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    a, va = mkproj("cralpha")
+    b, vb = mkproj("crbeta")
+    start("cr0", b)
+    commit = lambda m: "git -c user.name=t -c user.email=t@t commit --allow-empty -qm " + m
+    for k_, said in enumerate(("No, on garde SQLite.", "Quand même, on garde SQLite.", "No, we decided to use SQLite.", "No, decidimos usar SQLite.")):
+        ready("cr1%d" % k_, a, va)
+        prompt("cr1%d" % k_, a, said)
+        x = stop("cr1%d" % k_, a)
+        report("cr", "(%s) heard as a decision" % said, blocked(x) and "SQLite" in x, x[:300])
+        tool("cr1%d" % k_, a, "Bash", {"command": jadd(va, "sqlite %d" % k_, "Decision=garde use usar SQLite")})
+    for k_, said in enumerate(("Si tu veux, on garde SQLite.", "If possible we decided to use SQLite?", "No hemos decidido usar SQLite.")):
+        ready("cr2%d" % k_, a, va)
+        prompt("cr2%d" % k_, a, said)
+        x = stop("cr2%d" % k_, a)
+        report("cr", "(%s) not a decision" % said, not blocked(x), x[:300])
+
+    ready("cr3", a, va)
+    tool("cr3", a, "Bash", {"command": commit("wip")})
+    tool("cr3", a, "Bash", {"command": "cd ../crbeta && " + commit("wip")})
+    x = stop("cr3", a)
+    report("cr", "(same message in two projects) both memories are named", blocked(x) and "cralpha/vault" in x and "crbeta/vault" in x, x[:900])
+    tool("cr3", a, "Bash", {"command": jadd(va, "wip a", "Fait=git commit wip")})
+    x = stop("cr3", a)
+    report("cr", "(same message in two projects) the note of one leaves the other", blocked(x) and "crbeta/vault" in x and "cralpha/vault" not in x, x[:900])
+    tool("cr3", a, "Bash", {"command": jadd(vb, "wip b", "Fait=git commit wip")})
+    x = stop("cr3", a)
+    report("cr", "(same message in two projects) noted in both, the turn ends", not blocked(x), x[:500])
+
+    ready("cr5", a, va)
+    prompt("cr5", a, "commite les deux")
+    tool("cr5", a, "Bash", {"command": commit("alpha-login")})
+    tool("cr5", a, "Bash", {"command": "cd ../crbeta && " + commit("beta-invoice")})
+    tool("cr5", a, "Bash", {"command": jadd(va, "login", "Fait=git commit alpha-login done")})
+    x = stop("cr5", a)
+    report("cr", "(two commits, one noted) the other is claimed or written in its own memory",
+           "beta-invoice" in open(os.path.join(vb, "log.md")).read() or blocked(x) and "crbeta/vault" in x, x[:500])
+
+    ready("cr6", a, va)
+    tool("cr6", a, "Bash", {"command": "sh -c 'mkdir -p web/dist api/dist; for i in $(seq 25); do echo x > web/dist/f$i.js; done; for i in 1 2 3; do echo x > api/dist/f$i.js; done'"})
+    tool("cr6", a, "Bash", {"command": jadd(va, "api built", "Fait=built api/dist/: api/dist/f1.js api/dist/f2.js api/dist/f3.js")})
+    x = stop("cr6", a)
+    report("cr", "(a small api/dist noted) the big web/dist is still claimed", blocked(x) and "web/dist" in x, x[:400])
+    tool("cr6", a, "Bash", {"command": jadd(va, "web built", "Fait=built web/dist/")})
+    x = stop("cr6", a)
+    report("cr", "(web/dist noted too) the turn ends", not blocked(x), x[:400])
+
+    dev = os.path.join(HOME, "dev")
+    for name in ("un", "deux"):
+        os.makedirs(os.path.join(dev, name))
+        subprocess.run(["git", "init", "-q", os.path.join(dev, name)], env=ENV)
+    open(os.path.join(dev, "README.md"), "w").write("x")
+    for name in ("un", "deux"):
+        if os.path.exists(os.path.join(ENV["SEALWIKI_HOME"], "projets.json")):
+            os.remove(os.path.join(ENV["SEALWIKI_HOME"], "projets.json"))
+        start("cr4", dev)
+        tool("cr4", dev, "Write", {"file_path": os.path.join(dev, name, "x.py"), "content": "x"})
+    report("cr", "(~/dev, a README and two repositories) one memory each", all(os.path.isfile(os.path.join(dev, n, "vault", "log.md")) for n in ("un", "deux"))
+           and not os.path.exists(os.path.join(dev, "vault")), str(os.listdir(dev)))
+
+    sys.path.insert(0, BIN)
+    import snap_writes
+    report("cr", "(a plain word) is not a neighbour project", not snap_writes._path_named("app", "npm run app build") and snap_writes._path_named("app", "sh ../app/x.sh"))
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

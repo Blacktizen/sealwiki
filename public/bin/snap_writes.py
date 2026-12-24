@@ -407,6 +407,12 @@ def _prune(folder):
             pass
 
 
+def _path_named(name, command):
+    """The name stands as a folder in the command (beta/x, ../beta, 'beta'), not as a plain word."""
+    name = re.escape(name)
+    return bool(re.search(r"/" + name + r"(?![\w-])|(?<![\w.-])" + name + r"/|(['\"])" + name + r"\1", command))
+
+
 def others(command, cwd):
     """Roots of the other projects a command names: "cd ../beta && sh gen.sh" writes in beta, and the snapshots of the
     project the session is open in saw nothing (2026-12-24, 0.5.9). Three at most, none for a command that only reads."""
@@ -420,7 +426,7 @@ def others(command, cwd):
         named = [r1_rules.strip_outer_quotes(m.group(1)) for rule in (r1_rules.CD_ARG, r1_rules.GIT_DIR_ARG) for m in rule.finditer(command)]
         folders = [os.path.join(cwd, os.path.expanduser(n)) for n in named]
         folders += [p["root"] for p in projets_connus.known()
-                    if re.search(r"(?<![\w.-])" + re.escape(os.path.basename(p["root"])) + r"(?![\w-])", command)]
+                    if _path_named(os.path.basename(p["root"]), command)]
         mine, out = os.path.realpath(_project(cwd)[0] or os.sep), []
         for folder in folders:
             root = _project(folder)[0] if os.path.isdir(folder) else ""

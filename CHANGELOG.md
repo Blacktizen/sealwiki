@@ -31,6 +31,7 @@
 - Several commands running together (sub-agents): a commit or a file seen by all of them is claimed once.
 - A commit made in another project (`git -C ../beta commit`) is noted in the memory of that project; what is decided outside any project is personal.
 - Two projects in one session: a script run in the other project is seen, two files or folders of the same name are noted apart, and automatic notes are written one per project.
+- "No, we keep SQLite" is a decision. Commits with the same message in two projects are noted apart, and a note in one project never settles the commit of another. `~/dev` with a README and several repositories keeps one memory per repository.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

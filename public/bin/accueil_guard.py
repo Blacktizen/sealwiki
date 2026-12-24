@@ -92,11 +92,14 @@ def is_shelf(folder):
         inside = [n for n in os.listdir(folder) if not n.startswith(".")]
     except OSError:
         inside = []
+    usual = os.path.basename(folder).lower() in SHELVES
+    if usual and sum(1 for n in inside if os.path.exists(os.path.join(folder, n, ".git"))) > 1:
+        return True  # ~/dev with a README and two repositories: each repository has its memory
     git = lambda n: any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault"))  # a repository named app is a project
     if any(os.path.isfile(os.path.join(folder, n)) or n.lower() in INNER and not git(n) for n in inside):
         return False
     held = sum(1 for n in inside if any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault")))
-    return held > 1 or os.path.basename(folder).lower() in SHELVES
+    return held > 1 or usual
 
 
 def under_shelf(shelf, tool, tool_input, cwd):

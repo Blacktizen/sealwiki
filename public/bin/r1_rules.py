@@ -827,18 +827,23 @@ def settle_bulk(paths, made, named):
     """Files that commands made by the dozen in one folder are settled by the name of that folder, written "folder/"
     (2026-12-24, 0.5.9: sixty files in venv/ had to be named one by one). Naming one of its files, or saying the word
     in a sentence, settles nothing else; a file written by hand is always named itself."""
-    made = [p for p in paths if p in made]
+    every, made = made, [p for p in paths if p in made]
     if len(made) < BULK or not isinstance(named, str):
         return paths
     import entry_scope
     if entry_scope.is_requests_entry(named):
         return paths
     gone, big = set(), bulk_folders(made)
+    others = {f for _r, f in big}  # and every folder of the other files: a small api/dist counts too
+    for folder in {os.path.realpath(os.path.dirname(path)) for path in every}:
+        while folder not in others and len(folder) > 1:
+            others.add(folder)
+            folder = os.path.dirname(folder)
     for (_root, folder), files in big.items():
         name, parts, size = os.path.basename(folder), folder.split(os.sep), 1
         # web/dist and api/dist: "dist/" says neither, the path that tells them apart is asked for
         while name not in INSTALLED and size < len(parts) and any(
-                f != folder and f.split(os.sep)[-size:] == parts[-size:] for _r, f in big):
+                f != folder and f.split(os.sep)[-size:] == parts[-size:] for f in others):
             size += 1
         name = "/".join(parts[-size:])
         after = r"(?![A-Za-z0-9_/-]|\.\w)|" if name in INSTALLED else ""
@@ -1353,6 +1358,29 @@ def same_name_elsewhere(before, after, vaults):
             and any(os.path.basename(q) == os.path.basename(p) and home[q] in mine for q in twice)]
 
 
+class Gesture(str):
+    """The text of a git command still to note, and the repository it ran in: "wip" of alpha is not "wip" of beta."""
+    repo = ""
+
+
+def other_vault(item, entry):
+    """The memory of the project a pending commit was made in, when it is not the one this entry is written from; else ""."""
+    if item[0] != "git" or not item[3:] or not os.path.isabs(item[3]):
+        return ""
+    import vault_locate
+    real = lambda folder: os.path.realpath(vault_locate.resolve(folder)[1] or os.sep)
+    vault = real(item[3])
+    return "" if vault in (os.sep, real(entry.get("cwd", "") or os.sep)) else vault
+
+
+def made_elsewhere(item, entry, command):
+    """True when a pending commit was made in another project than the one this entry is written in (0.5.9)."""
+    vault = other_vault(item, entry)
+    noted = [os.path.realpath(v) for v in log_vaults(command, entry.get("cwd", ""))] if vault else []
+    inside = lambda v: (vault + os.sep).startswith(os.path.dirname(v) + os.sep)  # a project inside the other
+    return bool(noted) and vault not in noted and not any(inside(v) for v in noted)
+
+
 def note_refused(after_response):
     """True when journal_add answered that it wrote nothing."""
     text = str(after_response or "")
@@ -1416,8 +1444,8 @@ DECISION_MARKERS = [
 # before the marker, in its sentence: a question, a condition or an explanation asked for, not a decision (0.5.9)
 # Only the few words just before the marker count: "Before lunch we decided to use Redis" is a decision.
 EMBEDDED = re.compile(r"(?:^|[\s,;:('])(?:(?:si|pourquoi|comment|quand|lorsque|est-ce qu\w*|ce qu\w*|quel\w*|what|why|how|when|whether|"
-                      r"if|which|where|unless|cu[a\u00e1]ndo|c[o\u00f3]mo|qu[e\u00e9]|cu[a\u00e1]l\w*|d[o\u00f3]nde|cuando)(?:[\s,']+[^\s,;:]+){0,3}"
-                      r"|did|do|does|before|avant (?:que |qu')?|no|nunca|a[u\u00fa]n no|antes de que)[\s,']*$", re.I)
+                      r"if|which|where|unless|cu[a\u00e1]ndo|c[o\u00f3]mo|qu[e\u00e9]|cu[a\u00e1]l\w*|d[o\u00f3]nde|cuando)(?:[\s']+[^\s,;:]+){0,3}"
+                      r"|did|do|does|before|avant (?:que |qu')?|no|nunca|a[u\u00fa]n no|antes de que)[\s']*$", re.I)  # "No, on garde SQLite" decides
 DECISION_RE = re.compile(r"(?<!\w)(?:" + "|".join(DECISION_MARKERS) + r")(?![\w-])", re.IGNORECASE)  # whole words: "son garde-fou" is not "on garde"
 
 # What is cited between angle quotes (chr(171)/chr(187)), straight quotes "...", backticks `...`
@@ -1721,7 +1749,6 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
     pending_since = None  # ts of the first pending gesture
     write_paths = []
     made = set()  # those a command wrote, by its snapshots or its text
-    pending_repo = {}  # pending git text -> the repository it ran in, when the command names one
     pending_extra = {}  # 2026-12-08 lot 10: pending MCP text -> [its full target], the word
     # that names this call alone (query included) when its other words are shared with another call
     for entry, kind, command in log_order_calls(entries):
@@ -1767,10 +1794,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     if gesture_in(piece) != "":
                         text = piece
                         break
-            pending.append(("git", gesture_full(text), minute))
-            repo = command_repo(command, entry.get("cwd", ""))
-            if repo != os.path.normpath(entry.get("cwd", "") or "."):
-                pending_repo[gesture_full(text)] = repo
+            pending.append(("git", gesture_full(text), minute, command_repo(command, entry.get("cwd", ""))))
             if pending_since is None:
                 pending_since = entry.get("ts")
         if gesture == "" and command not in mcp_texts and not is_close_command(command):
@@ -1780,9 +1804,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
             # tool_after line does not exist yet, so it looks opaque and counted itself as a gesture
             ref_texts = snaprefs.get(entry.get("id"), ())
             for ref_text in ref_texts:
-                pending.append(("git", ref_text, minute))
-                if ref_roots.get(ref_text):
-                    pending_repo[ref_text] = ref_roots[ref_text]
+                pending.append(("git", ref_text, minute, ref_roots.get(ref_text, "")))
                 if pending_since is None:
                     pending_since = entry.get("ts")
             if not ref_texts and opaque_call(entry, command, snap,
@@ -1842,7 +1864,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     # that lands after it and names a distinctive word of the decision
                     # (2026-12-08, lot 2)
                     pending = [item for item in pending
-                               if item[0] == "write"
+                               if item[0] == "write" or made_elsewhere(item, entry, command)
                                or (item[0] == "git" and not entry_scope.names_gesture(
                                        item[1], named, shared=shared,
                                        extra=pending_extra.get(item[1])))
@@ -1876,12 +1898,12 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                         pending_since = pending_since if pending else None
-                away = [item for item in pending if item[0] == "git" and pending_repo.get(item[1])]
+                away = [item for item in pending if other_vault(item, entry)]
                 if away:  # "git -C ../beta commit": the note of that commit is in the memory of beta (2026-12-24, 0.5.9)
                     import entry_scope
                     named = entry_named(entry, command)
                     for item in away:
-                        alt = dict(entry, cwd=pending_repo[item[1]])
+                        alt = dict(entry, cwd=item[3])
                         if entry_scope.names_gesture(item[1], named) and landed(command, alt, pending_since):
                             pending.remove(item)
                     pending_since = pending_since if pending else None
@@ -1892,7 +1914,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                    if not (item[2] is not None and any(n >= item[2] for n in named_minutes))]
     result = []
     write_line_done = False
-    for kind, text, _minute in pending:
+    for kind, text, _minute, *repo in pending:
         if kind == "write":
             if write_paths and not write_line_done:
                 names = bulk_names(write_paths, made)
@@ -1901,7 +1923,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
         elif kind == "said":
             result.append("decision said: " + text)
         else:
-            result.append(text)
+            result.append(Gesture(text))
+            result[-1].repo = repo[0] if repo else ""
     return result
 
 

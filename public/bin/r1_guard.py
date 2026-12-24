@@ -286,7 +286,10 @@ def placed(missing, folder, entries):
     for entry in entries:
         if isinstance(entry.get("snap_ref_roots"), dict):
             git.update(entry["snap_ref_roots"])
-    for item in map(str, missing):
+    for item in missing:
+        repo, item = getattr(item, "repo", ""), str(item)
+        if repo:
+            git[item] = repo
         if item.startswith("write: "):
             for name in item[len("write: "):].split(", "):
                 held = written.get(name)
@@ -730,10 +733,22 @@ def autotest():
             session_log.append("s1", before("b2", "python3 " + journal_add_path + " --vault " + os.path.join(valid_vault, "vault") + " --title \"push t1\" --field Decision=d", base))
             session_log.append("s1", after("b2", journal_output))
 
+            # noted in the memory of another project: still claimed (one memory per project, 2026-12-24)
+            proc_4w = subprocess.run([sys.executable, __file__, "--session", "s1"], capture_output=True, text=True, env=env)
+            own = os.path.join(base, "repo", "vault")
+            kept = open(os.path.join(own, "log.md")).read() if os.path.isfile(os.path.join(own, "log.md")) else None
+            with open(os.path.join(own, "log.md"), "w") as handle:
+                handle.write("# Log\n\n" + genesis_entry)
+            subprocess.run([sys.executable, journal_add_path, "--vault", own, "--title", "push t1", "--field", "Decision=git push"], capture_output=True, text=True, env=env)
+            session_log.append("s1", before("b3", "python3 " + journal_add_path + " --vault " + own + " --title \"push t1\" --field \"Decision=git push\"", base))
+            session_log.append("s1", after("b3", journal_output))
             proc_4b = subprocess.run([sys.executable, __file__, "--session", "s1"], capture_output=True, text=True, env=env)
-            ok_4b = proc_4b.returncode == 0 and "R1 OK s1" in proc_4b.stdout
+            ok_4b = proc_4w.returncode == 6 and proc_4b.returncode == 0 and "R1 OK s1" in proc_4b.stdout
             proc_4c = subprocess.run([sys.executable, __file__], input=json.dumps({"session_id": "s1"}), capture_output=True, text=True, env=env)
             ok_4c = proc_4c.returncode == 0 and proc_4c.stdout == ""
+            if kept is not None:
+                with open(os.path.join(own, "log.md"), "w") as handle:
+                    handle.write(kept)
             if ok_4a and ok_4b and ok_4c:
                 results.append(("PASS", "test4 session 6->0 hook empty", "6/0/empty"))
             else:
