@@ -423,7 +423,7 @@ def others(command, cwd):
         command = safe_vars.resolve(command)
         if not command or r1_rules.reads_only(command):
             return []
-        named = [r1_rules.strip_outer_quotes(m.group(1)) for rule in (r1_rules.CD_ARG, r1_rules.GIT_DIR_ARG) for m in rule.finditer(command)]
+        named = [r1_rules.strip_outer_quotes(m.group(1)).replace("\\ ", " ") for rule in (r1_rules.CD_ARG, r1_rules.GIT_DIR_ARG) for m in rule.finditer(command)]
         folders = [os.path.join(cwd, os.path.expanduser(n)) for n in named]
         folders += [p["root"] for p in projets_connus.known()
                     if _path_named(os.path.basename(p["root"]), command)]

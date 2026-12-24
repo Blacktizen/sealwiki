@@ -63,11 +63,12 @@ def folder_of(cwd):
 
 
 SHELVES = ("projets", "projects", "projet", "code", "dev", "developer", "repos", "workspace", "workspaces", "github",
-           "gitlab", "sites", "clients", "documents", "desktop", "bureau", "downloads", "travail", "work", "proyectos")
+           "gitlab", "sites", "clients", "documents", "desktop", "bureau", "downloads", "travail", "work", "proyectos",
+           "documentos", "escritorio", "descargas")
 
 
 ALWAYS = ("documents", "desktop", "bureau", "downloads", "téléchargements", "projets", "projects", "proyectos", "repos",
-          "github", "gitlab", "workspaces")
+          "github", "gitlab", "workspaces", "documentos", "escritorio", "descargas")
 INNER = ("src", "docs", "doc", "lib", "test", "tests", "app", "public", "assets", "bin", "scripts", "images", "img", "css", "js",
          "data", "components", "pages")  # what a project holds, never a project of its own
 
@@ -96,7 +97,8 @@ def is_shelf(folder):
     if usual and sum(1 for n in inside if os.path.exists(os.path.join(folder, n, ".git"))) > 1:
         return True  # ~/dev with a README and two repositories: each repository has its memory
     git = lambda n: any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault"))  # a repository named app is a project
-    if any(os.path.isfile(os.path.join(folder, n)) or n.lower() in INNER and not git(n) for n in inside):
+    named = ("app", "test", "data", "scripts") if usual else ()  # ~/code/app may well be a project named app
+    if any(os.path.isfile(os.path.join(folder, n)) or n.lower() in INNER and n.lower() not in named and not git(n) for n in inside):
         return False
     held = sum(1 for n in inside if any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault")))
     return held > 1 or usual

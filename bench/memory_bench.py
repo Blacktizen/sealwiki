@@ -2282,14 +2282,14 @@ if run("bq"):
     report("bq", "(e) an entry counts only for the path it names",
            blocked(s), s[:300])
     # (f) (lot 54b) write pc/c3.txt from cwd pa, entry in va (the cwd project's OWN vault)
-    # naming c3.txt: the ordinary settle still settles it -- the lot 54 rule only ADDS
-    # settlements, it never removes one (regression measured 11/12 on the lot 54 commit).
+    # naming c3.txt: settled there until 2026-12-24; now one memory per project, so the file is
+    # asked for in the memory of ITS project, and the entry in va settles nothing (0.5.9).
     ready("sbq6", pa, va)
     tool("sbq6", pa, "Bash", {"command": "echo x > " + os.path.join(pc, "c3.txt")})
     tool("sbq6", pa, "Bash", {"command": jadd(va, "c3 ecrit", "Decision=write: c3.txt")})
     s = stop("sbq6", pa)
-    report("bq", "(f) an entry in the cwd vault still settles an outside write (no regression)",
-           not blocked(s), s[:300])
+    report("bq", "(f) a file of project C noted in the cwd vault is still asked for, in C's vault",
+           blocked(s) and os.path.basename(pc) + "/vault" in s, s[:300])
 
 # bs — code held by a heredoc or by quotes is data, never a file name; real writes stay seen; an entry
 # whose text comes from $(cat file) settles what it really wrote; the block message fits the reader
@@ -4095,6 +4095,103 @@ if run("cr"):
     sys.path.insert(0, BIN)
     import snap_writes
     report("cr", "(a plain word) is not a neighbour project", not snap_writes._path_named("app", "npm run app build") and snap_writes._path_named("app", "sh ../app/x.sh"))
+
+# cs - 0.5.9: what the real sessions and the seventh round showed (2026-12-24)
+if run("cs"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    a, va = mkproj("cs moving house")
+    ready("cs1", a, va)
+    prompt("cs1", a, "mets le budget a jour")
+    tool("cs1", a, "Bash", {"command": "echo camion,530 > budget.csv && " + jadd("'" + va + "'", "mover", "Decision=truck 530 EUR")})
+    tool("cs1", a, "Bash", {"command": "perl -pi -e 's/^updated.*/updated: today/' vault/overview.md && cat vault/overview.md"})
+    x = stop("cs1", a)
+    report("cs", "(overview updated after the note) the file is written in automatically, no block", not blocked(x) and "budget.csv" in open(os.path.join(va, "log.md")).read(), x[:500])
+    ready("cs2", a, va)
+    tool("cs2", a, "Bash", {"command": "echo x > plan.txt"})
+    x = stop("cs2", a)
+    report("cs", "(a folder with spaces) the command given can be run as it is", blocked(x) and "moving house/vault' --title" in x, x[:500])
+    tool("cs2", a, "Bash", {"command": jadd("'" + va + "'", "plan", "Fait=plan.txt")})
+
+    b, vb = mkproj("csbeta")
+    start("cs3", b)
+    c, vc = mkproj("csalpha")
+    ready("cs3", c, vc)
+    tool("cs3", c, "Write", {"file_path": os.path.join(b, "index.html"), "content": "x"})
+    tool("cs3", c, "Bash", {"command": jadd(vc, "page", "Fait=index.html written")})
+    x = stop("cs3", c)
+    report("cs", "(a file of the neighbour noted here) is asked for there", blocked(x) and "csbeta/vault" in x, x[:500])
+    tool("cs3", c, "Bash", {"command": jadd(vb, "page", "Fait=index.html written")})
+    x = stop("cs3", c)
+    report("cs", "(then noted there) the turn ends", not blocked(x), x[:500])
+
+    notes = os.path.join(HOME, "Notes")
+    pair = []
+    for name in ("Alpha", "Beta"):
+        p_, v_ = mkproj("csout" + name)
+        os.makedirs(notes, exist_ok=True)
+        shutil.move(v_, os.path.join(notes, name))
+        open(os.path.join(p_, ".memoire"), "w").write(os.path.join(notes, name) + "\n")
+        subprocess.run("git add -A; git -c user.name=t -c user.email=t@t commit -qm init", shell=True, cwd=p_, env=ENV)
+        pair.append((p_, os.path.join(notes, name)))
+    (p1, v1), (p2, v2) = pair
+    start("cs4", p1)
+    tool("cs4", p1, "Read", {"file_path": os.path.join(v1, "overview.md")})
+    tool("cs4", p1, "Bash", {"command": "git -C " + p2 + " -c user.name=t -c user.email=t@t commit --allow-empty -qm invoice"})
+    tool("cs4", p1, "Bash", {"command": jadd(v1, "commit", "Fait=git commit invoice")})
+    x = stop("cs4", p1)
+    report("cs", "(memories side by side in one notes folder) the neighbour's commit is asked for there", blocked(x) and "Notes/Beta" in x, x[:500])
+
+    for shelf_, inside_, made_ in (("code", ("meteo", "app"), "jeu"), ("Documentos", (), "tienda")):
+        if os.path.exists(os.path.join(ENV["SEALWIKI_HOME"], "projets.json")):
+            os.remove(os.path.join(ENV["SEALWIKI_HOME"], "projets.json"))
+        d_ = os.path.join(HOME, shelf_)
+        for n_ in inside_:
+            os.makedirs(os.path.join(d_, n_), exist_ok=True)
+        os.makedirs(d_, exist_ok=True)
+        start("cs5", d_)
+        tool("cs5", d_, "Write", {"file_path": os.path.join(d_, made_, "main.py"), "content": "x"})
+        report("cs", "(~/%s) the new project has its own memory" % shelf_, os.path.isfile(os.path.join(d_, made_, "vault", "log.md")) and not os.path.exists(os.path.join(d_, "vault")), str(os.listdir(d_)))
+
+    sys.path.insert(0, BIN)
+    import r1_rules
+    no = ["ajoute un bouton Je valide", "the button says from now on", "Can you check that we go with https everywhere", "Au cas où on garde l'ancien, dis-le.", "Once we decide I'll tell you",
+          "Todavía no hemos decidido nada.", "Dis-moi si on garde l'ancien menu.", "Explain why we decided to use React."]
+    yes = ["Así que decidimos usar SQLite.", "Je confirme que je valide la maquette.", "Parce que c'est plus simple, on garde SQLite.", "Quand même on garde SQLite.", "No we go with Vercel.",
+           "Je préfère finalement SQLite.", "C'est validé pour SQLite.", "Let's keep SQLite.", "We will use SQLite.", "Vamos con SQLite.", "Nos quedamos con SQLite."]
+    bad = [t for t in no if r1_rules.said_decision(t)] + [t for t in yes if not r1_rules.said_decision(t)]
+    report("cs", "(ordinary sentences) decisions heard, the rest left alone", not bad, str(bad))
+    where = [r1_rules.command_repo(t, "/w/a") for t in ("(cd ../p0 && sh gen.sh)", "cd ../mon\\ projet && sh g.sh", "for i in 1; do cd ../p1; sh g.sh; done")]
+    report("cs", "(cd in brackets, in a loop, with an escaped space) the folder is read", where == ["/w/p0", "/w/mon projet", "/w/p1"], str(where))
+
+    many = lambda *folders: "sh -c '" + "".join("mkdir -p %s; for i in $(seq 25); do echo x > %s/f$i.js; done; " % (f_, f_) for f_ in folders) + "'"
+    ready("cs6", c, vc)
+    tool("cs6", c, "Bash", {"command": many("dist", "web/dist")})
+    x = stop("cs6", c)
+    report("cs", "(dist and web/dist) both are asked for", blocked(x) and "web/dist/ (25" in x and " dist/ (25" in x, x[:500])
+    tool("cs6", c, "Bash", {"command": jadd(vc, "web", "Fait=web/dist/")})
+    x = stop("cs6", c)
+    report("cs", "(dist and web/dist) web/dist/ alone leaves dist", blocked(x) and "web/dist" not in x and " dist/ (25" in x, x[:500])
+    tool("cs6", c, "Bash", {"command": jadd(vc, "root", "Fait=dist/")})
+    x = stop("cs6", c)
+    report("cs", "(dist and web/dist) named as shown, the turn ends", not blocked(x), x[:500])
+
+    ready("cs7", c, vc)
+    tool("cs7", c, "Bash", {"command": many("out") + "; cd ../csbeta && " + many("out")})
+    x = stop("cs7", c)
+    report("cs", "(out/ in two projects) both memories are named", blocked(x) and "csalpha/vault" in x and "csbeta/vault" in x, x[:900])
+    tool("cs7", c, "Bash", {"command": jadd(vc, "out a", "Fait=out/")})
+    x = stop("cs7", c)
+    report("cs", "(out/ in two projects) noted in one, asked for in the other", blocked(x) and "csalpha/vault" not in x and "csbeta/vault" in x, x[:900])
+    tool("cs7", c, "Bash", {"command": jadd(vb, "out b", "Fait=out/")})
+    x = stop("cs7", c)
+    report("cs", "(out/ in two projects) noted in both, the turn ends", not blocked(x), x[:500])
+
+    ready("cs8", c, vc)
+    for n_ in ("one.py", "two.py"):
+        tool("cs8", c, "Write", {"file_path": os.path.join(c, n_), "content": "x"})
+    tool("cs8", c, "Bash", {"command": jadd(vc, "one", "Fait=one.py") + "; " + jadd(vc, "two", "Fait=two.py", when="2001-01-01 00:00")})
+    x = stop("cs8", c)
+    report("cs", "(two notes in one call, one refused) its file is still claimed", blocked(x) and "two.py" in x, x[:500])
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

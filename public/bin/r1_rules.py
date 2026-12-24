@@ -33,7 +33,7 @@ QUOTED_ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=("[^"`]*"|
 TILDE_ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=((?:~|\$HOME|\$\{HOME\})/[^\s;&|"'$`\\]*)(?=\s|;|&|\||$)""")
 VAR_USE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
-CD_ARG = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
+CD_ARG = re.compile(r"(?:^|[;&|\n(]\s*|\b(?:do|then)\s+)\(?\s*cd\s+(\"[^\"]*\"|'[^']*'|(?:\\.|[^\s\\;&|)])+)")
 GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
 
 APPENDED = re.compile(r"APPENDED entry \d+ to ([^\s\\\"]+)")
@@ -460,7 +460,7 @@ def log_vaults(command, cwd=""):
 
 def command_repo(command, cwd):
     git_dirs = [strip_outer_quotes(match.group(1)) for match in GIT_DIR_ARG.finditer(command)]
-    cds = [strip_outer_quotes(match.group(1)) for match in CD_ARG.finditer(command)]
+    cds = [strip_outer_quotes(match.group(1)).replace("\\ ", " ") for match in CD_ARG.finditer(command)]
     if git_dirs:
         target = git_dirs[-1]
     elif cds:
@@ -839,15 +839,17 @@ def settle_bulk(paths, made, named):
         while folder not in others and len(folder) > 1:
             others.add(folder)
             folder = os.path.dirname(folder)
-    for (_root, folder), files in big.items():
+    for (root, folder), files in big.items():
         name, parts, size = os.path.basename(folder), folder.split(os.sep), 1
         # web/dist and api/dist: "dist/" says neither, the path that tells them apart is asked for
         while name not in INSTALLED and size < len(parts) and any(
-                f != folder and f.split(os.sep)[-size:] == parts[-size:] for f in others):
+                f != folder and f.startswith(root + os.sep) and f.split(os.sep)[-size:] == parts[-size:] for f in others):
             size += 1
         name = "/".join(parts[-size:])
         after = r"(?![A-Za-z0-9_/-]|\.\w)|" if name in INSTALLED else ""
-        if re.search(r"(?<![A-Za-z0-9_.-])" + re.escape(name) + "(?:" + after + r"/(?![\w.*-]))", named):
+        # the path from the project, as the message shows it, always counts: "dist/" beside "web/dist/"
+        shown = r"(?<![A-Za-z0-9_./-])(?:\./)?" + re.escape(os.path.relpath(folder, root))
+        if re.search("(?:(?<![A-Za-z0-9_.-])" + re.escape(name) + "|" + shown + ")(?:" + after + r"/(?![\w.*-]))", named):
             gone.update(files)
     return [p for p in paths if p not in gone]
 
@@ -1359,13 +1361,14 @@ def same_name_elsewhere(before, after, vaults):
 
 
 class Gesture(str):
-    """The text of a git command still to note, and the repository it ran in: "wip" of alpha is not "wip" of beta."""
-    repo = ""
+    """The text of what is still to note, with the repository a git command ran in ("wip" of alpha is not "wip" of beta)
+    or the paths of the files."""
+    repo, paths = "", ()
 
 
 def other_vault(item, entry):
-    """The memory of the project a pending commit was made in, when it is not the one this entry is written from; else ""."""
-    if item[0] != "git" or not item[3:] or not os.path.isabs(item[3]):
+    """The memory of the project a pending commit or file was made in, when it is not the one this entry is written from; else ""."""
+    if item[0] == "said" or not item[3:] or not os.path.isabs(item[3] or ""):
         return ""
     import vault_locate
     real = lambda folder: os.path.realpath(vault_locate.resolve(folder)[1] or os.sep)
@@ -1374,17 +1377,22 @@ def other_vault(item, entry):
 
 
 def made_elsewhere(item, entry, command):
-    """True when a pending commit was made in another project than the one this entry is written in (0.5.9)."""
+    """True when a pending commit or file was made in another project than the one this entry is written in (0.5.9)."""
     vault = other_vault(item, entry)
     noted = [os.path.realpath(v) for v in log_vaults(command, entry.get("cwd", ""))] if vault else []
-    inside = lambda v: (vault + os.sep).startswith(os.path.dirname(v) + os.sep)  # a project inside the other
-    return bool(noted) and vault not in noted and not any(inside(v) for v in noted)
+    if not noted or vault in noted:
+        return False
+    import vault_locate
+    mine, theirs = (os.path.realpath(vault_locate.resolve(f)[0] or os.sep) for f in (entry.get("cwd", "") or os.sep, item[3]))
+    return mine == os.sep or not (theirs + os.sep).startswith(mine + os.sep)  # a project inside this one may be noted here
 
 
 def note_refused(after_response):
     """True when journal_add answered that it wrote nothing."""
     text = str(after_response or "")
-    return "APPENDED entry" not in text and bool(re.search(r"\bREFUSED\b|\bREFUS\b", text))
+    if "APPENDED entry" in text:  # two notes in one call, one of them refused: neither is trusted
+        return bool(re.search(r"(?:^|\\n|[\n\"'])(?:REFUSED (?:date|entry|log)|REFUS : )", text))
+    return bool(re.search(r"\bREFUSED\b|\bREFUS\b", text))
 
 
 def gesture_pieces(command):
@@ -1429,7 +1437,12 @@ DECISION_MARKERS = [
     r"always use",
     r"je choisis",
     r"on prend",
-    "je pr[e\\u00e9]f[e\\u00e9]re finalement",
+    "je pr[e\u00e9]f[e\u00e9\u00e8]re finalement",
+    "c'est valid[e\u00e9]",
+    r"let[' ]?s keep",
+    r"we(?:'ll| will) use",
+    r"vamos con",
+    r"nos quedamos con",
     r"we pick",
     r"we choose",
     r"i choose",
@@ -1444,8 +1457,20 @@ DECISION_MARKERS = [
 # before the marker, in its sentence: a question, a condition or an explanation asked for, not a decision (0.5.9)
 # Only the few words just before the marker count: "Before lunch we decided to use Redis" is a decision.
 EMBEDDED = re.compile(r"(?:^|[\s,;:('])(?:(?:si|pourquoi|comment|quand|lorsque|est-ce qu\w*|ce qu\w*|quel\w*|what|why|how|when|whether|"
-                      r"if|which|where|unless|cu[a\u00e1]ndo|c[o\u00f3]mo|qu[e\u00e9]|cu[a\u00e1]l\w*|d[o\u00f3]nde|cuando)(?:[\s']+[^\s,;:]+){0,3}"
-                      r"|did|do|does|before|avant (?:que |qu')?|no|nunca|a[u\u00fa]n no|antes de que)[\s']*$", re.I)  # "No, on garde SQLite" decides
+                      r"if|which|where|unless|once|until|in case|check that|au cas o[u\u00f9]|tant que|cu[a\u00e1]ndo|c[o\u00f3]mo|qu[e\u00e9]|cu[a\u00e1]l\w*|d[o\u00f3]nde|cuando)(?:[\s']+[^\s,;:]+){0,3}"
+                      r"|(?:bouton|button|libell[e\u00e9]|label)(?:[\s']+\w+)?|did|do|does|before|avant (?:que |qu')?|no|nunca|a[u\u00fa]n no|antes de que)[\s']*$", re.I)  # "No, on garde SQLite" decides
+# these only link the sentence to the one before: what follows is said ("quand m\u00eame on garde SQLite", "as\u00ed que decidimos")
+LINKS = re.compile(r"\b(?:quand m[e\u00ea]me|parce qu(?:e |')|puisqu(?:e |')|as[i\u00ed] que|porque|ya que|(?:je confirme|confirmo) qu(?:e |')|i confirm (?:that )?)", re.I)
+
+
+def asked_or_denied(before, marker):
+    """True when the words before a decision marker make it a question, a condition or a denial."""
+    before = LINKS.sub(", ", before)
+    if re.match(r"(?:we|i|on|je|j|let)\b", marker, re.I):
+        before = re.sub(r"(?:^|(?<=\s))no\s*$", "", before, flags=re.I)  # "No we go with Vercel"; "no hemos decidido" denies
+    return bool(EMBEDDED.search(before))
+
+
 DECISION_RE = re.compile(r"(?<!\w)(?:" + "|".join(DECISION_MARKERS) + r")(?![\w-])", re.IGNORECASE)  # whole words: "son garde-fou" is not "on garde"
 
 # What is cited between angle quotes (chr(171)/chr(187)), straight quotes "...", backticks `...`
@@ -1560,7 +1585,7 @@ def said_decision(text):
         lowered = sentence.lower()
         if sentence.endswith("?"):
             continue  # a question is not a decision said (2026-12-11, lot 46)
-        if EMBEDDED.search(body[lo:match.start()]):
+        if asked_or_denied(body[lo:match.start()], match.group(0)):
             continue  # "dis-moi si on garde l'ancien menu", "what did we decide"
         if lowered.startswith("si ") or lowered.startswith("if "):
             continue  # a conditional is not a decision
@@ -1847,7 +1872,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     waiting = write_paths
                     write_paths = settle_bulk(entry_scope.settle(write_paths, named), made, named)
                     twins = same_name_elsewhere(waiting, write_paths, log_vaults(command, entry.get("cwd", "")))
-                    write_paths = [p for p in waiting if p in write_paths or p in twins]
+                    write_paths = [p for p in waiting if p in write_paths or p in twins
+                                   or made_elsewhere(("write", p, None, os.path.dirname(p)), entry, command)]
                     # 2026-12-08 lot 10: a distinctive word carried by at least two DISTINCT
                     # pending gestures settles neither of them alone (an entry saying
                     # "auth alpha committed" must not settle the commit auth beta either).
@@ -1882,6 +1908,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     # (entry_scope). A path the ordinary settle already settled is skipped.
                     import entry_scope
                     named = entry_named(entry, command)
+                    by_folder = set(write_paths) - set(settle_bulk(write_paths, made, named))
                     for path in list(outside):
                         if path not in write_paths:
                             continue
@@ -1893,7 +1920,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                             folder = parent
                         alt = dict(entry)
                         alt["cwd"] = folder
-                        if landed(command, alt, pending_since) and not entry_scope.settle([path], named):
+                        if landed(command, alt, pending_since) and (path in by_folder or not entry_scope.settle([path], named)) \
+                                and not made_elsewhere(("write", path, None, folder), entry, command):
                             write_paths.remove(path)
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
@@ -1918,7 +1946,8 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
         if kind == "write":
             if write_paths and not write_line_done:
                 names = bulk_names(write_paths, made)
-                result.append("write: " + ", ".join(names))
+                result.append(Gesture("write: " + ", ".join(names)))
+                result[-1].paths = list(write_paths)
                 write_line_done = True
         elif kind == "said":
             result.append("decision said: " + text)

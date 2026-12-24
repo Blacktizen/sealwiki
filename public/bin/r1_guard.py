@@ -277,7 +277,7 @@ def placed(missing, folder, entries):
     import vault_locate
     here = vault_locate.resolve(folder)[1] if folder else ""
     written, git, out = {}, {}, []
-    paths = r1_rules.executed_writes(entries)
+    paths = [p for item in missing for p in getattr(item, "paths", ())] or r1_rules.executed_writes(entries)
     for path in paths:
         written.setdefault(r1_rules.write_display(path), []).append(path)
     for entry, command in r1_rules.executed_commands(entries):
@@ -294,7 +294,8 @@ def placed(missing, folder, entries):
             for name in item[len("write: "):].split(", "):
                 held = written.get(name)
                 if not held:  # "web/dist/ (25 files: name the folder)"
-                    held = [p for p in paths if "/" + name.split(" (")[0] in p][:1] or [""]
+                    held = [p for p in paths if "/" + name.split(" (")[0] in p] or [""]
+                    held = list({vault_locate.resolve(os.path.dirname(p))[1]: p for p in held}.values())
                 for path in held:
                     out.append((vault_locate.resolve(os.path.dirname(path))[1] or here, "write", name))
         elif item.startswith("decision said: "):
@@ -335,7 +336,7 @@ def reason(missing, folder="", entries=()):
     except Exception:
         vault, others = "", {}
     vault = vault or (written_vaults(entries) or [""])[-1]
-    elsewhere = "".join(" " + ", ".join(names) + (" goes to the personal memory" if names == ["what was decided outside any project"] else " belongs to another project") + ": note it with --vault " + place + "." for place, names in others.items())
+    elsewhere = "".join(" " + ", ".join(names) + (" goes to the personal memory" if names == ["what was decided outside any project"] else " belongs to another project") + ": note it with --vault " + shlex.quote(place) + "." for place, names in others.items())
     # 2026-12-11 (lot 46): under claude -p only the LAST message reaches the user, so the answer must be
     # given again. 2026-12-16 (lot 58): in an attended session (the app, the terminal) every message is
     # on screen, and repeating the answer showed it twice. Claude Code says which: 1 attended, 0 not.
@@ -344,7 +345,7 @@ def reason(missing, folder="", entries=()):
     else:
         ending = "then give your full answer again (the user sees only your last message)."
     return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(
-        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, " + ending + elsewhere + " The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
+        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (shlex.quote(vault) if vault else "<project vault>") + " --title T --field Decision=D, " + ending + elsewhere + " The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
 
 
 def has_vault(folder):
@@ -444,6 +445,7 @@ def turn_calls(entries, start):
     import call_outcome
     done = call_outcome.finished_ids(entries)
     gestures, log_calls = [], []
+    quiet = {e.get("id") for e in entries if e.get("event") == "tool_after" and e.get("snap_writes") == [] and not e.get("snap_refs")}
     wrote = {id(e) for e, kind, _path in r1_rules.executed_calls(entries[max(start, 0):]) if kind == "write"}
     for i in range(max(start, 0), len(entries)):
         entry = entries[i]
@@ -477,6 +479,8 @@ def turn_calls(entries, start):
                 gestures.append((i, entry))
         elif r1_rules.is_close_command(command):
             continue
+        elif not r1_rules.gesture_in(command) and id(entry) not in wrote and entry.get("id") in quiet:
+            continue  # the snapshots saw nothing change but the memory itself: overview.md updated after the note
         elif r1_rules.gesture_in(command) or not r1_rules.reads_only(command):
             gestures.append((i, entry))  # a git gesture, or a command whose effect is not read-only
     return gestures, log_calls
@@ -565,7 +569,7 @@ def auto_entry(session, payload, entries, missing):
         line["entry_fields"] = [["Gestes", values]]
         session_log.append(session, line)
         session_log.append(session, after(ident, message))
-    return True
+    return not r1_rules.missing_log(load_entries(session), exempt, landed=entry_landed)  # never silent on what is still owed
 
 
 def run_hook(text):
