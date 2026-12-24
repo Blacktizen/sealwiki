@@ -190,9 +190,7 @@ def _cmd_start():
         others = sessions_of(root, session_id)
         try:
             import requests_record
-            dead = [name for (_mtime, name, alive) in others if not alive]
-            if dead:
-                requests_record.record(root, dead)
+            requests_record.catch_up(cwd, session_id)
         except Exception:
             pass
 

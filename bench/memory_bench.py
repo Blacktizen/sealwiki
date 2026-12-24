@@ -3470,6 +3470,84 @@ if run("cj"):
     names = git(p, "show", "--name-only", "--format=").stdout
     report("cj", "(sub-folder project) its memory is committed, alone", c1 == 0 and "packages/one/vault/log.md" in names and "a.txt" not in names, o1 + names)
 
+# ck - 0.5.9: second round of the Sonnet testers, long memory (2026-12-24)
+if run("ck"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    mine = os.path.join(HOME, "sealwiki-personal")
+    text_of = lambda p_: open(os.path.join(p_, "vault", "log.md"), encoding="utf-8").read() if os.path.exists(os.path.join(p_, "vault", "log.md")) else ""
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def died(sid_):
+        for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", sid_ + ".jsonl")):
+            os.utime(f, (time.time() - 7200, time.time() - 7200))
+        stamp = os.path.join(ENV["SEALWIKI_HOME"], "rattrapage-sessions")
+        open(stamp, "a").close()
+        os.utime(stamp, (time.time() - 9000, time.time() - 9000))
+
+    def together(sid_, p_):
+        data = json.dumps({"session_id": sid_, "cwd": p_, "hook_event_name": "SessionStart", "source": "startup", "transcript_path": ""})
+        cmds = [h["command"] for g in json.load(open(os.path.join(os.path.dirname(os.path.dirname(BIN)), "hooks", "hooks.json")))["hooks"]["SessionStart"] for h in g["hooks"]]
+        ps = [subprocess.Popen(c.replace("${CLAUDE_PLUGIN_ROOT}", os.path.dirname(os.path.dirname(BIN))), shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=ENV, cwd=p_) for c in cmds]
+        for q in ps:
+            q.stdin.write(data)
+            q.stdin.close()
+        out = "".join(q.stdout.read() for q in ps)
+        for q in ps:
+            q.wait()
+        return out
+
+    a, va = mkproj("ckalpha")
+    b, vb = mkproj("ckbeta")
+    start("ck1", HOME)
+    prompt("ck1", HOME, "SANTEMOT note mon rendez-vous")
+    tool("ck1", HOME, "Write", {"file_path": os.path.join(HOME, "notes.md"), "content": "voir " + b + "/index.html"})
+    prompt("ck1", HOME, "READMEMOT écris le readme")
+    tool("ck1", HOME, "Write", {"file_path": os.path.join(a, "README.md"), "content": "voir " + b + "/index.html"})
+    ended("ck1", HOME)
+    report("ck", "(text written) only the file written says whose request it is", "SANTEMOT" in text_of(mine) and "SANTEMOT" not in text_of(b)
+           and "READMEMOT" in text_of(a) and "READMEMOT" not in text_of(b) + text_of(mine))
+
+    good = True
+    for k in range(4):
+        sid_ = "ckdead%d" % k
+        start(sid_, a)
+        prompt(sid_, a, "MORTE%d reprends le virement" % k)
+        died(sid_)
+        out = together("cknew%d" % k, a)
+        good = good and text_of(a).count("MORTE%d" % k) == 1 and ("MORTE%d" % k) in out
+    report("ck", "(crash, hooks run together) each request once, and shown at that very start", good, str([text_of(a).count("MORTE%d" % k) for k in range(4)]))
+
+    start("ckro", HOME)
+    prompt("ckro", HOME, "COFFREFERME pense au passeport")
+    died("ckro")
+    lv = os.path.join(mine, "vault")
+    os.chmod(lv, 0o500)
+    os.chmod(os.path.join(lv, "log.md"), 0o400)
+    start("ckro2", a)
+    os.chmod(lv, 0o700)
+    os.chmod(os.path.join(lv, "log.md"), 0o600)
+    start("ckro3", a)
+    report("ck", "(memory read-only for a while) the request is taken again at the next start", text_of(mine).count("COFFREFERME") == 1)
+
+    ready("ckt", b, vb)
+    bad = []
+    for text in ("What did we decide yesterday", "Dis-moi si on garde l'ancien menu", "Explique pourquoi on garde ce fichier", "Tell me why we choose this",
+                 "Rappelle-moi comment on valide un devis", "Quand on part sur un sujet, préviens-moi", "Résume ce qu'on retient"):
+        prompt("ckt", b, text)
+        if blocked(stop("ckt", b)):
+            bad.append(text)
+    report("ck", "(ordinary talk) a question without its mark never blocks", not bad, str(bad))
+    missed = []
+    for k, text in enumerate(("I've decided to use Alpha", "We'll go with Bravo", "We're going with Charlie", "On opte pour Delta", "Je pars sur Foxtrot",
+                              "Finalement ce sera Golfeur", "C'est acté pour Hotel", "On garde Indigo\nTu peux le configurer ?")):
+        ready("ckd%d" % k, b, vb)
+        prompt("ckd%d" % k, b, text)
+        if not blocked(stop("ckd%d" % k, b)):
+            missed.append(text)
+    report("ck", "(real decisions) more ways to say it are read", not missed, str(missed))
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

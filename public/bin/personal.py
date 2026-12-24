@@ -59,8 +59,7 @@ def temporary(cwd):
 
 
 def left_behind(current):
-    """Sessions that stopped without an end (window closed, crash), each returned once: the ones touched since the last
-    look, whatever the time spent away. The first look goes back one day."""
+    """Sessions that stopped without an end (window closed, crash): the ones touched since the last look that recorded them all, whatever the time spent away. The first look goes back one day."""
     import session_log
     home = os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki")
     stamp, now, out = os.path.join(home, "rattrapage-sessions"), datetime.datetime.now().timestamp(), []
@@ -76,12 +75,17 @@ def left_behind(current):
             continue
         if name != current and since <= touched < now - ALIVE_SECONDS:
             out.append(name)
+    return out
+
+
+def looked():
+    """The sessions left_behind() gave are recorded: the next look starts here."""
+    home = os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki")
     try:
-        with open(stamp, "w", encoding="utf-8"):
+        with open(os.path.join(home, "rattrapage-sessions"), "w", encoding="utf-8"):
             pass
     except OSError:
         pass
-    return out
 
 
 if __name__ == "__main__":

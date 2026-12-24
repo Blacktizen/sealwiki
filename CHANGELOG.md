@@ -20,6 +20,8 @@
 - `repair` also brings back, from the git history, what was sealed on a deleted branch or left in a stash. The memory is never committed on a detached HEAD.
 - `~/Documents`, `~/Desktop`, `~/Projects`... never become a project; two memories created the same day are never taken for one; `none` in a sub-folder is respected; projects in iCloud Drive get their memory.
 - An entry whose title holds quotes settles its work; `git stash` and `git stash pop` ask for nothing.
+- After a crash, the last requests are written once and shown at the very next start. The text you write in a file never decides which project a request belongs to.
+- Decisions: more ways to say them are read, and a question without its mark never blocks.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

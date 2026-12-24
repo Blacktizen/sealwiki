@@ -1219,7 +1219,17 @@ DECISION_MARKERS = [
     r"we pick",
     r"we choose",
     r"i choose",
+    r"i(?:'ve| have)? decided",
+    r"we(?:'ll| will) go with",
+    r"we(?:'re| are) going with",
+    r"(?:on |j')opte pour",
+    r"je pars sur",
+    r"finalement,? (?:ce sera|on prend|on part|on garde)",
+    "c'est act[e\u00e9]",
 ]
+# before the marker, in its sentence: a question, a condition or an explanation asked for, not a decision (0.5.9)
+EMBEDDED = re.compile(r"(?:^|[\s,;:('])(?:si|pourquoi|comment|quand|lorsque|est-ce qu\w*|ce qu\w*|quel\w*|what|why|how|when|whether|"
+                      r"if|did|do|does|which|where|unless|before|avant)(?:[\s,']|$)", re.I)
 DECISION_RE = re.compile(r"(?<!\w)(?:" + "|".join(DECISION_MARKERS) + r")(?![\w-])", re.IGNORECASE)  # whole words: "son garde-fou" is not "on garde"
 
 # What is cited between angle quotes (chr(171)/chr(187)), straight quotes "...", backticks `...`
@@ -1230,7 +1240,7 @@ QUOTE_SPANS = re.compile(chr(171) + "[^" + chr(187) + "]*" + chr(187) + "|\"[^\"
                          + "|`[^`]*`"
                          + "|" + chr(8216) + "[^" + chr(8217) + "]*" + chr(8217)
                          + "|" + chr(8220) + "[^" + chr(8221) + "]*" + chr(8221))
-SENTENCE_BREAKS = ".!?"
+SENTENCE_BREAKS = ".!?\n"  # a new line ends what was said
 # a long prompt is read at its two ends, never in the middle (2026-12-08, lot 18)
 NOT_SAID = re.compile(r"(?:^|\s)(?:[a\u00e0]|pour|de|comment) \|ne (?:jamais|plus)|\|(?:on prend) (?:un |une |le temps|note|mon |ma |mes |la peine)", re.I)
 LONG_PROMPT_WINDOW = 1500
@@ -1249,6 +1259,7 @@ STOP_WORDS = {
     "veux", "jamais", "maintenant", "partir",
     "choisis", "prends", "prend", "prefere", "finalement",
     "pick", "choose", "never", "again", "always",
+    "opte", "pars", "going", "will", "have", "sera",
     "faisons", "allons", "parti",  # words of the lot 14 markers
 }
 # A sentence reporting what someone else wrote is not a decision said by the user (2026-12-08,
@@ -1317,8 +1328,8 @@ def said_decision(text):
                 return ""
             break
     kept = [line for line in text.splitlines() if not line.strip().startswith(">")]
-    body = " ".join(" ".join(kept).split())
-    body = " ".join(QUOTE_SPANS.sub(" ", body).split()).replace("\u2019", "'")
+    body = QUOTE_SPANS.sub(" ", "\n".join(" ".join(line.split()) for line in kept))
+    body = "\n".join(" ".join(line.split()) for line in body.split("\n")).replace("\u2019", "'")
     if len(body) > LONG_PROMPT_WINDOW + LONG_PROMPT_HEAD:
         # 2026-12-08 lot 18 : un long prompt est lu a ses deux bouts (1500 caracteres
         # chacun), jamais au milieu : une phrase perdue dans un rapport colle de 26 000
@@ -1333,6 +1344,8 @@ def said_decision(text):
         lowered = sentence.lower()
         if sentence.endswith("?"):
             continue  # a question is not a decision said (2026-12-11, lot 46)
+        if EMBEDDED.search(body[lo:match.start()]):
+            continue  # "dis-moi si on garde l'ancien menu", "what did we decide"
         if lowered.startswith("si ") or lowered.startswith("if "):
             continue  # a conditional is not a decision
         if "je veux que tu" in lowered or "i want you to" in lowered:

@@ -145,7 +145,8 @@ def _fallback_resume(lines, budget=None):
     # whole if it still fits once the last entry is reserved; the other
     # entries are dropped first, whole or not at all.
     blocks = _journal_entry_blocks(recent or [])
-    last_block = blocks[-1] if blocks else None
+    said = [b for b in blocks if not b[0].endswith("Demandes de la session")]
+    last_block = (said or blocks or [None])[-1]  # the last decision, not the last requests (0.5.9)
     conv_blocks = [b for b in blocks if "convention" in b[0][4:].lower()]
     conv_ids = set(id(b) for b in conv_blocks)
     other_blocks = [b for b in blocks
@@ -279,6 +280,11 @@ def run_hook(part):
             return 0
         if not os.path.isdir(cwd):
             return 0
+        try:  # what dead sessions asked is recorded BEFORE the resume is built (the hooks run together)
+            import requests_record
+            requests_record.catch_up(cwd, data.get("session_id") or "")
+        except Exception:
+            pass
         context = build_context(cwd)
         if context is None:
             return 0

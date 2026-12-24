@@ -98,6 +98,16 @@ def _touched(obj, seen, projects):
         fields = json.loads(raw)
     except ValueError:  # a very long input is kept cut in the session journal
         fields = {}
+    if obj.get("tool") in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        # the file written says where the work is, never what the text written in it talks about
+        target = (fields.get("file_path") or fields.get("notebook_path")) if isinstance(fields, dict) else None
+        if not isinstance(target, str):
+            cut = re.search(r'"(?:file_path|notebook_path)"\s*:\s*"([^"]+)"', raw)
+            target = cut.group(1) if cut else ""
+        if target and not os.path.isabs(target):
+            target = os.path.join(obj.get("cwd") or home, target)
+        found = {_vault_at(target, seen)} - {""} if target else set()
+        return found, found
     for value in fields.values() if isinstance(fields, dict) else ():
         if isinstance(value, str):  # a whole path, or a quoted one: a folder name may hold a space
             paths.update([value] if value.startswith("/") and "\n" not in value else
@@ -116,7 +126,7 @@ def _touched(obj, seen, projects):
         else:
             wrote = {_vault_at(str(fields.get("vault")), seen)} if isinstance(fields, dict) and fields.get("vault") else named
         return wrote - {""}, named | wrote - {""}
-    return (named if obj.get("tool") in ("Write", "Edit", "MultiEdit", "NotebookEdit") else set()), named
+    return set(), named
 
 
 def owned_requests(session):
@@ -227,7 +237,73 @@ def _written_until(log_text):
     return until
 
 
+FAILED = set()  # sessions whose requests could not be written this time
+
+
+class _Lock:
+    """One process at a time for "read what is written, then add": the hooks of a start-up run together and wrote the
+    same requests twice (2026-12-24, 0.5.9). Waits 10 seconds at most."""
+
+    def __init__(self, name):
+        import hashlib
+        self.path = os.path.join(tempfile.gettempdir(), "sealwiki-r-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16] + ".lock")
+
+    def __enter__(self):
+        import fcntl
+        import time
+        self.handle = open(self.path, "a+", encoding="utf-8")
+        for _ in range(200):
+            try:
+                fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(0.05)
+        return self.handle
+
+    def __exit__(self, *_exc):
+        self.handle.close()
+
+
+def catch_up(cwd, session):
+    """At start-up, before anything is shown: the requests of the sessions that died reach their memories. The hooks
+    of one start-up all call it: the first one works, the others wait for it and find it done."""
+    import time
+    import personal
+    import verrou
+    home = os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki")
+    with _Lock("catch-up " + home) as handle:
+        handle.seek(0)
+        mark = handle.read().split("\n")
+        if session and mark[0] == session and time.time() - float(mark[1]) < 60:
+            return
+        FAILED.clear()
+        root, vault = vault_locate.resolve(cwd)
+        if root:
+            dead = [name for _mtime, name, alive in verrou.sessions_of(root, session) if not alive]
+            if dead:
+                record(root, dead)
+        for name in personal.left_behind(session):
+            try:
+                file_session(name)
+            except OSError:
+                FAILED.add(name)
+        if not FAILED:
+            personal.looked()
+        handle.seek(0)
+        handle.truncate()
+        handle.write(session + "\n" + str(time.time()))
+
+
 def record(project, sessions=None, vault=None):
+    """_record() alone on its memory."""
+    vault = vault or vault_locate.resolve(os.path.abspath(project))[1]
+    if not vault:
+        return 0
+    with _Lock(os.path.realpath(vault)):
+        return _record(project, sessions, vault)
+
+
+def _record(project, sessions=None, vault=None):
     """Append one requests entry per session of project holding new user requests.
     `sessions` (2026-12-11, lot 52): an explicit list of session ids — only those sessions
     are recorded, whatever the age of their journal (the SessionEnd hook and start-up pass
@@ -269,6 +345,7 @@ def record(project, sessions=None, vault=None):
                  "--field", FIELD_TEXTS + "=" + joined],
                 capture_output=True, text=True)
             if proc.returncode != 0:
+                FAILED.add(session)
                 break  # the rest is taken again at the next recording: nothing is skipped
             written += 1
     return written

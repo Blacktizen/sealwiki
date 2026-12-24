@@ -459,10 +459,8 @@ def _doctor_hook():
         accueil_guard.at_start(cwd)  # un worktree d'un projet connu est ce projet (0.5.7)
         root = r1_rules.project_root(cwd)
         try:  # a session that died anywhere: each memory gets its requests, whatever folder is opened next (0.5.9)
-            import personal
             import requests_record
-            for name in personal.left_behind(payload.get("session_id") or ""):
-                requests_record.file_session(name)
+            requests_record.catch_up(cwd, payload.get("session_id") or "")
         except Exception:
             pass
         # 2026-12-17 : deux lignes, simples et visuelles ; le détail technique vit dans /sealwiki:doctor.
