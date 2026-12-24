@@ -286,6 +286,25 @@ def reseal_manifest(project, entries_before):
         return
 
 
+def unsaved_worktrees(project):
+    """One line per other worktree of the same repository whose memory holds notes git does not have yet: removing that
+    worktree would lose them (2026-12-24, 0.5.9)."""
+    root, _vault = vault_locate.resolve(os.path.abspath(project))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    run = lambda *args: subprocess.run(["git"] + list(args), capture_output=True, text=True, env=env, timeout=10).stdout
+    out = []
+    try:
+        for line in run("-C", root, "worktree", "list", "--porcelain").splitlines() if root else ():
+            tree = line[len("worktree "):] if line.startswith("worktree ") else ""
+            if not tree or os.path.realpath(tree) == os.path.realpath(root) or not os.path.isfile(os.path.join(tree, "vault", "log.md")):
+                continue
+            if run("-C", tree, "status", "--porcelain", "--", "vault").strip():
+                out.append("MÉMOIRE NON COMMITÉE : " + tree + " (worktree) -> close --seal --commit --project " + shlex.quote(tree))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return out
+
+
 def commit_memory(project):
     """After the seal, commit the memory folder and nothing else (2026-12-24, 0.5.9). One line of report, never an
     error: the seal is already set. Only when the memory lives inside the project's own git repository; what the

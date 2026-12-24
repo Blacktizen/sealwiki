@@ -287,11 +287,11 @@ def placed(missing, folder, entries):
         if isinstance(entry.get("snap_ref_roots"), dict):
             git.update(entry["snap_ref_roots"])
     for item in missing:
-        repo, item = getattr(item, "repo", ""), str(item)
+        repo, names, item = getattr(item, "repo", ""), getattr(item, "names", ()), str(item)
         if repo:
             git[item] = repo
         if item.startswith("write: "):
-            for name in item[len("write: "):].split(", "):
+            for name in names or item[len("write: "):].split(", "):
                 held = written.get(name)
                 if not held:  # "web/dist/ (25 files: name the folder)"
                     held = [p for p in paths if "/" + name.split(" (")[0] in p] or [""]

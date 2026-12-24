@@ -4193,6 +4193,64 @@ if run("cs"):
     x = stop("cs8", c)
     report("cs", "(two notes in one call, one refused) its file is still claimed", blocked(x) and "two.py" in x, x[:500])
 
+# ct - 0.5.9: eighth round of the Sonnet testers (2026-12-24)
+if run("ct"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda where_, cmd_: subprocess.run(cmd_, shell=True, cwd=where_, env=genv, capture_output=True, text=True)
+    a, va = mkproj("ctalpha")
+    b, vb = mkproj("ctbeta")
+    a, va, b, vb = map(os.path.realpath, (a, va, b, vb))  # one spelling of a path, as in a real folder
+    for p_ in (a, b):
+        sh(p_, "git add -A; git commit -qm init")
+    start("ct0", b)
+
+    ready("ct1", a, va)
+    tool("ct1", a, "Write", {"file_path": os.path.join(a, "src", "payment.py"), "content": "x"})
+    tool("ct1", a, "Bash", {"command": "sh -c 'for i in $(seq 22); do echo x > src/f$i.py; done; for f in src/*.py; do echo y >> $f; done'"})
+    tool("ct1", a, "Bash", {"command": jadd(va, "format", "Fait=formatter on src/")})
+    x = stop("ct1", a)
+    report("ct", "(a file written by hand, then reformatted) still named itself", blocked(x) and "payment.py" in x, x[:400])
+    tool("ct1", a, "Bash", {"command": jadd(va, "pay", "Fait=payment.py")})
+
+    ready("ct2", a, va)
+    tool("ct2", a, "Bash", {"command": "cd ../ctbeta && echo x > c.txt && git add c.txt && git -c user.name=t -c user.email=t@t commit -qm invoice"})
+    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "close", "--check", "--project", a, "--session", "ct2"], env=ENV, capture_output=True, text=True)
+    report("ct", "(closing) says which memory the work of another project goes to", x.returncode and "ctbeta/vault" in x.stdout, x.stdout[:500])
+    tool("ct2", a, "Bash", {"command": "cd ../ctbeta && " + jadd("vault", "invoice", "Fait=c.txt, git commit invoice")})
+    x = stop("ct2", a)
+    report("ct", "(--vault vault after cd) the note counts", not blocked(x), x[:500])
+
+    os.makedirs(os.path.join(a, "front", "src"), exist_ok=True)
+    ready("ct3", os.path.join(a, "front", "src"), va)
+    tool("ct3", os.path.join(a, "front", "src"), "Write", {"file_path": os.path.join(a, "front", "src", "x.py"), "content": "x"})
+    tool("ct3", os.path.join(a, "front", "src"), "Bash", {"command": "cd .. && cd .. && " + jadd("vault", "x", "Fait=x.py")})
+    x = stop("ct3", os.path.join(a, "front", "src"))
+    report("ct", "(from a sub-folder, two cd) the note counts", not blocked(x), x[:500])
+
+    ready("ct4", a, va)
+    tool("ct4", a, "Bash", {"command": "echo x > word.txt && echo 'handle REFUSED state' && " + jadd(va, "word", "Fait=word.txt") + " > /dev/null"})
+    x = stop("ct4", a)
+    report("ct", "(the word REFUSED in an answer) is not a refusal", not blocked(x), x[:400])
+
+    for name_, remote_ in (("web", False), ("clone", True)):
+        sh(a, "git init -q " + name_ + (" && git -C clone remote add origin https://example.com/x.git" if remote_ else ""))
+        ready("ct5" + name_, a, va)
+        tool("ct5" + name_, a, "Write", {"file_path": os.path.join(a, name_, "app.js"), "content": "x"})
+        x = stop("ct5" + name_, a)
+        report("ct", "(git init in a sub-folder, %s) %s" % (name_, "somebody else's: left alone" if remote_ else "a part of the project: claimed"),
+               blocked(x) == (not remote_) and os.path.exists(os.path.join(a, name_, ".memoire")) == (not remote_)
+               and ".memoire" not in sh(os.path.join(a, name_), "git status --porcelain").stdout, x[:400])
+    tool("ct5web", a, "Bash", {"command": jadd(va, "web", "Fait=app.js")})
+    x = stop("ct5web", a)
+    report("ct", "(git init in a sub-folder) noted in the project, the turn ends", not blocked(x), x[:400])
+
+    sh(a, "git add -A; git commit -qm all; git worktree add -q ../ctwt -b hot")
+    wt = os.path.join(os.path.dirname(a), "ctwt")
+    sh(wt, sys.executable + " " + os.path.join(BIN, "journal_add.py") + " --vault vault --title hot --field Fait=hot.py")
+    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "close", "--seal", "--commit", "--project", a, "--session", "none"], env=genv, capture_output=True, text=True)
+    report("ct", "(closing) names the worktree whose notes are not in git", x.returncode == 0 and "ctwt" in x.stdout, (x.stdout + x.stderr)[-600:])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

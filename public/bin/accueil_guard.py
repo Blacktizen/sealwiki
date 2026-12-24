@@ -377,7 +377,11 @@ def attach_same_repo(folder, projects):
         return ""
     if os.path.lexists(os.path.join(folder, ".memoire")):
         return vault_locate.resolve(folder)[1]  # un autre crochet lancé en même temps vient de l'écrire ; "" pour un choix abîmé
-    vault = vaults.pop()
+    return _link(folder, shared, vaults.pop())
+
+
+def _link(folder, shared, vault):
+    """Écrit .memoire dans le dossier et le tient hors de git."""
     # le chemin est propre à cette machine : il ne doit jamais partir dans un commit
     exclude = os.path.join(shared, "info", "exclude")
     os.makedirs(os.path.dirname(exclude), exist_ok=True)
@@ -393,6 +397,26 @@ def attach_same_repo(folder, projects):
         handle.write(vault + "\n")
     os.replace(draft, os.path.join(folder, ".memoire"))  # jamais lu à moitié écrit
     return vault
+
+
+def attach_inner(tool, tool_input, cwd):
+    """A repository made inside a project ("mkdir web && cd web && git init") and never published is a part of that
+    project: what is written in it was asked for nowhere (2026-12-24, 0.5.9). One with a remote is somebody's own."""
+    import journal_guard
+    root, vault = vault_locate.resolve(cwd)
+    if not root or not isinstance(tool_input, dict):
+        return
+    for target in journal_guard.write_targets(tool, tool_input, cwd):
+        folder = os.path.dirname(os.path.realpath(target)) if target != "<unknown>" else ""
+        while folder and _inside(folder, root) and os.path.realpath(folder) != os.path.realpath(root):
+            if os.path.lexists(os.path.join(folder, ".memoire")):
+                break
+            if os.path.isdir(os.path.join(folder, ".git")):
+                with open(os.path.join(folder, ".git", "config"), "r", encoding="utf-8") as handle:
+                    if "[remote " not in handle.read():
+                        _link(folder, os.path.join(folder, ".git"), os.path.realpath(vault))
+                break
+            folder = os.path.dirname(folder)
 
 
 def at_start(cwd):

@@ -282,6 +282,12 @@ def _cmd_pre():
                     mark_read(vault, session_id)
                     return
 
+        import accueil_guard
+        try:
+            accueil_guard.attach_inner(tool_name, tool_input, cwd)  # a repository made inside the project is a part of it
+        except (OSError, ValueError):
+            pass
+
         import verrou_ferme  # a gap left at a second Stop blocks writes and gestures (2026-12-03)
         refus = verrou_ferme.open_gap_refusal(root, vault, tool_name, tool_input)
         if refus:

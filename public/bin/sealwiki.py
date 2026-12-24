@@ -701,7 +701,7 @@ def main(argv=None):
                 return 2
         code, lines = seal_cmd.seal(project, session)
         if commit and code == 0:
-            lines = lines + seal_cmd.commit_memory(project)
+            lines = lines + seal_cmd.commit_memory(project) + seal_cmd.unsaved_worktrees(project)
         print("\n".join(lines))
         return code
     if argv and argv[0] == "doctor":

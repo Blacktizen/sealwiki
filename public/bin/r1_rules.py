@@ -452,7 +452,14 @@ def log_vaults(command, cwd=""):
         value = expand(value)
         if not value or value.startswith("--"):
             continue
-        value = os.path.normpath(os.path.expanduser(value))
+        value = os.path.expanduser(value)
+        if os.path.isabs(cwd or "") and not os.path.isabs(value):
+            # "cd ../beta && journal_add --vault vault": from the folder the command has moved to (2026-12-24, 0.5.9)
+            place = cwd
+            for moved in CD_ARG.finditer(command[:match.start()]):
+                place = os.path.join(place, os.path.expanduser(strip_outer_quotes(moved.group(1)).replace("\\ ", " ")))
+            value = os.path.join(place, value)
+        value = os.path.normpath(value)
         if value not in result:
             result.append(value)
     return result
@@ -1363,7 +1370,7 @@ def same_name_elsewhere(before, after, vaults):
 class Gesture(str):
     """The text of what is still to note, with the repository a git command ran in ("wip" of alpha is not "wip" of beta)
     or the paths of the files."""
-    repo, paths = "", ()
+    repo, paths, names = "", (), ()
 
 
 def other_vault(item, entry):
@@ -1388,11 +1395,9 @@ def made_elsewhere(item, entry, command):
 
 
 def note_refused(after_response):
-    """True when journal_add answered that it wrote nothing."""
-    text = str(after_response or "")
-    if "APPENDED entry" in text:  # two notes in one call, one of them refused: neither is trusted
-        return bool(re.search(r"(?:^|\\n|[\n\"'])(?:REFUSED (?:date|entry|log)|REFUS : )", text))
-    return bool(re.search(r"\bREFUSED\b|\bREFUS\b", text))
+    """True when a line of the answer is a refusal of journal_add. Of two notes in one call, one of them refused, neither
+    is trusted; the word REFUSED in a commit message is nothing."""
+    return bool(re.search(r"(?:^|\\n|[\n\"'])(?:REFUSED (?:date|entry|log)|REFUS : )", str(after_response or "")))
 
 
 def gesture_pieces(command):
@@ -1784,12 +1789,13 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                 pending_since = entry.get("ts")
             continue
         if kind == "write":
-            if command not in write_paths:
+            waits = command in write_paths
+            if not waits:
                 write_paths.append(command)
-            if entry.get("tool") == "Bash":
-                made.add(command)
-            else:
+            if entry.get("tool") != "Bash":
                 made.discard(command)
+            elif not waits or command in made:  # written by hand, then reformatted by a command: still written by hand
+                made.add(command)
             if not any(item[0] == "write" for item in pending):
                 pending.append(("write", "", minute))
             if pending_since is None:
@@ -1947,7 +1953,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
             if write_paths and not write_line_done:
                 names = bulk_names(write_paths, made)
                 result.append(Gesture("write: " + ", ".join(names)))
-                result[-1].paths = list(write_paths)
+                result[-1].paths, result[-1].names = list(write_paths), names
                 write_line_done = True
         elif kind == "said":
             result.append("decision said: " + text)

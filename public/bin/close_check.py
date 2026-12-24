@@ -2,6 +2,7 @@
 """close_check.py – vérifie la clôture d'une session."""
 
 import os
+import shlex
 import sys
 import glob
 import json
@@ -166,7 +167,12 @@ def check(project, session):
     lignes = []
     for g in gestes:
         # 2026-12-10 (lot 42): the full text settles, the display stays cut at 120 characters
-        lignes.append("GESTE SANS ENTRÉE : " + r1_rules.display_geste(g))
+        line = "GESTE SANS ENTRÉE : " + r1_rules.display_geste(g)
+        here = vault_locate.resolve(project)[1]
+        for place in dict.fromkeys(v for v, _kind, _text in r1_guard.placed([g], project, entries)):
+            if place and os.path.realpath(place) != os.path.realpath(here):  # work done in another project: its own memory
+                line += " -> --vault " + shlex.quote(place)
+        lignes.append(line)
     for m in manques:
         text = "MANQUE : " + r1_rules.display_geste(str(m.get("geste", m)))
         if m.get("ts"):
