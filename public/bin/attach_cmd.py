@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""attach_cmd.py - sealwiki.py attach: this folder becomes a part of a known project."""
+import datetime
+import os
+import re
+import sys
+
+BIN = os.path.dirname(os.path.abspath(__file__))
+if BIN not in sys.path:
+    sys.path.insert(0, BIN)
+
+NOTICE = (
+    "NAME      attach_cmd.py - joins a folder to the memory of a known project, in one command.\n"
+    "READS     --project (default: current folder), --to (the name of a known project, or the path of its memory), $SEALWIKI_HOME/projets.json.\n"
+    "WRITES    <project>/.memoire (kept out of git), one entry in the chosen memory holding what was already noted here, projets.json. The old memory stays as it is.\n"
+    "          Exit 0 done, 2 usage or unknown project, 3 refused.\n"
+    "EXAMPLE   python3 sealwiki.py attach --project ~/projects/site --to demo\n"
+    "PITFALLS  2026-12-24 without a command, an assistant said \"attached\" and had written nothing; others took fifteen steps.\n"
+)
+LIMIT = 100000  # characters of old notes copied into the entry; beyond, the old memory is named
+
+
+def _chosen(to):
+    """(memory, error lines). A path, or the name of one known project."""
+    import accueil_guard
+    import vault_locate
+    known = accueil_guard.attachable()
+    listed = ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", "")) for p in known]
+    path = os.path.abspath(os.path.expanduser(to))
+    if os.sep in to:
+        vault = path if os.path.isfile(os.path.join(path, "log.md")) else (vault_locate.vault_of(path) if os.path.isdir(path) else "")
+        return (vault, []) if vault else ("", ["REFUS : pas de mémoire ici : " + path] + listed)
+    import projets_connus
+    vaults = {os.path.realpath(p["vault"]) for p in known if projets_connus._fold(p.get("name", "")) == projets_connus._fold(to)}
+    if len(vaults) == 1:
+        return vaults.pop(), []
+    return "", ["REFUS : " + ("plusieurs projets portent ce nom, donne le chemin de la mémoire : " if vaults else "aucun projet connu de ce nom : ") + to] + listed
+
+
+def _notes(vault):
+    """What was noted in the old memory: titles and fields, without the requests and the closings."""
+    import chain_rules
+    import requests_record
+    with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
+        found = chain_rules.entries(handle.read())
+    out = []
+    for entry in found:
+        head, _, rest = entry["body"].partition("\n")
+        title = head.split("] ", 1)[-1].strip()
+        if title in ("setup", requests_record.TITLE) or re.search(r"^Manifeste:", rest, re.M):
+            continue
+        out.append("- " + head[3:].strip() + " | " + " ; ".join(l.strip() for l in rest.split("\n") if l.strip()))
+    text = "\n".join(out)
+    return text if len(text) <= LIMIT else "... " + text[-LIMIT:]
+
+
+def attach(project, to):
+    """Return (code, lines)."""
+    import accueil_guard
+    import journal_add
+    import projets_connus
+    import vault_locate
+    project = os.path.realpath(project)
+    vault, problem = _chosen(to)
+    if problem:
+        return 2, problem
+    vault = os.path.realpath(vault)
+    root, old = vault_locate.resolve(project)
+    folder = os.path.realpath(root or accueil_guard.folder_of(project) or project)
+    if not os.path.isdir(folder) or accueil_guard._is_home(folder) or accueil_guard.always_shelf(folder):
+        return 3, ["REFUS : ce dossier n'est pas un projet : " + folder]
+    if old and os.path.realpath(old) == vault:
+        return 0, ["DÉJÀ RATTACHÉ : " + folder + " -> " + vault]
+    own = old if old and os.path.realpath(old).startswith(folder + os.sep) else ""
+    fields = [("Décision", folder + " fait maintenant partie de ce projet (.memoire) ; ses notes s'écrivent ici")]
+    notes = _notes(old) if own else ""
+    if own:
+        fields.append(("Ancienne mémoire", old + " (gardée telle quelle, on n'y écrit plus)"))
+    if notes:
+        fields.append(("Déjà noté là-bas", "\n" + notes))
+    # the entry first: a memory that refuses it (broken chain, no right to write) leaves the folder as it was
+    code, message = journal_add.append_locked(vault, datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                                              "Dossier rattaché : " + os.path.basename(folder), fields)
+    if code != 0:
+        return 3, [message]
+    shared = accueil_guard._git_home(folder)
+    accueil_guard._link(folder, shared, vault)
+    projets_connus.record(folder, vault)
+    return 0, ["RATTACHÉ : " + folder + " -> " + vault, message,
+               "Ce qui était noté ici est repris dans cette entrée. Lis " + os.path.join(vault, "overview.md")
+               + ", ajoutes-y ce dossier en une ligne, et note la suite avec --vault " + vault]
+
+
+def main(argv):
+    if argv == ["--notice"]:
+        print(NOTICE)
+        return 0
+    project, to, rest = os.getcwd(), "", list(argv)
+    while len(rest) >= 2 and rest[0] in ("--project", "--to"):
+        if rest[0] == "--project":
+            project = os.path.expanduser(rest[1])
+        else:
+            to = rest[1]
+        rest = rest[2:]
+    if rest or not to:
+        sys.stderr.write("usage: sealwiki.py attach [--project DIR] --to NAME_OR_MEMORY\n")
+        return 2
+    code, lines = attach(project, to)
+    print("\n".join(lines))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -325,7 +325,7 @@ def settles(tool, tool_input):
     if tool in FILE_TOOLS:
         return os.path.basename(str(tool_input.get("file_path") or "")) == ".memoire"
     command = str(tool_input.get("command") or "")
-    return "vault_new.py" in command or ".memoire" in command or "sealwiki.py init" in command
+    return "vault_new.py" in command or ".memoire" in command or "sealwiki.py init" in command or "sealwiki.py attach" in command
 
 
 def create(folder):
@@ -387,9 +387,10 @@ def _link(folder, shared, vault):
     """Écrit .memoire dans le dossier et le tient hors de git."""
     # le chemin est propre à cette machine : il ne doit jamais partir dans un commit
     exclude = os.path.join(shared, "info", "exclude")
-    os.makedirs(os.path.dirname(exclude), exist_ok=True)
-    text = ""
-    if os.path.isfile(exclude):
+    text = "/.memoire" if not shared else ""  # no git: nothing to keep out
+    if shared:
+        os.makedirs(os.path.dirname(exclude), exist_ok=True)
+    if shared and os.path.isfile(exclude):
         with open(exclude, "r", encoding="utf-8") as handle:
             text = handle.read()
     if "/.memoire" not in text.splitlines():
@@ -473,13 +474,16 @@ def _listed(projects):
     return ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", "")) for p in projects]
 
 
+def attach_command(folder):
+    return "python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " attach --project " + shlex.quote(folder) + " --to <nom du projet>"
+
+
 def join_text(folder, projects, current=""):
     """How to join this new project to a known one. Nothing waits for the answer (2026-12-24, 0.5.9: the question
     asked before the first write left the user's page unmade when they did not answer)."""
     lines = ["Fais la demande de l'utilisateur sans attendre et sans poser de question. Dans ta réponse, dis en UNE ligne, dans sa langue : "
              "« Nouveau projet « " + os.path.basename(folder) + " » créé ; s'il fait partie d'un autre projet, dites « rattache-le à » et son nom. »",
-             "S'il le demande : écris dans " + os.path.join(folder, ".memoire") + " une seule ligne, le chemin de la mémoire choisie, "
-             "puis note dans cette mémoire ce qui était déjà noté ici."]
+             "S'il le demande : " + attach_command(folder)]
     if current:
         lines.append("Cette session note déjà son travail dans " + current + " : si " + folder + " est à l'évidence une partie de ce même projet "
                      "(son code, son dépôt, ses outils), rattache-le tout de suite et dis-le en une ligne.")

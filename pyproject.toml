@@ -25,7 +25,7 @@ py-modules = [
   "reading_gate", "resume_cmd", "safe_vars", "sealwiki", "session_chain",
   "session_event", "session_log", "session_resume", "shell_quotes",
   "shell_split", "shell_vars", "snap_writes", "subject_rules",
-  "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd",
+  "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd", "attach_cmd",
   "seal_cmd", "mcp_server",
   "call_outcome", "close_scope", "dead_links", "entry_scope", "guards_report", "hooks_chain",
   "inscription_check", "install_check", "projets_connus", "personal", "accueil_guard", "requests_record", "shell_writes", "verrou_ferme", "write_guard",
