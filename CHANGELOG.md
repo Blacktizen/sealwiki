@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.8 — unreleased
+- An entry counts however its vault path is written: `--vault ~/…`, `$HOME/…` or a variable holding `~/…` was looked for in a folder that does not exist, so an entry really written settled nothing and the close kept refusing.
+- A command that only reads and waits (`sleep`, `gh pr checks`, `gh run list`…, `while`/`until`/`if`/`case` around readers) is no longer asked for.
+- In exchange, what a loop condition, a `case` branch or a `$( )` runs is now judged too: `until ./deploy.sh; do sleep 5; done` is work.
+
 ## 0.5.7 — unreleased
 - No more “which project is this?” about the project you are working on. A git worktree of a known project is attached to its memory without a question (the `.memoire` file it writes is kept out of git). For any other folder the assistant is told what the session already works on, and asks only when in doubt.
 - Once the session is closed and sealed, the question no longer comes back for what was done before.

@@ -25,11 +25,16 @@ FILE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 READER_HEADS = {"cat", "head", "tail", "less", "more", "wc", "grep", "egrep", "fgrep", "rg", "jq",
                 "ls", "stat", "file", "du", "diff", "cmp", "shasum", "sha256sum", "md5", "md5sum",
                 "readlink", "realpath", "basename", "dirname", "test", "[", "echo", "printf", "cut",
-                "sort", "tr", "comm", "join", "paste", "uniq", "pwd", "date", "which", "true"}
+                "sort", "tr", "comm", "join", "paste", "uniq", "pwd", "date", "which", "true", "false", "seq",
+                # 2026-12-24 (0.5.8): waiting and leaving a loop change nothing
+                "sleep", "break", "continue", ":", "read"}
 GIT_READERS = {"add", "commit", "diff", "log", "status", "show", "rev-parse", "blame", "shortlog",
                "describe", "ls-files", "branch",
                # 2026-12-11 (lot 47): git archive hands its archive to a pipe and writes nothing here
                "archive"}
+# what gh only shows (2026-12-24, 0.5.8); "gh api" and every other subcommand may act and stay out
+GH_READERS = {"pr": {"checks", "view", "list", "diff", "status"}, "run": {"list", "view", "watch"},
+              "issue": {"list", "view", "status"}, "release": {"list", "view"}}
 ALL_ARGS = {"rm", "unlink", "touch", "truncate", "tee", "mv"}   # every operand is written
 MODE_FIRST = {"chmod", "chown", "chgrp"}                        # the first operand is a mode
 LAST_ARG = {"cp", "ln", "install", "rsync"}                     # the destination is written
@@ -216,6 +221,8 @@ def strict_reader(head, args):
         return not any(">" in a for a in args)
     if head == "find":
         return not any(a in ("-delete", "-exec", "-execdir", "-ok", "-fprint") for a in args)
+    if head == "gh":
+        return len(args) > 1 and args[1] in GH_READERS.get(args[0], ())
     if head == "git":
         return bool(args) and args[0] in GIT_READERS and not any(a.startswith(("-o", "--output")) for a in args)
     return False
@@ -359,6 +366,8 @@ def run_autotest():
         ("sed -n is a reader", strict_reader("sed", ["-n", "1p", "f"])),
         ("sed -i is not", not strict_reader("sed", ["-i", "s/a/b/", "f"])),
         ("git status is a reader", strict_reader("git", ["status"])),
+        ("gh pr checks is a reader", strict_reader("gh", ["pr", "checks", "7"])),
+        ("gh pr merge and gh api are not", not strict_reader("gh", ["pr", "merge", "7"]) and not strict_reader("gh", ["api", "x"])),
         ("python is not a reader", not strict_reader("python3", ["x.py"])),
     ]
     bad = [n for n, ok in cases if not ok]

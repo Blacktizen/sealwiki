@@ -2510,6 +2510,73 @@ if run("bz"):
     s1 = stop("sbz9", d)
     report("bz", "(new) creating the memory alone does not block the turn", os.path.exists(os.path.join(d, "vault", "log.md")) and not blocked(s1), s1[:400])
 
+# ca - 0.5.8: an entry counts however its vault path is written, and a loop that only waits is not work
+if run("ca"):
+    # the vault lives under HOME: "~/", a variable holding "~/", $HOME, bare or quoted
+    p = os.path.join(HOME, "tilde"); os.makedirs(p)
+    subprocess.run(["git", "init", "-q", p], env=ENV)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "init", "--name", "tilde"], cwd=p, env=ENV, capture_output=True)
+    v, J = os.path.join(p, "vault"), os.path.join(BIN, "journal_add.py")
+    ways = (("tilde", "python3 %s --vault ~/tilde/vault" % J),
+            ("tilde in a variable", "V=~/tilde; python3 %s --vault $V/vault" % J),
+            ("tilde after other commands", "cd ~/tilde; ls | tail -1; B=%s; python3 $B/journal_add.py --vault ~/tilde/vault" % BIN),
+            ("$HOME", "python3 %s --vault $HOME/tilde/vault" % J),
+            ("quoted ${HOME}", "python3 %s --vault \"${HOME}/tilde/vault\"" % J))
+    for k, (way, entry) in enumerate(ways):
+        s_id = "sca%d" % k
+        ready(s_id, p, v)
+        tool(s_id, p, "Bash", {"command": "git commit -q --allow-empty -m feat-%d-done" % k})
+        before = stop(s_id, p)
+        other = entry + " --title 'unrelated %d' --field 'Decision=something else.txt'" % k
+        tool(s_id, p, "Bash", {"command": other})
+        c, wrong = sw("close", "--check", "--project", p, "--session", s_id)
+        tool(s_id, p, "Bash", {"command": entry + " --title 'commit %d' --field 'Decision=commit feat-%d-done'" % (k, k)})
+        c, o = sw("close", "--check", "--project", p, "--session", s_id)
+        report("ca", "(%s) the entry that names the commit settles it, another entry does not" % way,
+               blocked(before) and "feat-%d-done" % k in wrong and "feat-%d-done" % k not in o, before[:150] + wrong[-200:] + o[-200:])
+
+    # a command no snapshot framed (background, delay over): reads and waits are silent, the rest is asked for
+    p, v = mkproj("waiting")
+    fake = os.path.join(BANC, "fakebin"); os.makedirs(fake)
+    for name in ("gh", "deploy.sh"):
+        open(os.path.join(fake, name), "w").write("#!/bin/sh\necho ok\n")
+        os.chmod(os.path.join(fake, name), 0o755)
+    shutil.copy(os.path.join(fake, "deploy.sh"), os.path.join(p, "deploy.sh"))
+    subprocess.run(["git", "-C", p, "add", "-A"], env=ENV)
+    subprocess.run(["git", "-C", p, "commit", "-q", "-m", "base"], env=ENV)
+    CHECKS = "gh pr checks 7 --repo o/r --json name,bucket --jq '.[]|\"\\(.name): \\(.bucket)\"'"
+    silent = (
+        ("wait for the checks", "sleep 0; for i in $(seq 1 2); do s=$(" + CHECKS + "); [ -n \"$s\" ] && ! echo \"$s\" | grep -q ': pending' && break; sleep 0; done; echo \"$s\""),
+        ("wait with case", "for i in 1 2; do s=$(gh pr checks 7 | cut -f1,2 | grep ok); case \"$s\" in *pending*) sleep 0;; *) break;; esac; done; date; gh run list --limit 1"),
+        ("wait for a file", "until [ -f vault/log.md ]; do sleep 0; done; if ! grep -q zzz vault/log.md; then echo none; fi"),
+    )
+    asked = (
+        ("until deploy", "until ./deploy.sh; do sleep 0; done"),
+        ("deploy in $( )", "for i in 1; do s=$(./deploy.sh); sleep 0; done"),
+        ("deploy in echo", "echo \"$(./deploy.sh)\"; sleep 0"),
+        ("deploy in backticks", "s=`./deploy.sh`; sleep 0"),
+        ("deploy in case", "case a in a) ./deploy.sh;; esac; sleep 0"),
+        ("deploy in if", "if ./deploy.sh; then sleep 0; fi"),
+        ("gh pr merge", "for i in 1; do gh pr checks 7 && gh pr merge 7; sleep 0; done"),
+        ("gh pr comment", "sleep 0; gh pr comment 7 --body x"),
+    )
+    old = ENV["PATH"]
+    ENV["PATH"], ENV["SEALWIKI_SNAP_LIMIT"] = fake + os.pathsep + old, "0"
+    try:
+        for k, (name, command) in enumerate(silent + asked):
+            s_id = "scw%d" % k
+            ready(s_id, p, v)
+            tool(s_id, p, "Bash", {"command": command})
+            c, o = sw("close", "--check", "--project", p, "--session", s_id)
+            due = "WITHOUT ENTRY" in o
+            if k < len(silent):
+                report("ca", "(%s) a loop that only reads and waits is not asked for" % name, not due, o[-400:])
+            else:
+                report("ca", "(%s) a command that acts is still asked for" % name, due, o[-400:])
+    finally:
+        ENV["PATH"] = old
+        ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

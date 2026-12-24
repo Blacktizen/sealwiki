@@ -30,6 +30,7 @@ LOG_CALL = re.compile(r"(?:^|[;&|\n(]\s*|\bdo\s+)(?:[A-Za-z_][A-Za-z0-9_]*=(?:\$
 # at the space: no entry of that project ever settled anything, and the assistant wrote it again and again.
 VAULT_ARG = re.compile(r"""--vault(?:\s+|=)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+)""")
 QUOTED_ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=("[^"`]*"|'[^']*')(?=\s|;|&|\||$)""")
+TILDE_ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=(~/[^\s;&|"'$`\\]*)(?=\s|;|&|\||$)""")
 VAR_USE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 CD_ARG = re.compile(r"(?:^|[;&|\n]\s*)cd\s+(\"[^\"]*\"|'[^']*'|\S+)")
@@ -397,9 +398,13 @@ def log_vaults(command, cwd=""):
     here = command_repo(command, cwd) if cwd else ""
     # P="/x/summer fair" then --vault "$P/vault": a quoted value may hold a space (2026-12-24). Trusting it is
     # safe: an entry counts only if log.md of that vault really holds it.
-    known = {}
+    # ~ and $HOME are the user's folder (2026-12-24, 0.5.8): "--vault ~/p/vault" was looked for in a folder named
+    # "~", so an entry really written settled nothing.
+    known = {"HOME": os.path.expanduser("~")}
     for match in QUOTED_ASSIGN.finditer(command):
         known[match.group(1)] = strip_outer_quotes(match.group(2))
+    for match in TILDE_ASSIGN.finditer(command):
+        known.setdefault(match.group(1), match.group(2))
 
     def expand(value):
         for _turn in range(3):
@@ -418,7 +423,7 @@ def log_vaults(command, cwd=""):
         value = expand(value)
         if not value or value.startswith("--"):
             continue
-        value = os.path.normpath(value)
+        value = os.path.normpath(os.path.expanduser(value))
         if value not in result:
             result.append(value)
     return result
@@ -898,8 +903,52 @@ INLINE_CODE = {"sh": "-c", "bash": "-c", "zsh": "-c", "python": "-c", "python3":
                "perl": "-e", "node": "-e", "ruby": "-e"}
 DIR_HEADS = ("mkdir", "rmdir")
 # 2026-12-11 (lot 47): a shell loop cut on ; && | arrives as a header, a body, a closing word
-LOOP_HEADS = ("for", "while", "until", "case", "select")
+LOOP_HEADS = ("for", "select")
 CONTROL_WORDS = ("do", "done", "then", "else", "elif", "fi", "esac", "end")
+# 2026-12-24 (0.5.8): these words carry the command that follows them: "until ./deploy.sh" runs deploy.sh
+CARRIERS = CONTROL_WORDS + ("if", "while", "until", "!")
+
+
+def _carried(tokens, in_case):
+    """(the command a piece really runs, True while inside a case ... esac): assignments, control words, "!"
+    and the "pattern)" of a case are set aside."""
+    while tokens:
+        head = tokens[0]
+        if head == "case":
+            in_case = True
+            tokens = tokens[tokens.index("in") + 1:] if "in" in tokens else []
+        elif in_case and head.endswith(")"):
+            tokens = tokens[1:]
+        elif head in CARRIERS or ASSIGNMENT.match(head):
+            in_case = in_case and head != "esac"
+            tokens = tokens[1:]
+        elif in_case and len(tokens) == 1 and tokens[0].startswith("*"):
+            tokens = []
+        else:
+            break
+    return tokens, in_case
+
+
+def _substitutions(command):
+    """(the command with each $( ), backtick or <( ) replaced by a variable, the commands they run).
+    Raises ValueError when one is not closed. A heredoc body is data: its text is left alone."""
+    import journal_guard
+    import subshells
+    if "<<" in command:
+        return command, subshells.extract_subshells(journal_guard.lift(command)[0])[1]
+    outer, inner = subshells.extract_subshells(command)
+    return outer.replace("__SUB__", "$__SUB__"), inner
+
+
+def _substitutions_read(inner, cwd, depth):
+    """True when every substituted command only reads: "s=$(./deploy.sh)" runs deploy.sh (2026-12-24, 0.5.8)."""
+    for text in inner:
+        if text.startswith("(") and text.endswith(")"):  # $(( 1 + 2 )) runs nothing but its own substitutions
+            if not _substitutions_read(_substitutions(text)[1], cwd, depth - 1):
+                return False
+        elif not re.match(r"<\s*[^<>;&|]+$", text) and not transparent_call(text, cwd, depth - 1):
+            return False
+    return True
 
 
 def transparent_call(command, cwd, depth=3):
@@ -913,17 +962,20 @@ def transparent_call(command, cwd, depth=3):
     try:
         import journal_guard
         import shell_split
+        command, inner = _substitutions(command)
+        if not _substitutions_read(inner, cwd, depth):
+            return False
         pieces = shell_split.split_segments(command) or [command]
         assigns = journal_guard.assignments(command)
     except Exception:
         return False
+    in_case = False
     for piece in pieces:
         try:
             tokens = shlex.split(piece)
         except ValueError:
             return False
-        while tokens and ASSIGNMENT.match(tokens[0]):
-            tokens = tokens[1:]
+        tokens, in_case = _carried(tokens, in_case)
         if not tokens:
             continue
         head = os.path.basename(tokens[0])
@@ -933,14 +985,6 @@ def transparent_call(command, cwd, depth=3):
             if gesture_in(piece):
                 return False
             continue
-        if head in CONTROL_WORDS:
-            # "do python3 $c > $O", "done", "fi": the control word carries the real command after it
-            tokens = tokens[1:]
-            while tokens and ASSIGNMENT.match(tokens[0]):
-                tokens = tokens[1:]
-            if not tokens:
-                continue
-            head = os.path.basename(tokens[0])
         if head == "cd" or journal_guard._strict_reader(head, tokens[1:]):
             continue
         if head in INLINE_CODE:
@@ -1028,7 +1072,11 @@ def opaque_call(entry, command, snap, bg_launch=False):
     root = project_root(cwd)
     if not root or not os.path.exists(os.path.join(root, ".git")):
         return False
-    if reads_only(command):
+    try:
+        hidden = not _substitutions_read(_substitutions(command)[1], cwd, 3)
+    except Exception:
+        hidden = True
+    if reads_only(command) and not hidden:
         return False
     try:
         import shell_writes
