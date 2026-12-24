@@ -144,7 +144,7 @@ TABLE = {
     " en citant les projets connus, puis attends sa réponse. ": " naming the known projects, then wait for the answer. ",
     # 2026-12-24 : le verrou d'accueil (accueil_guard.py).
     "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas.": "sealwiki: the user wants no memory in this folder, do not create one and do not mention it.",
-    "➡️ pas de mémoire dans ce dossier (votre choix)": "➡️ no memory in this folder (your choice)",
+    "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)": "➡️ no memory in this folder (choice written in .memoire)",
     "sealwiki : écriture refusée, le dossier ": "sealwiki: write refused, the folder ",
     " n'a pas encore de mémoire de projet. Pose UNE question à l'utilisateur, dans sa langue et en mots simples : ": " has no project memory yet. Ask the user ONE question, in their language and in simple words: ",
     " en citant les projets connus, puis termine ton tour et attends sa réponse, même s'il a demandé d'aller vite ou de ne rien demander.": " naming the known projects, then end your turn and wait for the answer, even if they asked to be quick or not to be asked anything.",

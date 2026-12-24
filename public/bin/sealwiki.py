@@ -462,7 +462,7 @@ def _doctor_hook():
             # avec la commande complete (vrai dossier, nom du dossier).
             elif accueil_guard.refused_memory(ici):
                 context = "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas."
-                bandeau[1] = "➡️ pas de mémoire dans ce dossier (votre choix)"
+                bandeau[1] = "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)"
             elif connus:
                 context = NO_PROJECT % (ici, shlex.quote(os.path.join(BIN, "vault_new.py")), shlex.quote(ici), ici)
                 context += "\n" + liste

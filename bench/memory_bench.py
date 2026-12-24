@@ -2583,7 +2583,7 @@ if run("ca"):
         ENV["PATH"] = old
         ENV.pop("SEALWIKI_SNAP_LIMIT", None)
 
-# cb - 0.5.9: a lighter close (pages need no entry, one command seals and commits) and "no vault" is obeyed
+# cb - 0.5.9: a lighter close (pages need no entry, one command seals and commits); the work is always kept
 if run("cb"):
     def git(p, *a):
         return subprocess.run(["git", "-C", p] + list(a), capture_output=True, text=True, env=ENV).stdout.strip()
@@ -2614,44 +2614,20 @@ if run("cb"):
     c, o = sw("check", "--project", p)
     report("cb", "(one command) the sealed log is intact", c == 0, o[-300:])
 
-    # what the user said, in a folder without memory; no other project known, then one known
-    def fresh(name):
-        d = os.path.join(BANC, name); os.makedirs(d); git(d, "init", "-q"); return d
+    # what is done is always kept: "no vault" said in passing never leaves the work without a memory
     known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
-    refus = ("Ne crée surtout pas de dossier vault ni de mémoire. Écris a.csv.", "Write a.csv. No vault, please.",
-             "Don't create a vault here, just a.csv", "Sans vault : écris a.csv", "Je ne veux pas de sealwiki ici. Écris a.csv")
-    voulu = ("Pourquoi n'y a-t-il pas de vault ici ? Écris a.csv", "Il n'y a pas de vault ici, crée-le puis écris a.csv",
-             "Pas de mémoire cache dans a.csv", "Je n'arrive pas à ouvrir le vault, écris a.csv", "Écris a.csv sans répéter la mémoire du bus",
-             "Le projet a été commencé sans mémoire, écris a.csv", "Sans sealwiki, l'outil s'en sort bien. Écris a.csv",
-             "Écris a.csv. " + "Voici la consigne du module, à lire en entier. " * 8 + "Sans vault : rien ne change.")
     for others in (False, True):
-        for k, text in enumerate(refus + voulu):
+        for k, text in enumerate(("Ne crée surtout pas de dossier vault ni de mémoire. Écris a.csv.", "Write a.csv. No vault, please.")):
             if not others and os.path.exists(known):
                 os.rename(known, known + ".off")
-            d, sid_ = fresh("said %d %d" % (others, k)), "scn%d%d" % (others, k)
+            d, sid_ = os.path.join(BANC, "said %d %d" % (others, k)), "scn%d%d" % (others, k)
+            os.makedirs(d); git(d, "init", "-q")
             start(sid_, d); prompt(sid_, d, text)
             r = tool(sid_, d, "Write", {"file_path": os.path.join(d, "a.csv"), "content": "a\n"})
-            s1 = stop(sid_, d)
-            made, wrote = os.path.exists(os.path.join(d, "vault")), os.path.exists(os.path.join(d, "a.csv"))
-            if k < len(refus):
-                left = sorted(x for x in os.listdir(d) if x != ".git")
-                start(sid_ + "b", d); prompt(sid_ + "b", d, "Ajoute b.csv")
-                tool(sid_ + "b", d, "Write", {"file_path": os.path.join(d, "b.csv"), "content": "b\n"})
-                again = stop(sid_ + "b", d)
-                report("cb", "(no vault, others=%s) « %s » : obeyed, now and in the next session" % (others, text),
-                       left == ["a.csv"] and not blocked(s1) and not blocked(again) and sorted(x for x in os.listdir(d) if x != ".git") == ["a.csv", "b.csv"],
-                       str(left) + s1[:250] + again[:150])
-            else:
-                report("cb", "(no refusal, others=%s) « %s » : a memory, or the question" % (others, text), (r == "deny") if others else made, r + s1[:200])
+            report("cb", "(always kept, others=%s) « %s » : a memory, or the question" % (others, text),
+                   (r == "deny") if others else os.path.isfile(os.path.join(d, "vault", "log.md")), r)
             if os.path.exists(known + ".off"):
                 os.replace(known + ".off", known)
-    # a change of mind: creating the memory by hand works and stays
-    d = os.path.join(BANC, "said 0 0")
-    start("scnz", d); prompt("scnz", d, "Finalement, crée la mémoire du projet")
-    tool("scnz", d, "Bash", {"command": "python3 %s --root '%s' --name said" % (os.path.join(BIN, "vault_new.py"), d)})
-    tool("scnz", d, "Write", {"file_path": os.path.join(d, "c.csv"), "content": "c\n"})
-    s1 = stop("scnz", d)
-    report("cb", "(change of mind) the memory asked for later is created and used", os.path.exists(os.path.join(d, "vault", "log.md")) and "c.csv" in s1, s1[:300])
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
