@@ -74,10 +74,27 @@ REFUS = re.compile(r"\b" + _NEG + r"\b[ ']*(?:" + _LIEN + r"[ ']+){0,6}" + _QUOI
 CONSTAT = re.compile(r"\?|\by a\b|\by a-t|\bthere(?:'s| is| are)\b|\bhas\b|\bhay\b|\bpourquoi\b|\bwhy\b", re.I)
 
 
+VOLONTE = re.compile(r"\b(?:cr[ée]{1,2}(?:r|s|z|es|ez)?|veux|voulons|besoin|surtout|create|creat(?:e|ing)|want|need|make|add|quiero|crea|crees|crear)\b", re.I)
+REFUS_MAX = 300  # un long texte collé (consigne, rapport) parle de mémoire sans rien demander
+
+
 def says_no(text):
-    """True si une phrase de l'utilisateur refuse la mémoire (une question ou un constat ne refuse rien)."""
-    text = str(text).replace("\u2019", "'")
-    return any(REFUS.search(part) and not CONSTAT.search(part) for part in re.findall(r"[^.!?\n]+[.!?]?", text))
+    """True si l'utilisateur refuse clairement la mémoire. Dans le doute, non : une mémoire de trop se supprime, une
+    mémoire jamais créée est perdue. Il faut un message court et une volonté (« ne crée pas », « je ne veux pas »), ou une
+    phrase qui commence par « pas de vault » ; une question ou un constat (« commencé sans mémoire ») ne refuse rien."""
+    text = str(text).replace("\u2019", "'").strip()
+    if len(text) > REFUS_MAX:
+        return False
+    for part in re.findall(r"[^.!?\n]+[.!?]?", text):
+        found = REFUS.search(part)
+        if not found or CONSTAT.search(part):
+            continue
+        before = part[:found.start()]
+        if VOLONTE.search(before[-25:] + found.group()):
+            return True
+        if (not before.strip() or before.rstrip()[-1] in ",;:(") and found.group().lower().endswith(("vault", "projet", "project memory", "proyecto")):
+            return True
+    return False
 
 
 def _declined_file():

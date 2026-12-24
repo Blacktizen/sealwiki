@@ -2621,7 +2621,9 @@ if run("cb"):
     refus = ("Ne crée surtout pas de dossier vault ni de mémoire. Écris a.csv.", "Write a.csv. No vault, please.",
              "Don't create a vault here, just a.csv", "Sans vault : écris a.csv", "Je ne veux pas de sealwiki ici. Écris a.csv")
     voulu = ("Pourquoi n'y a-t-il pas de vault ici ? Écris a.csv", "Il n'y a pas de vault ici, crée-le puis écris a.csv",
-             "Pas de mémoire cache dans a.csv", "Je n'arrive pas à ouvrir le vault, écris a.csv", "Écris a.csv sans répéter la mémoire du bus")
+             "Pas de mémoire cache dans a.csv", "Je n'arrive pas à ouvrir le vault, écris a.csv", "Écris a.csv sans répéter la mémoire du bus",
+             "Le projet a été commencé sans mémoire, écris a.csv", "Sans sealwiki, l'outil s'en sort bien. Écris a.csv",
+             "Écris a.csv. " + "Voici la consigne du module, à lire en entier. " * 8 + "Sans vault : rien ne change.")
     for others in (False, True):
         for k, text in enumerate(refus + voulu):
             if not others and os.path.exists(known):
