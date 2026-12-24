@@ -2519,6 +2519,7 @@ if run("ca"):
     v, J = os.path.join(p, "vault"), os.path.join(BIN, "journal_add.py")
     ways = (("tilde", "python3 %s --vault ~/tilde/vault" % J),
             ("tilde in a variable", "V=~/tilde; python3 %s --vault $V/vault" % J),
+            ("$HOME in a variable", "V=$HOME/tilde; python3 %s --vault $V/vault" % J),
             ("tilde after other commands", "cd ~/tilde; ls | tail -1; B=%s; python3 $B/journal_add.py --vault ~/tilde/vault" % BIN),
             ("$HOME", "python3 %s --vault $HOME/tilde/vault" % J),
             ("quoted ${HOME}", "python3 %s --vault \"${HOME}/tilde/vault\"" % J))
@@ -2549,8 +2550,10 @@ if run("ca"):
         ("wait for the checks", "sleep 0; for i in $(seq 1 2); do s=$(" + CHECKS + "); [ -n \"$s\" ] && ! echo \"$s\" | grep -q ': pending' && break; sleep 0; done; echo \"$s\""),
         ("wait with case", "for i in 1 2; do s=$(gh pr checks 7 | cut -f1,2 | grep ok); case \"$s\" in *pending*) sleep 0;; *) break;; esac; done; date; gh run list --limit 1"),
         ("wait for a file", "until [ -f vault/log.md ]; do sleep 0; done; if ! grep -q zzz vault/log.md; then echo none; fi"),
+        ("wait for a process", "until ! pgrep -f '[n]o-such-process' >/dev/null; do sleep 0; done; cat vault/log.md | tail -1"),
     )
     asked = (
+        ("pkill", "until ! pkill -f '[n]o-such-process'; do sleep 0; done"),
         ("until deploy", "until ./deploy.sh; do sleep 0; done"),
         ("deploy in $( )", "for i in 1; do s=$(./deploy.sh); sleep 0; done"),
         ("deploy in echo", "echo \"$(./deploy.sh)\"; sleep 0"),
@@ -2570,7 +2573,10 @@ if run("ca"):
             c, o = sw("close", "--check", "--project", p, "--session", s_id)
             due = "WITHOUT ENTRY" in o
             if k < len(silent):
-                report("ca", "(%s) a loop that only reads and waits is not asked for" % name, not due, o[-400:])
+                kept = open(os.path.join(v, "log.md")).read()
+                s1 = stop(s_id, p)
+                report("ca", "(%s) a loop that only reads and waits is not asked for, nor noted at the end of the turn" % name,
+                       not due and not blocked(s1) and open(os.path.join(v, "log.md")).read() == kept, o[-300:] + s1[:200])
             else:
                 report("ca", "(%s) a command that acts is still asked for" % name, due, o[-400:])
     finally:

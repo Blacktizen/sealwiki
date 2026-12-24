@@ -27,7 +27,7 @@ READER_HEADS = {"cat", "head", "tail", "less", "more", "wc", "grep", "egrep", "f
                 "readlink", "realpath", "basename", "dirname", "test", "[", "echo", "printf", "cut",
                 "sort", "tr", "comm", "join", "paste", "uniq", "pwd", "date", "which", "true", "false", "seq",
                 # 2026-12-24 (0.5.8): waiting and leaving a loop change nothing
-                "sleep", "break", "continue", ":", "read"}
+                "sleep", "break", "continue", ":", "read", "pgrep", "ps"}
 GIT_READERS = {"add", "commit", "diff", "log", "status", "show", "rev-parse", "blame", "shortlog",
                "describe", "ls-files", "branch",
                # 2026-12-11 (lot 47): git archive hands its archive to a pipe and writes nothing here
