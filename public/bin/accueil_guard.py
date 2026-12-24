@@ -26,6 +26,9 @@ NOTICE = (
     "EXAMPLE   called by verrou.py pre and verrou.py stop when the folder has no memory.\n"
     "PITFALLS  2026-12-24 the start-up text only ASKED the assistant to create the memory: told to be quick, it wrote the file and\n"
     "          created nothing, or asked after writing. The memory no longer depends on the assistant's goodwill.\n"
+    "          2026-12-24 (0.5.7) it asked which project the code being worked on belonged to, in the middle of that very\n"
+    "          project: a git worktree of a known project is now attached without a word, and the question tells what the\n"
+    "          session already works on. After a sealed close, only later changes count.\n"
     "          A user who wants no memory in a folder writes the single word none (or aucune) in <folder>/.memoire.\n"
 )
 
@@ -180,7 +183,88 @@ def create(folder):
     return vault
 
 
-def question(folder, projects):
+def _git_home(folder):
+    """Le dossier git commun d'un dépôt : le même pour un dépôt et tous ses worktrees. "" sans dépôt à sa racine."""
+    mark = os.path.join(folder, ".git")
+    if os.path.isdir(mark):
+        return os.path.realpath(mark)
+    try:
+        with open(mark, "r", encoding="utf-8") as handle:
+            line = handle.readline().strip()
+        if not line.startswith("gitdir:"):
+            return ""
+        own = os.path.join(folder, line[len("gitdir:"):].strip())
+        shared = os.path.join(own, "commondir")
+        if not os.path.isfile(shared):
+            return os.path.realpath(own)  # un sous-module : un dépôt à lui
+        with open(shared, "r", encoding="utf-8") as handle:
+            return os.path.realpath(os.path.join(own, handle.readline().strip()))
+    except (OSError, ValueError):
+        return ""
+
+
+def attach_same_repo(folder, projects):
+    """Rattache le dossier à la mémoire du même dépôt git (un worktree et son dépôt sont un seul projet). Le vault, ou ""
+    quand aucun projet connu ne partage ce dépôt, ou que plusieurs mémoires le font : là, on demande."""
+    shared = _git_home(folder)
+    if not shared:
+        return ""
+    vaults = {os.path.realpath(str(p["vault"])) for p in projects if _git_home(str(p.get("root") or "")) == shared}
+    if len(vaults) != 1:
+        return ""
+    if os.path.lexists(os.path.join(folder, ".memoire")):
+        return vault_locate.resolve(folder)[1]  # un autre crochet lancé en même temps vient de l'écrire ; "" pour un choix abîmé
+    vault = vaults.pop()
+    # le chemin est propre à cette machine : il ne doit jamais partir dans un commit
+    exclude = os.path.join(shared, "info", "exclude")
+    os.makedirs(os.path.dirname(exclude), exist_ok=True)
+    text = ""
+    if os.path.isfile(exclude):
+        with open(exclude, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    if "/.memoire" not in text.splitlines():
+        with open(exclude, "a", encoding="utf-8") as handle:
+            handle.write(("" if not text or text.endswith("\n") else "\n") + "/.memoire\n")
+    draft = os.path.join(folder, ".sealwiki-memoire-" + str(os.getpid()))
+    with open(draft, "w", encoding="utf-8") as handle:
+        handle.write(vault + "\n")
+    os.replace(draft, os.path.join(folder, ".memoire"))  # jamais lu à moitié écrit
+    return vault
+
+
+def at_start(cwd):
+    """Au démarrage, avant tout accueil : rattache un worktree d'un projet connu. Ne lève jamais."""
+    try:
+        folder = without_memory(cwd)
+        if folder:
+            attach_same_repo(folder, attachable())
+    except Exception:
+        return
+
+
+def attached_text(folder, vault):
+    return ("sealwiki : " + folder + " est le même dépôt git qu'un projet connu, il vient d'être rattaché à sa mémoire : " + vault
+            + ". Rien à demander à l'utilisateur.")
+
+
+def session_vault(session):
+    """La seule mémoire où cette session a déjà noté son travail ; "" sinon."""
+    import r1_guard
+    import r1_rules
+    vaults = set()
+    try:
+        entries = r1_guard.load_entries(session)
+        written = {e.get("id") for e in entries if e.get("event") == "tool_after" and "APPENDED" in str(e.get("response"))}
+        for entry, command in r1_rules.executed_commands(entries):
+            if entry.get("id") in written:
+                vaults.update(os.path.realpath(v) for v in r1_rules.log_vaults(command, entry.get("cwd") or ""))
+    except Exception:
+        return ""
+    vaults = {v for v in vaults if os.path.isfile(os.path.join(v, "log.md"))}
+    return vaults.pop() if len(vaults) == 1 else ""
+
+
+def question(folder, projects, current=""):
     lines = ["sealwiki : écriture refusée, le dossier " + folder + " n'a pas encore de mémoire de projet. "
              "Pose UNE question à l'utilisateur, dans sa langue et en mots simples : "
              "« Je rattache ce dossier à un projet existant, ou c'est un nouveau projet indépendant ? » "
@@ -191,6 +275,10 @@ def question(folder, projects):
              "Projet existant (il l'a dit) : écris dans " + os.path.join(folder, ".memoire")
              + " une seule ligne, le chemin de la mémoire choisie.",
              "Projets connus :"]
+    if current:
+        lines.insert(1, "Cette session note déjà son travail dans " + current + ". Si " + folder + " est à l'évidence une partie de ce même "
+                     "projet (son code, son dépôt, ses outils), ne demande rien : écris ce chemin dans son .memoire, dis-le en une ligne et "
+                     "continue. Au moindre doute, ou si l'utilisateur parle d'un autre projet ou d'un nouveau, pose la question.")
     return "\n".join(lines + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", "")) for p in projects])
 
 
@@ -213,9 +301,13 @@ def pre(payload):
     if not folder or settles(tool, tool_input) or not writes_in(folder, tool, tool_input, cwd):
         return "", ""
     projects = attachable()
+    joined = attach_same_repo(folder, projects)
+    if joined:
+        answer = {"hookEventName": "PreToolUse", "additionalContext": attached_text(folder, joined)}
+        return json.dumps({"hookSpecificOutput": answer}, ensure_ascii=False), ""
     if projects:
         answer = {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                  "permissionDecisionReason": question(folder, projects)}
+                  "permissionDecisionReason": question(folder, projects, session_vault(payload.get("session_id") or ""))}
         return json.dumps({"hookSpecificOutput": answer}, ensure_ascii=False), ""
     vault = create(folder)
     if not vault:
@@ -257,22 +349,83 @@ def _started(session, any_event=False):
     return None
 
 
+def _last_seal(session):
+    """L'heure de la dernière clôture scellée par cette session ; 0 sans clôture."""
+    import r1_guard
+    import r1_rules
+    entries, last = r1_guard.load_entries(session), 0
+    sealed = {}
+    for entry in entries:
+        if entry.get("event") == "tool_after" and ("SCEAU POSÉ" in str(entry.get("response")) or "SEAL SET" in str(entry.get("response"))):
+            sealed[entry.get("id")] = entry.get("ts")
+    for entry, command in r1_rules.executed_commands(entries):
+        if entry.get("id") in sealed and r1_rules.is_close_command(command):
+            try:
+                last = max(last, datetime.datetime.fromisoformat(sealed[entry.get("id")]).timestamp())
+            except (TypeError, ValueError):
+                continue
+    return last
+
+
 def stop(payload):
     """Le filet de fin de tour : (sortie du crochet Stop, vault créé)."""
     folder = without_memory(payload.get("cwd") or "")
     if not folder:
         return "", ""
-    since = _started(payload.get("session_id") or "")
-    if since is None or not changed_since(folder, since):
+    session = payload.get("session_id") or ""
+    since = _started(session)
+    if since is None:
+        return "", ""
+    # ce qui précède une clôture scellée est réglé : on n'y revient pas une fois la session close
+    if not changed_since(folder, max(since, _last_seal(session))):
         return "", ""
     active = bool(payload.get("stop_hook_active"))
     projects = attachable()
+    if attach_same_repo(folder, projects):
+        return "", ""
     if projects:
-        return ("" if active else json.dumps({"decision": "block", "reason": question(folder, projects)}, ensure_ascii=False)), ""
+        return ("" if active else json.dumps({"decision": "block", "reason": question(folder, projects, session_vault(session))}, ensure_ascii=False)), ""
     vault = create(folder)
     if not vault or active:
         return "", vault
     return json.dumps({"decision": "block", "reason": created_text(vault)}, ensure_ascii=False), vault
+
+
+def _log_in(base, home, session):
+    import glob
+    return glob.glob(os.path.join(base, home, "sessions", "*", session + ".jsonl"))
+
+
+def _started_in(base, home, session):
+    with open(_log_in(base, home, session)[0], encoding="utf-8") as handle:
+        return datetime.datetime.fromisoformat(json.loads(handle.readline())["ts"]).timestamp()
+
+
+def _add_in(base, home, session, rows):
+    found = _log_in(base, home, session)
+    path = found[0] if found else os.path.join(base, home, "sessions", "2026-12-24", session + ".jsonl")
+    if found and hasattr(os, "chflags"):
+        os.chflags(path, 0)  # le journal de l'épreuve est en ajout seul
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _seal_in(base, home, session, after):
+    stamp = datetime.datetime.fromtimestamp(_started_in(base, home, session) + after).astimezone().isoformat()
+    command = json.dumps({"command": "python3 " + os.path.join(BIN, "sealwiki.py") + " close --seal --project /p"})
+    _add_in(base, home, session, [
+        {"event": "tool_before", "tool": "Bash", "id": "z", "input": command, "cwd": "/p", "ts": stamp},
+        {"event": "tool_after", "tool": "Bash", "id": "z", "response": '{"stdout": "SCEAU POSÉ : 3 entrées"}', "cwd": "/p", "ts": stamp}])
+
+
+def _note_in(base, home, session, vault):
+    stamp = datetime.datetime.now().astimezone().isoformat()
+    command = json.dumps({"command": "python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + vault + " --title t --field Decision=d"})
+    _add_in(base, home, session, [
+        {"event": "tool_before", "tool": "Bash", "id": "n", "input": command, "cwd": "/p", "ts": stamp},
+        {"event": "tool_after", "tool": "Bash", "id": "n", "response": '{"stdout": "APPENDED entry 2 to log.md"}', "cwd": "/p", "ts": stamp}])
 
 
 def _autotest():
@@ -396,6 +549,58 @@ def _autotest():
         check("19 un dossier avec un espace : commande utilisable", "--root '" + spaced + "'" in
               hook("pre", "h1", spaced, "Write", {"file_path": os.path.join(spaced, "a")}))
         out = hook("pre", "h1", two + "x", "Write", "pas un objet")
+        # 2026-12-24 (0.5.7) : le code du projet en cours n'est pas un projet inconnu
+        code = new("code")
+        subprocess.run("git init -q . && git -c user.name=a -c user.email=a@b commit -q --allow-empty -m x && git worktree add -q ../atelier"
+                       " && git worktree add -q ../atelier2", shell=True, cwd=code, env=env)
+        atelier, second = os.path.join(base, "atelier"), os.path.join(base, "atelier2")
+        with open(os.path.join(atelier, ".memoire"), "w") as handle:
+            handle.write(os.path.join(one, "vault") + "\n")
+        with open(os.path.join(base, "h1", "projets.json"), "r+") as handle:
+            rows = json.load(handle) + [{"name": "atelier", "root": atelier, "vault": os.path.join(one, "vault")}]
+            handle.seek(0)
+            json.dump(rows, handle)
+        out = hook("pre", "h1", code, "Write", {"file_path": os.path.join(code, "a.py")})
+        status = subprocess.run(["git", "-C", code, "status", "--porcelain"], capture_output=True, text=True, env=env).stdout
+        check("21 même dépôt git qu'un dossier rattaché : rattaché sans question, rien à commiter",
+              "deny" not in out and "rattaché" in out and vault_locate.resolve(code)[1] == os.path.join(one, "vault") and not status, [out, status])
+        subprocess.run("git worktree add -q ../atelier3", shell=True, cwd=code, env=env)
+        third = os.path.join(base, "atelier3")
+        runs = [subprocess.Popen([sys.executable, "-I", os.path.join(BIN, name)] + more, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 text=True, env=dict(env, SEALWIKI_HOME=os.path.join(base, "h1"), SEALWIKI_LATEST=""))
+                for name, more in (("verrou.py", ["start"]), ("sealwiki.py", ["doctor", "--hook"]), ("session_resume.py", ["--part", "1"]))]
+        said = [r.communicate(json.dumps({"cwd": third, "session_id": "w3", "source": "startup", "hook_event_name": "SessionStart"}))[0] for r in runs]
+        check("21b rattaché dès l'accueil, qui ne demande rien", vault_locate.resolve(third)[1] == os.path.join(one, "vault")
+              and "pas encore de mémoire" not in "".join(said) and "nouveau projet" not in "".join(said) and said[2], said)
+        log("h1", second, "SessionStart", "w2")
+        log("h1", second, "PreToolUse", "w2")
+        with open(os.path.join(second, "produit.txt"), "w") as handle:
+            handle.write("x")
+        out = hook("stop", "h1", second, session="w2")
+        check("22 pareil en fin de tour", out == "" and vault_locate.resolve(second)[1] == os.path.join(one, "vault"), out)
+        rows[0]["vault"], rows[0]["root"] = os.path.join(three, "vault"), code
+        os.remove(os.path.join(code, ".memoire"))
+        os.remove(os.path.join(second, ".memoire"))
+        with open(os.path.join(base, "h1", "projets.json"), "w") as handle:
+            json.dump(rows, handle)
+        out = hook("pre", "h1", second, "Write", {"file_path": os.path.join(second, "a.py")})
+        check("23 deux mémoires pour ce dépôt : on demande", "deny" in out, out)
+        six = new("six")
+        log("h1", six, "SessionStart", "fin")
+        log("h1", six, "PreToolUse", "fin")
+        with open(os.path.join(six, "a"), "w") as handle:
+            handle.write("x")
+        os.utime(os.path.join(six, "a"), (_started_in(base, "h1", "fin") + 5,) * 2)
+        before = hook("stop", "h1", six, session="fin")
+        _seal_in(base, "h1", "fin", 60)
+        after = hook("stop", "h1", six, session="fin")
+        os.utime(os.path.join(six, "a"), (_started_in(base, "h1", "fin") + 90,) * 2)
+        later = hook("stop", "h1", six, session="fin")
+        check("24 après une clôture scellée, pas de question pour ce qui la précède", "block" in before and after == "" and "block" in later, [before, after, later])
+        with_work = hook("pre", "h1", six, "Write", {"file_path": os.path.join(six, "b")}, session="travail")
+        _note_in(base, "h1", "travail", os.path.join(one, "vault"))
+        worked = hook("pre", "h1", six, "Write", {"file_path": os.path.join(six, "b")}, session="travail")
+        check("25 la session note déjà dans une mémoire : la question le dit", "deny" in worked and "Cette session" in worked and "Cette session" not in with_work, worked)
         check("20 une entrée abîmée ne plante pas", "Traceback" not in out, out)
     finally:
         shutil.rmtree(base, ignore_errors=True)

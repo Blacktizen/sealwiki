@@ -8,7 +8,7 @@ Every change and every stated decision goes into a sealed Markdown journal, in y
 The next session, on any machine, starts from it.
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.5.6-blue)
+![version](https://img.shields.io/badge/version-0.5.7-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
@@ -65,7 +65,7 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 At the start of every session, two lines: it is on (and whether an update exists), and how to save.
 
 ```
-➡️ 🦭 sealwiki 0.5.6 is on ✅ up to date
+➡️ 🦭 sealwiki 0.5.7 is on ✅ up to date
 ➡️ say “close” to save to the project memory
 ```
 

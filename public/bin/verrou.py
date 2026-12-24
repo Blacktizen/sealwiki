@@ -162,6 +162,8 @@ def _cmd_start():
         payload = json.load(sys.stdin)
         cwd = payload.get("cwd", "")
         session_id = payload.get("session_id", "")
+        import accueil_guard
+        accueil_guard.at_start(cwd)  # les crochets du démarrage tournent ensemble : chacun s'en assure
         root, vault = vault_locate.resolve(cwd)
         if not root:
             return

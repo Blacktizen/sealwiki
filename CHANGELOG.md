@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.7 — unreleased
+- No more “which project is this?” about the project you are working on. A git worktree of a known project is attached to its memory without a question (the `.memoire` file it writes is kept out of git). For any other folder the assistant is told what the session already works on, and asks only when in doubt.
+- Once the session is closed and sealed, the question no longer comes back for what was done before.
+- Attaching a folder in the middle of a session no longer asks for an entry for every past read there (git grep, curl, stat).
+- At close, a gesture left by another session now says how to settle it (`Session=<id>`); naming the folder was not enough.
+
 ## 0.5.6 — unreleased
 - Documentation corrected: since 0.5.5 sealwiki does read its latest version number from GitHub, so “no network” was no longer true. README, SECURITY, CONTRIBUTING and the demo say so, with how to turn it off (`SEALWIKI_LATEST=` empty).
 - README figures completed: the flask run and the time cost (1.4–2.7×).

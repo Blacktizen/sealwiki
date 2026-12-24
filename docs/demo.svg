@@ -22,7 +22,7 @@
   <text x="430" y="21" text-anchor="middle" class="dim">claude — ~/code/demo-app</text>
 
   <g class="l s1"><text x="20" y="62"><tspan class="dim">$</tspan> claude</text></g>
-  <g class="l s2"><text x="20" y="88">➡️ 🦭 sealwiki 0.5.6 <tspan class="ok">is on ✅ up to date</tspan></text></g>
+  <g class="l s2"><text x="20" y="88">➡️ 🦭 sealwiki 0.5.7 <tspan class="ok">is on ✅ up to date</tspan></text></g>
   <g class="l s3"><text x="20" y="110" class="warn">➡️ say “close” to save to the project memory</text></g>
 
   <g class="l s4"><text x="20" y="146"><tspan class="you">&gt;</tspan> add notes.py and commit it</text></g>
