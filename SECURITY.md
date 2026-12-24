@@ -1,6 +1,8 @@
 # Security
 
-sealwiki makes no network call and runs no model: its attack surface is the local files it reads and writes.
+sealwiki runs no model and sends nothing about your project. Its only network access is a read of the latest version
+number on `raw.githubusercontent.com` (at most once a day after a successful check, 2 s timeout; `SEALWIKI_LATEST=` empty turns it off). Beyond that,
+its attack surface is the local files it reads and writes.
 
 **Threat model.** sealwiki protects the journal and its own settings from the assistant inside Claude Code
 (`write_guard.py`) and makes any change to past journal entries visible (SHA-256 chain). It does **not** resist

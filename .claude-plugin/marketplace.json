@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "Local marketplace for the sealwiki plugin.",
-    "version": "0.4.6"
+    "version": "0.5.6"
   },
   "plugins": [
     {
       "name": "sealwiki",
       "source": "./",
-      "description": "Sealed Markdown+Git memory: session journal, R1 check at the end of each turn, resume at session start.",
-      "version": "0.4.6",
+      "description": "Keeps your project's decision log while you work: every change and stated decision in a sealed Markdown journal, in your own Git repository.",
+      "version": "0.5.6",
       "license": "MIT"
     }
   ]

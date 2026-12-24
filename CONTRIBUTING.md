@@ -1,12 +1,12 @@
 # Contributing to sealwiki
 
-Thank you for helping. sealwiki stays small on purpose: Python standard library only, no network, no model call.
+Thank you for helping. sealwiki stays small on purpose: Python standard library only, no model call, no network beyond the version check.
 
 ## Ground rules
 
 - **A test first.** Every fix comes with a test that is red before the fix and green after it.
 - **Every module checks itself.** `python3 public/bin/<module>.py --autotest` must print only `PASS` lines.
-- **No new dependency**, no network access, no telemetry.
+- **No new dependency**, no network access beyond the version check, no telemetry.
 - **The journal is append-only.** Never change the format of `log.md` without a migration path.
 
 ## Run the tests

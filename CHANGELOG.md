@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.6 — unreleased
+- Documentation corrected: since 0.5.5 sealwiki does read its latest version number from GitHub, so “no network” was no longer true. README, SECURITY, CONTRIBUTING and the demo say so, with how to turn it off (`SEALWIKI_LATEST=` empty).
+- README figures completed: the flask run and the time cost (1.4–2.7×).
+- The marketplace entry shows the same version as the plugin.
+
 ## 0.5.5 — unreleased
 - The welcome line now says whether sealwiki is up to date: it reads the version published on GitHub (cached one day, 2 s at most, silent when offline). An older install shows 🔴 the installed and the available version, with the way to update: close, `claude plugin update sealwiki@sealwiki`, then /clear.
 - The second line always says how to save: “close” saves to the project memory, the home folder included (no more “open a project folder”).

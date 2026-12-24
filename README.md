@@ -2,20 +2,21 @@
 
 # 🔏 sealwiki
 
-**Claude Code forgets everything between sessions. sealwiki keeps every decision, and proves it.**
+**The decision log your project should have, kept for you while you work with Claude Code.**
 
-**A project memory for Claude Code that cannot forget, and cannot lie about what it forgot.**
+Every change and every stated decision goes into a sealed Markdown journal, in your own Git repository.
+The next session, on any machine, starts from it.
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.5.3-blue)
+![version](https://img.shields.io/badge/version-0.5.6-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
-![network](https://img.shields.io/badge/network-none-brightgreen)
+![telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · zero network · zero AI calls
+Plain Markdown + Git · SHA-256 sealed journal · zero dependencies · no telemetry · no extra AI calls
 
-**Measured on real GitHub projects (httpx, django):** new machine or new teammate → sealwiki **24/24** decisions, Claude Code's built-in memory **0–3/24**. Previous values → sealwiki **18/18**, a one-off CLAUDE.md **0/18**.
+**Measured on real GitHub projects (httpx, django):** new machine or new teammate → sealwiki **71/72** decisions on httpx and django, Claude Code's built-in memory **3/72**. Nothing to write by hand: sealwiki has each change and each stated decision recorded as you work. [Details and limits](#-measured-on-real-projects-12-dec-2026-sealwiki-052)
 
 [Quick start](#-quick-start) · [How it works](#%EF%B8%8F-how-it-works) · [What you see](#-what-you-see) · [Why sealwiki](#-why-sealwiki) · [How it keeps memory complete](#-how-it-keeps-your-memory-complete) · [Report a problem](#-young-and-improving-with-every-release) · [FAQ](#-faq) · [Français](#-en-français)
 
@@ -36,8 +37,8 @@ Most AI memory tools help the assistant **remember**. sealwiki makes the assista
 - **📝 Every action leaves a trace (rule R1).** A commit, a push or a file written without a journal entry blocks the end of the turn until the entry is written. Nothing slips through silently.
 - **🔒 The journal is sealed.** Each entry is chained to the previous one with SHA-256. Editing or deleting an old entry breaks the chain, and `check` says where.
 - **🔁 Every session starts where the last one stopped (rule R2).** At start-up, Claude gets the project overview, the open todos and the latest decisions — read from your files, nothing invented.
-- **✅ A verifiable close.** `close --check` proves that nothing is missing, then `close --seal` seals the session.
-- **🪶 Light.** Python standard library only, no database, no server, no model call, no network. Your memory is a folder of Markdown files in your own Git repository.
+- **✅ A verifiable close.** `close --check` looks for any recorded change or decision left without an entry, then `close --seal` seals the session.
+- **🪶 Light.** Python standard library only, no database, no server, no model call. Your notes never leave your machine; the only network access is one request a day to GitHub, to read the latest version number. Your memory is a folder of Markdown files in your own Git repository.
 
 ## 🚀 Quick start
 
@@ -61,10 +62,10 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 
 ## 👀 What you see
 
-At the start of every session, two lines: it is on, and how to save.
+At the start of every session, two lines: it is on (and whether an update exists), and how to save.
 
 ```
-➡️ 🦭 sealwiki 0.5.3 is on ✅
+➡️ 🦭 sealwiki 0.5.6 is on ✅ up to date
 ➡️ say “close” to save to the project memory
 ```
 
@@ -101,26 +102,25 @@ vault/
 | Who writes              | an AI summarises in the background         | the assistant, and a guard blocks if it skips |
 | Storage                 | database, embeddings                       | Markdown + Git, readable by you               |
 | Tamper evidence         | none                                       | SHA-256 chain, `check`, sealed closes         |
-| Cost per session        | extra model calls                          | none: plain scripts                           |
-| Dependencies / network  | services, packages                         | **none**                                      |
+| Cost per session        | often extra model calls                    | no extra model service, but longer sessions (1.4–2.7× in our runs) |
+| Dependencies / network  | services, packages                         | no dependency; one version check a day        |
 
 Use sealwiki when the memory must be **reliable**: decisions you will be held to, long projects, several sessions or several assistants on the same code.
 
 ## 📊 Measured on real projects (12 Dec 2026, sealwiki 0.5.2)
 
-Public repositories **httpx** and **django**, played by Claude Code on a local model: 8 sessions, 24 to 48 decisions
+Public repositories **httpx**, **flask** and **django**, played by Claude Code on a local model: 8 to 15 sessions, 24 to 48 decisions
 of which some change along the way, then a quiz in a fresh session. Each memory runs isolated (no personal config).
 
-| What is asked | **sealwiki** | Claude Code built-in memory | CLAUDE.md committed once |
+| What is asked (httpx · flask · django) | **sealwiki** | Claude Code built-in memory | CLAUDE.md in the repo |
 |---|---|---|---|
-| Current decisions, same machine | **24/24 · 47/48** | 24/24 · 48/48 | 24/24 · 48/48 |
-| Current decisions, **new machine / teammate** | **24/24 · 47/48** | 3/24 · 0/48 | 24/24 · 48/48 |
-| **The value before the current one** (18 changed settings) | **18/18** | — | 0/18 |
+| Current decisions, same machine | 24/24 · 23/24 · 47/48 | 24/24 · 24/24 · 48/48 | 24/24 · not run · 48/48 |
+| Current decisions, **new machine / teammate** | **24/24 · 24/24 · 47/48** | 3/24 · 0/24 · 0/48 | 24/24 · not run · 48/48 |
+| **The value before the current one** (django, 18 changed settings) | **18/18** | — | 0/18 if never recommitted, 18/18 if committed every session |
 
 **What it means:** the memory travels with the repository, and it keeps the **history**, not only the last word.
-Honest limits: a user who commits CLAUDE.md after *every* session matches it (18/18 via `git log`), about 2× faster —
-sealwiki does that discipline for you. Inside one long session, Claude Code's own compaction already keeps
-everything (48/48 with or without sealwiki). One run each: a sign, not a ranking.
+sealwiki has each decision written down when it is made, and the next session starts from it.
+It pays off between sessions and between machines, not inside a single long session. One run each: a sign, not a ranking.
 
 ## 📊 Measured against the others
 
@@ -196,7 +196,7 @@ python3 tools/verify_log.py vault/log.md      # OK … chain intact   |   BROKEN
 
 **What if I forget to close?** Your requests, changes and decisions reach the journal as you go. The close checks that nothing is missing and seals the session: say "close" before leaving, Claude reminds you.
 
-**Does it send my code or notes anywhere?** No. No network, no model call, no telemetry.
+**Does it send my code or notes anywhere?** No. No model call, no telemetry, nothing about your project is ever sent. Since 0.5.5, sealwiki reads its latest version number from GitHub, at most once a day after a successful check; set `SEALWIKI_LATEST=` (empty) to turn that off.
 
 **Why was my turn blocked?** Something changed (a commit, a file, a decision) without a journal entry. The message gives the exact command to copy; then Claude repeats its answer.
 
@@ -229,7 +229,7 @@ What the install writes, where, and how to uninstall: [`docs/INSTALL.md`](docs/I
 
 ## 🇫🇷 En français
 
-sealwiki est une mémoire de projet pour Claude Code, en Markdown + Git : un journal scellé par empreintes SHA-256, un contrôle à la fin de chaque tour (R1 : tout geste qui change un état laisse une entrée), une reprise au démarrage (R2) et une clôture vérifiable. Aucune dépendance, aucun réseau, aucun appel à un modèle.
+sealwiki est une mémoire de projet pour Claude Code, en Markdown + Git : un journal scellé par empreintes SHA-256, un contrôle à la fin de chaque tour (R1 : tout geste qui change un état laisse une entrée), une reprise au démarrage (R2) et une clôture vérifiable. Aucune dépendance, aucune télémétrie, aucun appel à un modèle. Seul accès réseau : la lecture, une fois par jour, du dernier numéro de version sur GitHub (`SEALWIKI_LATEST=` vide pour le couper).
 
 **Installer** (dans Claude Code) : `/plugin marketplace add Blacktizen/sealwiki`, puis `/plugin install sealwiki@sealwiki`, puis redémarrer la session.
 
