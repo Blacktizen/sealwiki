@@ -552,10 +552,9 @@ def auto_entry(session, payload, entries, missing):
         return False
     import journal_add
     now = datetime.datetime.now().astimezone()
-    when = now.replace(tzinfo=None).isoformat(timespec="minutes").replace("T", " ")
     for number, (vault, group) in enumerate(groups.items()):
         values = "; ".join((["write: " + ", ".join(group["write"])] if group["write"] else []) + group["git"])
-        code, message = journal_add.append_locked(vault, when, AUTO_TITLE, [("Gestes", values)])
+        code, message = journal_add.append_locked(vault, None, AUTO_TITLE, [("Gestes", values)])
         if code != 0:
             return False  # the entry did not land: the turn blocks as before
         command = shlex.join([
@@ -575,6 +574,9 @@ def auto_entry(session, payload, entries, missing):
 def run_hook(text):
     payload = json.loads(text)
     session = payload["session_id"]
+    import note_keep
+    import vault_locate
+    note_keep.restore(vault_locate.resolve(payload.get("cwd") or "")[1])  # what git threw away during the turn
     entries = load_entries(session)
     if not turn_blocks(payload, entries):
         return ""

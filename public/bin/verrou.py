@@ -385,7 +385,11 @@ def _cmd_close(args):
     if not matches:
         print("aucune session")
         sys.exit(3)
-    session = os.path.splitext(os.path.basename(max(matches, key=os.path.getmtime)))[0]
+    import close_scope
+    session = close_scope.session_for_project(DIR)  # the latest one of THIS project (2026-12-24: it was of any project)
+    if not session:
+        print("aucune session")
+        sys.exit(3)
 
     # etape 1
     if not read_marked(vault, session):
@@ -429,7 +433,7 @@ def _cmd_close(args):
     rattrapage_etat = "soldé" if os.path.exists(rpath) else "aucun"
     code, message = journal_add.append_locked(  # one writer at a time (2026-12-03)
         vault,
-        when[:16].replace("T", " "),
+        None,
         "clôture scellée",
         [
             ("Etapes", "overview relue ; aucun geste sans entrée ; rattrapage " + rattrapage_etat + " ; empreintes"),

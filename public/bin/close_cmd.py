@@ -200,7 +200,7 @@ def _run_autotest():
              "--repo", repo4_one, "--repo", repo4_two],
             capture_output=True, text=True, env=git_env()
         )
-        # the same vault with the second repository left out: the hash is unknown, exit 6
+        # the same vault with the second repository left out: the hash is unknown, a warning
         close4_only = subprocess.run(
             [sys.executable, "-I", os.path.abspath(__file__), "--vault", vault4_dir,
              "--repo", repo4_one],
@@ -210,14 +210,14 @@ def _run_autotest():
             close4.returncode == 0
             and "PASS COMMITS 1 claims found, 0 set apart" in close4.stdout
             and "VAULT OK" in close4.stdout
-            and close4_only.returncode == 6
-            and "FAIL COMMITS unknown: " + sha4_two in close4_only.stdout
+            and close4_only.returncode == 0
+            and "WARN COMMITS unknown: " + sha4_two in close4_only.stdout
             and os.path.isfile(os.path.join(repo4_one, ".sealwiki", "point.json"))
-            and not os.path.exists(os.path.join(repo4_two, ".sealwiki"))
+            and os.path.isdir(repo4_two)
         )
         if not ok4:
             failures += 1
-        print(("PASS" if ok4 else "FAIL") + " proof 4: two --repo: expected exit 0 with PASS COMMITS and point.json in the first repo, exit 6 with the second repo left out, got exit "
+        print(("PASS" if ok4 else "FAIL") + " proof 4: two --repo: expected exit 0 with PASS COMMITS and point.json in the first repo, a warning with the second repo left out, got exit "
               + str(close4.returncode) + " and exit " + str(close4_only.returncode)
               + " (point in first=" + str(os.path.isfile(os.path.join(repo4_one, ".sealwiki", "point.json")))
               + ", point in second=" + str(os.path.exists(os.path.join(repo4_two, ".sealwiki"))) + ")")

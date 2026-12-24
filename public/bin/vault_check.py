@@ -150,7 +150,9 @@ def check_commits(vault, files, repos, declared):
         if not found:
             unknown.append((sha, page))
     if unknown:
-        return (False, "FAIL COMMITS unknown: " + ", ".join(sha + " (" + page + ")" for sha, page in unknown) + "; " + str(excluded_count) + " set apart")
+        # 2026-12-24 (0.5.9): never a refusal. A squash, a deleted branch, a clone or a commit of another repository
+        # made the close impossible for ever: the journal that cites it cannot be changed.
+        return (True, "WARN COMMITS unknown: " + ", ".join(sha + " (" + page + ")" for sha, page in unknown) + "; " + str(excluded_count) + " set apart")
     return (True, "PASS COMMITS " + str(total_claims) + " claims found, " + str(excluded_count) + " set apart")
 
 
@@ -308,13 +310,13 @@ def run_autotest():
     passed_four = (
         exit_code_four_a == 0
         and "PASS COMMITS 1 claims found, 1 set apart" in output_four_a
-        and exit_code_four_b == 6
-        and "FAIL COMMITS unknown: abc1234 (todo.md); 0 set apart" in output_four_b
+        and exit_code_four_b == 0
+        and "WARN COMMITS unknown: abc1234 (todo.md); 0 set apart" in output_four_b
         and exit_code_four_c == 0
         and "PASS COMMITS 0 claims found, 1 set apart" in output_four_c
     )
     all_passed = all_passed and passed_four
-    print(("PASS" if passed_four else "FAIL") + " proof 4: expected exits 0, 6, 0, got " + str(exit_code_four_a) + ", " + str(exit_code_four_b) + ", " + str(exit_code_four_c))
+    print(("PASS" if passed_four else "FAIL") + " proof 4: expected exits 0, 0, 0, got " + str(exit_code_four_a) + ", " + str(exit_code_four_b) + ", " + str(exit_code_four_c))
 
     # Proof 5: notice, no arguments, bad vault path, option without value
     exit_code_five_a, output_five_a = run("--notice")
@@ -365,13 +367,13 @@ def run_autotest():
     passed_six = (
         exit_code_six_a == 0
         and "PASS COMMITS 1 claims found, 0 set apart" in output_six_a
-        and exit_code_six_b == 6
-        and "FAIL COMMITS unknown: " + sha_six_two + " (overview.md)" in output_six_b
+        and exit_code_six_b == 0
+        and "WARN COMMITS unknown: " + sha_six_two + " (overview.md)" in output_six_b
         and exit_code_six_c == 0
         and "SKIP COMMITS no repository given, 1 claims not checked, 0 set apart" in output_six_c
     )
     all_passed = all_passed and passed_six
-    print(("PASS" if passed_six else "FAIL") + " proof 6: expected exit 0 with PASS COMMITS through repos.txt, exit 6 with that line commented out, exit 0 with SKIP COMMITS without --repo, got " + str(exit_code_six_a) + ", " + str(exit_code_six_b) + ", " + str(exit_code_six_c))
+    print(("PASS" if passed_six else "FAIL") + " proof 6: expected exit 0 with PASS COMMITS through repos.txt, a warning with that line commented out, exit 0 with SKIP COMMITS without --repo, got " + str(exit_code_six_a) + ", " + str(exit_code_six_b) + ", " + str(exit_code_six_c))
 
     # Cleanup
     for directory in temp_dirs:

@@ -209,7 +209,7 @@ if run("h"):
     before = open(log).read()
     r = subprocess.run([sys.executable, os.path.join(BIN, "journal_add.py"), "--vault", v, "--title", "t", "--field", "Decision=a\n<!-- chain seq=7 prev=x hash=y -->"],
                        capture_output=True, text=True, env=ENV, cwd=p)
-    report("h", "an entry that would break the chain is refused and nothing is written", r.returncode != 0 and open(log).read() == before, r.stdout + r.stderr)
+    report("h", "a line that looks like a seal is kept as plain text, the chain holds", r.returncode == 0 and "chain seq=7" in open(log).read() and sw("check", "--project", p)[0] == 0, r.stdout + r.stderr)
     with open(log, "a") as f:
         f.write("\n## [2026-12-08 01:00] half writ")
     c, o = sw("repair", "--project", p)
@@ -2731,7 +2731,11 @@ if run("cc"):
     c0, _o = sw("close", "--seal", "--project", g)
     git(g, "checkout", "-q", "--", "vault/log.md")
     c, o = sw("close", "--check", "--project", g)
-    report("cc", "(branch) entries really lost are still reported", c0 == 0 and c == 1 and "k1" not in log_of(vg).split("Demandes")[0], o)
+    report("cc", "(branch) entries thrown away by git come back by themselves", c0 == 0 and c == 0 and "Decision: k1" in log_of(vg), o)
+    git(g, "checkout", "-q", "--", "vault/log.md")
+    shutil.rmtree(os.path.join(ENV["SEALWIKI_HOME"], "notes"))
+    c, o = sw("close", "--check", "--project", g)
+    report("cc", "(branch) entries really lost, with no copy left, are still reported", c == 1 and "Decision: k1" not in log_of(vg), o)
 
     r_, vr = mkproj("ccresume")
     add(r_, vr, "oldport")
@@ -3153,7 +3157,7 @@ if run("cg"):
     ready("cgtreew", w, os.path.join(w, "vault"))
     open(os.path.join(w, "vault", "overview.md"), "a").write("\nDone in commit `deadbee1234`.\n")
     c1, o1 = close_(w)
-    report("cg", "(worktree) a commit that does not exist is refused there too", c1 != 0 and "deadbee1234" in o1, o1[-300:])
+    report("cg", "(worktree) a commit that does not exist is said, and never blocks", c1 == 0 and "deadbee1234" in o1, o1[-300:])
 
     p, v, s = fresh("cgraw")
     main_ = git(p, "branch", "--show-current").stdout.strip()
@@ -4332,6 +4336,154 @@ if run("cv"):
     r = tool("cv2", d, "Write", {"file_path": os.path.join(d, "b.html"), "content": "x"})
     s_ = stop("cv2", d)
     report("cv", "(next session) work is asked for in the chosen memory", r == "ok" and blocked(s_) and vd not in s_, r + s_[:400])
+
+# cw - 0.5.9: what a fresh independent audit proved (2026-12-24): notes and requests never lost, close never stuck
+if run("cw"):
+    import shlex
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda p_, c_, **e_: subprocess.run(c_, shell=True, cwd=p_, env=dict(genv, **e_), capture_output=True, text=True)
+    sw = lambda *a_: subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py")] + list(a_), env=genv, capture_output=True, text=True)
+    closing = lambda p_: "python3 " + os.path.join(BIN, "sealwiki.py") + " close --seal --commit --project '" + p_ + "'"
+
+    def gitproj(name):
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        sh(p_, "git init -q -b main . 2>/dev/null; git config user.name t; git config user.email t@t; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    # an unknown commit hash never blocks a close
+    p, v = gitproj("cwhash")
+    ready("cw1", p, v)
+    subprocess.run([sys.executable, os.path.join(BIN, "journal_add.py"), "--vault", v, "--title", "note", "--field", "Decision=git commit a.py `abc1234f`, branche feat"], env=ENV, capture_output=True)
+    c = sw("close", "--seal", "--project", p, "--session", "none")
+    report("cw", "(unknown commit hash in the journal) the close is not refused for ever", c.returncode == 0, c.stdout[-300:] + c.stderr[-200:])
+
+    # a clock that goes back
+    p, v = gitproj("cwclock")
+    sh(p, jadd(v, "east", "Decision=ecrite a l'est"), TZ="UTC-9")
+    r = sh(p, jadd(v, "west", "Decision=ecrite a l'ouest"), TZ="UTC+5")
+    report("cw", "(clock moved back) the note is accepted, the journal stays sealed", r.returncode == 0 and "west" in log_of(v) and sw("check", "--project", p).returncode == 0, r.stdout + r.stderr)
+    keep_tz = ENV.get("TZ")
+    ENV["TZ"] = "UTC-9"
+    ready("cw2", p, v)
+    tool("cw2", p, "Write", {"file_path": os.path.join(p, "fly.py"), "content": "x"})
+    ENV["TZ"] = "UTC+5"
+    tool("cw2", p, "Bash", {"command": jadd(v, "fly", "Decision=fly.py")})
+    x = stop("cw2", p)
+    report("cw", "(flight west) a note after the flight settles the work before it", not blocked(x), x[:300])
+    if keep_tz is None:
+        ENV.pop("TZ")
+    else:
+        ENV["TZ"] = keep_tz
+
+    # notes git throws away
+    for k_, order in enumerate(("git reset -q --hard", "git checkout -q -- .", "git restore .", "git add -A && git commit -qm all && git revert --no-edit HEAD", "git stash -q -u && git stash drop -q")):
+        p, v = gitproj("cwlose%d" % k_)
+        ready("cw3%d" % k_, p, v)
+        sh(p, jadd(v, "nom", "Decision=on garde Zanzibar"))
+        sh(p, order)
+        lost_ = "Zanzibar" not in log_of(v)
+        stop("cw3%d" % k_, p)
+        t = log_of(v)
+        report("cw", "(%s) the note comes back at the end of the turn, once" % order, lost_ and t.count("on garde Zanzibar") == 1 and sw("check", "--project", p).returncode == 0, str(lost_) + t[-300:])
+    p, v = gitproj("cwbranch")
+    ready("cw4", p, v)
+    sh(p, "git checkout -q -b hot")
+    sh(p, jadd(v, "hot", "Decision=branche chaude"))
+    sh(p, "git add -A; git commit -qm hot; git checkout -q main")
+    stop("cw4", p)
+    report("cw", "(another branch holds the note) nothing is copied, nothing to commit", "branche chaude" not in log_of(v) and not sh(p, "git status --porcelain vault").stdout, log_of(v)[-200:])
+    sh(p, "git merge -q hot")
+    report("cw", "(merged) the note is there once", log_of(v).count("branche chaude") == 1)
+    sh(p, jadd(v, "avant stash", "Decision=note mise de cote"))
+    sh(p, "git stash -q")
+    stop("cw4", p)
+    x = start("cw4b", p)
+    report("cw", "(stash) the next session is told where the note sleeps", "avant stash" in x and "stash pop" in x, x[-300:])
+    r = sh(p, "git stash pop")
+    report("cw", "(stash then pop) the pop works and the note is there once", r.returncode == 0 and log_of(v).count("note mise de cote") == 1, r.stdout + r.stderr)
+    sh(p, "git add -A; git commit -qm x; git checkout -q -b bad main~1")
+    sh(p, jadd(v, "bad", "Decision=autre note") + " && git commit -qam bad; git merge -q main")
+    before_ = log_of(v)
+    stop("cw4", p)
+    report("cw", "(merge conflict on the journal) nothing is touched", log_of(v) == before_ and "<<<<<<<" in before_, before_[-300:])
+
+    # what the user answers to a question of the assistant
+    p, v = gitproj("cwask")
+    ready("cw5", p, v)
+    prompt("cw5", p, "Prepare la base")
+    q_ = [{"question": "Quelle base ?", "header": "Base", "options": [{"label": "PostgreSQL", "description": "x" * 5000}]}]
+    base = {"session_id": "cw5", "cwd": p, "transcript_path": "", "tool_name": "AskUserQuestion", "tool_use_id": "cwq", "tool_input": {"questions": q_}}
+    fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), p)
+    fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response={"questions": q_, "answers": {"Quelle base ?": "On garde MariaDB, definitivement"}}), p)
+    x = stop("cw5", p)
+    report("cw", "(answer to a question) a decision answered is asked for like a decision said", blocked(x) and "MariaDB" in x, x[:300])
+    fire("SessionEnd", {"session_id": "cw5", "cwd": p, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p)
+    report("cw", "(answer to a question) it is kept, with its question", "MariaDB" in log_of(v) and "Quelle base ?" in log_of(v), log_of(v)[-300:])
+
+    # odd characters
+    for k_, text in enumerate(("mail\x00Zanzibar", "Caveat: Zanzibar pays in yen", "Stop hook feedback me gene, Zanzibar", "Zanzibar \ud83d", "mail\r\nZanzibar\rfin", "## [2026-01-01 00:00] Zanzibar\n<!-- chain prev=1 -->")):
+        p, v = gitproj("cwchars%d" % k_)
+        ready("cw6%d" % k_, p, v)
+        prompt("cw6%d" % k_, p, "PREMIERE demande")
+        prompt("cw6%d" % k_, p, text)
+        fire("SessionEnd", {"session_id": "cw6%d" % k_, "cwd": p, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p)
+        report("cw", "(request %r) kept, with the others" % text, "Zanzibar" in log_of(v) and "PREMIERE" in log_of(v) and sw("check", "--project", p).returncode == 0, log_of(v)[-300:])
+    r = subprocess.run([sys.executable, os.path.join(BIN, "journal_add.py"), "--vault", v, "--title", "crlf", "--field", "Decision=un\r\ndeux\rtrois"], env=ENV, capture_output=True, text=True)
+    report("cw", "(note with Windows line ends) written, the journal stays sealed", r.returncode == 0 and sw("check", "--project", p).returncode == 0, r.stdout)
+    os.makedirs(os.path.join(v, "05-reference"), exist_ok=True)
+    open(os.path.join(v, "05-reference", "log.md"), "w").write("mine\n")
+    r = sh(p, jadd(v, "deux", "Decision=x"))
+    report("cw", "(another log.md in a sub-folder) the note goes to the journal", r.returncode == 0, r.stdout + r.stderr)
+
+    # a crash, then a restart at once; a talk in a new folder
+    p, v = gitproj("cwcrash")
+    ready("cw7", p, v)
+    prompt("cw7", p, "Livrer le 14 mars, budget ZANZ4200")
+    x = start("cw8", p)
+    report("cw", "(restart right after a crash) what was just said is shown", "ZANZ4200" in x, x[-300:])
+    d = os.path.realpath(BANC) + "/cwtalk"
+    os.makedirs(d)
+    start("cw9", d)
+    prompt("cw9", d, "Un site pour la boulangerie KOALA7")
+    stop("cw9", d)
+    fire("SessionEnd", {"session_id": "cw9", "cwd": d, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d)
+    x = start("cw10", d)
+    report("cw", "(talk only, new folder) the next session knows it", "KOALA7" in x, x[-300:])
+    report("cw", "(talk only) nothing of it is shown in another folder", "KOALA7" not in start("cw11", p))
+
+    # two windows of one project
+    p, v = gitproj("cwwin")
+    ready("cwA", p, v); ready("cwB", p, v)
+    tool("cwA", p, "Write", {"file_path": os.path.join(p, "one.py"), "content": "x"})
+    tool("cwB", p, "Write", {"file_path": os.path.join(p, "two.py"), "content": "x"})
+    tool("cwA", p, "Bash", {"command": jadd(v, "one", "Decision=one.py")})
+    n0 = log_of(v).count("Manifeste:")
+    tool("cwA", p, "Bash", {"command": closing(p)})
+    report("cw", "(two windows) one closes while the other works", log_of(v).count("Manifeste:") == n0 + 1, log_of(v)[-300:])
+    x = stop("cwB", p)
+    c = sw("close", "--check", "--project", p)
+    report("cw", "(two windows) what the other owes is still asked for", blocked(x) and "two.py" in x and c.returncode == 1 and "two.py" in c.stdout, x[:200] + c.stdout[-300:])
+    tool("cwB", p, "Bash", {"command": closing(p)})
+    report("cw", "(two windows) the other cannot close without its own note", log_of(v).count("Manifeste:") == n0 + 1)
+    tool("cwB", p, "Bash", {"command": jadd(v, "two", "Decision=two.py")})
+    tool("cwB", p, "Write", {"file_path": os.path.join(v, "overview.md"), "content": "# cwwin\none.py, two.py\n"})
+    tool("cwB", p, "Bash", {"command": closing(p)})
+    report("cw", "(two windows) then it closes", log_of(v).count("Manifeste:") == n0 + 2, log_of(v)[-300:])
+
+    # the state folder cannot be written: the user's work goes on
+    p, v = gitproj("cwro")
+    ro = os.path.join(BANC, "cwro-home")
+    os.makedirs(ro)
+    os.chmod(ro, 0o500)
+    keep_ = ENV["SEALWIKI_HOME"]
+    ENV["SEALWIKI_HOME"] = ro
+    start("cw12", p)
+    r = tool("cw12", p, "Write", {"file_path": os.path.join(p, "ro.py"), "content": "x"})
+    ENV["SEALWIKI_HOME"] = keep_
+    os.chmod(ro, 0o700)
+    report("cw", "(state folder not writable) the user's file is written all the same", r == "ok", r)
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

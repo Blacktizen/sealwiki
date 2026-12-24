@@ -35,6 +35,14 @@
 - A file or a commit made in a neighbour project is settled only by a note in its own memory. `dist/` beside `web/dist/` is noted by the name the message shows. Updating `overview.md` after the note no longer blocks. More decisions are heard ("let's keep", "vamos con"), fewer sentences are mistaken for one.
 - `close` says which memory a gesture of another project belongs to, and names a worktree whose notes are not in git yet. `--vault vault` after a `cd` counts. A repository created inside a project, without a remote, is a part of that project.
 - A new folder gets its own memory at once even when other projects are known: no more “new or existing?” question holding back the work. One line says how to attach it to another project, at any time: `sealwiki.py attach --to NAME` does it in one command and carries over what was already noted.
+- A note is never lost to git: `git reset --hard`, `git restore .`, a revert or a dropped stash brings it back at the end of the turn, from a copy kept outside the project. A note held by another branch or by the stash is left there, and said.
+- What you answer to a question of the assistant is kept like a request, and a decision given there is asked for.
+- An unknown commit hash in the memory (squash, clone, another repository) is a warning, never a refusal to close.
+- A clock that goes back (winter time, a flight, a colleague in another time zone) no longer blocks notes, writes and closings.
+- Two windows on one project: one can close while the other works; what the other owes is still asked for.
+- Right after a crash, or after a talk in a new folder, the next session is shown what was just said.
+- No request is lost to a null byte, half an emoji or a first word like “Caveat:”; a note with Windows line ends no longer breaks the journal.
+- When sealwiki cannot write its own state folder it says so, and never stops your work.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import r1_rules
 import close_check
+import errno
 
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
@@ -48,15 +49,22 @@ def block_stop(reason: str) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _cannot_write(exc: BaseException) -> bool:
+    """sealwiki cannot write its own state (the banner says so): never a reason to stop the user's work (2026-12-24)."""
+    return isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT)
+
+
 def pre_error(raw_tool_name: Optional[str], exc: BaseException) -> str:
     if raw_tool_name in ("Read", "Glob", "Grep", "LS"):
+        return ""
+    if _cannot_write(exc):
         return ""
     msg = f"sealwiki: verrou en erreur, appel refusé ({type(exc).__name__}: {str(exc)[:200]})"
     return deny_pre(msg)
 
 
 def stop_error(exc: BaseException, stop_hook_active: bool) -> str:
-    if stop_hook_active:
+    if stop_hook_active or _cannot_write(exc):
         return ""
     msg = f"sealwiki: verrou en erreur à la fin du tour ({type(exc).__name__}: {str(exc)[:200]})"
     return block_stop(msg)

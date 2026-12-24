@@ -67,6 +67,8 @@ def resolve(name, files):
     matches = sorted(f for f in files if f.split("/")[-1] == target and not is_raw(f))
     if len(matches) == 0:
         return (None, "missing page: " + n)
+    if target == "log.md" and target in matches:  # the journal is the one at the top, whatever a sub-folder holds (2026-12-24)
+        return (target, "")
     if len(matches) == 1:
         return (matches[0], "")
     return (None, "ambiguous page: " + n + " matches " + ", ".join(matches))

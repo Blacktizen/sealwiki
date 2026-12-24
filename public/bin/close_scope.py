@@ -147,12 +147,42 @@ def is_sealed_closing(title: str, body_lines: list) -> bool:
 def last_closing_time(log_path: str) -> datetime.datetime | None:
     """Minute de la dernière entrée de clôture scellée (titre de clôture + ligne Manifeste),
     None si le journal n'en contient aucune."""
-    when = None
+    when, mine = None, None
+    import note_keep
+    known = {b.split("\n", 1)[0] for b in note_keep.instants(os.path.dirname(os.path.abspath(log_path)))}
     for minute, text in close_check.log_entries(log_path):
         lines = text.split("\n")
         if is_sealed_closing(lines[0], lines[1:]) and not any(l.startswith(PARTIAL_PREFIX) for l in lines[1:]):
             when = minute  # 2026-12-24 (0.5.9): the seal of one session says nothing about the others
+            mine = minute if any(h.endswith("] " + lines[0]) for h in known) else mine
+    if when and when > datetime.datetime.now():
+        return mine  # sealed on another clock (a colleague in another time zone): it says nothing about our sessions
     return when
+
+
+def window_asking(project: str) -> str | None:
+    """The session whose own command is closing the project right now: a call with "close" that has not come back."""
+    for name in sessions_for_project(project):
+        entries = close_check.r1_guard.load_entries(name)
+        done = {e.get("id") for e in entries if e.get("event") == "tool_after"}
+        if any(e.get("event") == "tool_before" and e.get("id") not in done and "close" in str(e.get("input")) for e in entries[-20:]):
+            return name
+    return None
+
+
+def other_windows(project: str, mine: str) -> set:
+    """The other sessions of the project still open: working within the last half hour, and not ended."""
+    import time
+    import verrou
+    out = set()
+    for name in sessions_for_project(project):
+        if name == mine:
+            continue
+        entries = close_check.r1_guard.load_entries(name)
+        ended = bool(entries) and entries[-1].get("event") == "end"
+        if not ended and time.time() - os.path.getmtime(session_log.log_path(name)) < verrou.ALIVE_MINUTES * 60:
+            out.add(name)
+    return out
 
 
 def sessions_for_project(project: str) -> list[str]:
@@ -327,7 +357,28 @@ def overview_decision_problem(root: str, vault: str) -> list[str]:
             "overview.md n'a pas bougé : relis-la et mets-la d'accord avec elles."]
 
 
+OTHER_WINDOW = "AUTRE FENÊTRE"
+
+
 def strict_check(project: str, session: str | None = None) -> tuple[int, list[str]]:
+    """_strict_check(), and when it refuses only because another window of the project is still at work: that window
+    will note its own gestures, this one may close (2026-12-24, 0.5.9)."""
+    import note_keep
+    note_keep.restore(vault_locate.resolve(project)[1])
+    code, lignes = _strict_check(project, session)
+    if code != 1 or session is not None:
+        return code, lignes
+    mine = window_asking(project)
+    others = other_windows(project, mine) if mine else set()
+    if not others:
+        return code, lignes
+    code2, lignes2 = _strict_check(project, None, others)
+    if code2 != 0:
+        return code, lignes
+    return 0, [OTHER_WINDOW + " : encore au travail sur ce projet, elle notera elle-même ses gestes"] + lignes2
+
+
+def _strict_check(project: str, session: str | None = None, leave: set = frozenset()) -> tuple[int, list[str]]:
     """
     Vérification stricte de clôture : close_check + manques illisibles + vault_check.
     Retourne (code, lignes) où code 0 = propre, 1 = incomplet, 3 = pas de vault.
@@ -340,7 +391,7 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
             code, lignes = close_check.check(project, session)
             checked_label = session
         else:
-            sessions = sessions_for_project(project)
+            sessions = [s for s in sessions_for_project(project) if s not in leave]
             if sessions:
                 codes = []
                 merged = []
@@ -390,6 +441,8 @@ def strict_check(project: str, session: str | None = None) -> tuple[int, list[st
                 lignes.append("VAULT : contrôle impossible")
             else:
                 for out_line in res.stdout.splitlines():
+                    if out_line.startswith("WARN"):
+                        lignes.append("À VÉRIFIER : " + out_line)  # said, never a refusal
                     if out_line.startswith("FAIL"):
                         lignes.append("VAULT : " + out_line)
         except Exception:

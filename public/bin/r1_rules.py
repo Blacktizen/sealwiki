@@ -1631,17 +1631,22 @@ def log_order_calls(entries):
             excerpt = said_decision(entry.get("text", ""))
             if excerpt:
                 yield entry, "said", excerpt
+        for answer in entry.get("answers") or ():
+            excerpt = said_decision(answer[1])
+            if excerpt:
+                yield entry, "said", excerpt
     while nxt is not None:
         yield nxt
         nxt = next(calls, None)
 
 
 def _event_minute(ts):
-    """The naive local minute of an event ts ("2026-12-09T09:00:31+01:00"), or None when the
-    line carries no readable date. Same convention as close_check.open_gaps: the offset is
-    dropped, so a session minute and a log.md minute compare at the minute (2026-12-09)."""
+    """The minute of an event ts ("2026-12-09T09:00:31+01:00") on today's clock, or None when the line carries no
+    readable date. Same convention as close_check.log_entries (2026-12-24: the offset was dropped, and a change of
+    time zone made a note older than the work it settles)."""
     try:
-        d = datetime.datetime.fromisoformat(str(ts)).replace(tzinfo=None)
+        d = datetime.datetime.fromisoformat(str(ts))
+        d = d.astimezone().replace(tzinfo=None) if d.tzinfo else d
         return d.replace(second=0, microsecond=0)
     except (ValueError, TypeError):
         return None

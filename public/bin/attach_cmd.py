@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """attach_cmd.py - sealwiki.py attach: this folder becomes a part of a known project."""
-import datetime
 import os
 import re
 import sys
@@ -79,8 +78,7 @@ def attach(project, to):
     if notes:
         fields.append(("Déjà noté là-bas", "\n" + notes))
     # the entry first: a memory that refuses it (broken chain, no right to write) leaves the folder as it was
-    code, message = journal_add.append_locked(vault, datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-                                              "Dossier rattaché : " + os.path.basename(folder), fields)
+    code, message = journal_add.append_locked(vault, None, "Dossier rattaché : " + os.path.basename(folder), fields)
     if code != 0:
         return 3, [message]
     shared = accueil_guard._git_home(folder)

@@ -139,12 +139,19 @@ def seal(project, session=None):
     code, lignes = close_scope.strict_check(project, session)  # same full check as close --check (2026-12-03)
     if code != 0:
         return (6, lignes + ["SCEAU REFUSÉ : clôture non faite"])
+    said = [l for l in lignes if l.startswith(close_scope.OTHER_WINDOW)]
+    if said:  # the seal of this window alone: what the other one still owes stays asked for
+        session = close_scope.window_asking(project)
+    said += [l for l in lignes if l.startswith("À VÉRIFIER")]
     # 2026-12-09 (0.4.8 lot 27) : every user request of the project's sessions reaches the
     # journal before the manifest is computed, so the seal counts those entries too.
     try:
+        requests_record.FAILED.clear()
         requests_record.record(project)
     except Exception:
-        pass  # 2026-12-09 (0.4.8 lot 28): a request-recording error never prevents the seal
+        requests_record.FAILED.add("?")  # 2026-12-09 (0.4.8 lot 28): a request-recording error never prevents the seal
+    if requests_record.FAILED:  # ... but it is said (2026-12-24)
+        said.append("DEMANDES NON ENREGISTRÉES : elles restent dans le journal de session et seront reprises")
     path = _manifest_path(project)
     man = manifest(project)
     if os.path.isfile(path):
@@ -158,7 +165,7 @@ def seal(project, session=None):
                 and stored.get("overview_sha256") == man.get("overview_sha256")
                 and _last_entry_manifest(project) == _sha(data)
                 and (session is not None or not _last_seal_partial(project))):
-            return (0, ["DÉJÀ SCELLÉ"])
+            return (0, said + ["DÉJÀ SCELLÉ"])
     text = json.dumps(man, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
@@ -174,7 +181,7 @@ def seal(project, session=None):
     if proc.returncode != 0:
         msg = (proc.stderr or proc.stdout).strip()
         return (6, ["SCEAU REFUSÉ : entrée refusée par journal_add : " + msg])
-    return (0, ["SCEAU POSÉ : " + str(man["entries"]) + " entrées, "
+    return (0, said + ["SCEAU POSÉ : " + str(man["entries"]) + " entrées, "
                 + str(len(man["raw"])) + " fichiers raw"])
 
 

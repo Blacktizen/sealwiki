@@ -41,8 +41,8 @@ NOISE_PREFIXES = (
     "<command-",
     "<local-command",
     "This session is being continued",
-    "Stop hook feedback",
-    "Caveat:",
+    "Stop hook feedback:",
+    "Caveat: The messages below were generated",  # a user may well write "Caveat: ..." (2026-12-24)
 )
 
 HEAD = re.compile(r"^## \[\d{4}-\d\d-\d\d \d\d:\d\d\] (.*)$")
@@ -60,7 +60,8 @@ NOTICE = (
 
 def _clean(text):
     """One-line request text: spaces and newlines reduced to one space, never cut."""
-    return " ".join(text.split())
+    text = text.encode("utf-8", "replace").decode("utf-8")  # half an emoji, a null byte: the whole session was lost
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
 def _is_request(text):
@@ -144,6 +145,12 @@ def owned_requests(session):
             continue
         if not isinstance(obj, dict):
             continue
+        for question, answer in obj.get("answers") or ():
+            # what the user answers to a question belongs to the same turn, and to the same project
+            if turns and isinstance(obj.get("seq"), int) and answer.strip():
+                last = turns[-1]
+                turns.append((obj["seq"], _clean("(à la question « " + question + " ») " + answer if question else answer)) + last[2:])
+                SAID[(session, obj["seq"])] = str(obj.get("ts") or "")[:16].replace("T", " ")
         if obj.get("event") != "prompt":
             if turns and turns[-1][2] == "":
                 wrote, named = _touched(obj, seen, projects)
@@ -279,6 +286,8 @@ def catch_up(cwd, session):
         FAILED.clear()
         root, vault = vault_locate.resolve(cwd)
         if root:
+            import note_keep
+            note_keep.restore(vault)
             dead = [name for _mtime, name, alive in verrou.sessions_of(root, session) if not alive]
             if dead:
                 record(root, dead)
@@ -314,6 +323,8 @@ def _record(project, sessions=None, vault=None):
     vault = vault or vault_locate.resolve(project)[1]
     if not vault or not os.path.isfile(os.path.join(vault, "log.md")):
         return 0
+    import note_keep
+    note_keep.restore(vault)  # a requests entry lost by git comes back instead of being written twice
     log_text = ""
     try:
         with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
@@ -349,6 +360,47 @@ def _record(project, sessions=None, vault=None):
                 break  # the rest is taken again at the next recording: nothing is skipped
             written += 1
     return written
+
+
+def not_yet_saved(cwd, session):
+    """The last things said here in another recent session and not in the memory yet: a crash a minute ago, another
+    window, or a talk in a new folder before its first file (2026-12-24, 0.5.9). "" when there is none."""
+    import glob
+    import time
+    import accueil_guard
+    root, vault = vault_locate.resolve(cwd)
+    folder = "" if root else accueil_guard.without_memory(cwd)
+    if not root and (not folder or accueil_guard._is_home(folder)):
+        return ""
+    age = 3600 if root else 30 * 86400
+    until = {}
+    if root:
+        with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
+            until = _written_until(handle.read())
+    found = []
+    for path in glob.glob(os.path.join(session_log.sessions_root(), "*", "*.jsonl")):
+        name = os.path.splitext(os.path.basename(path))[0]
+        if name == session or time.time() - os.path.getmtime(path) > age:
+            continue
+        if root:
+            found += [(SAID.get((name, seq), ""), body) for seq, body in _requests_of(name, vault) if seq > until.get(name, -1)]
+            continue
+        for line in session_log.read_lines(path):
+            if '"prompt"' not in line or json.dumps(folder, ensure_ascii=False)[1:-1] not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if obj.get("event") == "prompt" and _is_request(str(obj.get("text") or "")) and accueil_guard.folder_of(obj.get("cwd") or "") == folder:
+                found.append((str(obj.get("ts") or "")[:16].replace("T", " "), _clean(obj["text"])))
+    import note_keep
+    aside = note_keep.in_stash(vault) if root else []
+    asleep = "In the git stash only (git stash pop brings them back), notes: " + " ; ".join(aside[-10:]) if aside else ""
+    if not found:
+        return asleep
+    lines = ([asleep, ""] if asleep else []) + ["- [" + when + "] " + (body if len(body) <= 600 else body[:600] + "...") for when, body in sorted(found)[-8:]]
+    return "\n".join((lines[:2] if asleep else []) + ["## Said here in another recent session, not in the memory yet"] + lines[2 if asleep else 0:])
 
 
 def follow(old_vaults, vault):
@@ -487,7 +539,7 @@ def _autotest():
         append_session("sreq",
                        line(5, "prompt", "<command-x>run</command-x>"),
                        line(6, "prompt", "Stop hook feedback: blocked"),
-                       line(7, "prompt", "Caveat: x"),
+                       line(7, "prompt", "Caveat: The messages below were generated by the user"),
                        line(8, "prompt", "   "),
                        line(9, "prompt", "<local-command-stdout>ok</local-command-stdout>"),
                        line(10, "prompt", "This session is being continued from a summary"))

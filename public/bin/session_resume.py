@@ -286,6 +286,13 @@ def run_hook(part):
         except Exception:
             pass
         context = build_context(cwd)
+        try:
+            recent = requests_record.not_yet_saved(cwd, data.get("session_id") or "")
+        except Exception:
+            recent = ""
+        if recent:
+            head, mark, rest = (context or "").partition("## Where we stand")
+            context = (head + recent + "\n\n" + mark + rest).strip("\n") + "\n"
         if context is None:
             return 0
         chunks = parts(context)

@@ -62,7 +62,24 @@ def texts_since_last_human(transcript_lines):
     return texts
 
 
+def _answers(payload):
+    """[[question, answer]]: what the user chose or typed in a question of the assistant is said by the user, as much as
+    a prompt (2026-12-24, 0.5.9: it was kept nowhere)."""
+    for source in (payload.get("tool_response"), payload.get("tool_input")):
+        if isinstance(source, str):
+            try:
+                source = json.loads(source)
+            except ValueError:
+                return [["", source]] if source.strip() else []
+        found = source.get("answers") if isinstance(source, dict) else None
+        if isinstance(found, dict) and found:
+            return [[str(q), ", ".join(map(str, a)) if isinstance(a, list) else str(a)] for q, a in found.items()]
+    return []
+
+
 def build(payload, now, vault, transcript_lines):
+    # half an emoji cannot be written in UTF-8: the event, and what the user said with it, was lost (2026-12-24)
+    payload = json.loads(json.dumps(payload, ensure_ascii=False).encode("utf-8", "replace"))
     entry = {
         "ts": now,
         "session": payload.get("session_id", ""),
@@ -94,6 +111,8 @@ def build(payload, now, vault, transcript_lines):
         if not isinstance(response, str):
             response = json.dumps(response, ensure_ascii=False)
         entry["response"] = response[:RESPONSE_LIMIT]
+        if entry["tool"] == "AskUserQuestion" and name == "PostToolUse":
+            entry["answers"] = _answers(payload)
     elif name == "Stop":
         entry["event"] = "stop"
         entry["texts"] = texts_since_last_human(transcript_lines)

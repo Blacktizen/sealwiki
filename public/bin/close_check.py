@@ -69,6 +69,16 @@ def log_entries(log_path):
             entries.append(current)
     except OSError:
         return []
+    import note_keep
+    known = note_keep.instants(os.path.dirname(os.path.abspath(log_path)))  # written here: the real instant is known
+    if known:
+        import chain_rules
+        with open(log_path, "r", encoding="utf-8") as f:
+            real = [known.get(e["body"]) for e in chain_rules.entries(f.read())]
+        if len(real) == len(entries):
+            for entry, at in zip(entries, real):
+                if at:
+                    entry[0] = datetime.fromtimestamp(at).replace(second=0, microsecond=0)
     return entries
 
 
@@ -105,7 +115,8 @@ def open_gaps(root, since, log_path=None):
                 minute = None
                 if ts_str is not None:
                     try:
-                        ts = datetime.fromisoformat(ts_str).replace(tzinfo=None)
+                        ts = datetime.fromisoformat(ts_str)
+                        ts = ts.astimezone().replace(tzinfo=None) if ts.tzinfo else ts
                         minute = ts.replace(second=0, microsecond=0)
                     except (ValueError, TypeError):
                         minute = None

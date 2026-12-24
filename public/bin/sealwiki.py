@@ -608,6 +608,8 @@ def _repair(project):
         print("REPAIRED: " + str(count) + " entries kept and chained again; the log as it was is saved to " + repair_path)
         if torn:
             print("Set aside, cut by a crash: " + torn.split("\n")[0][:200])
+        import note_keep
+        note_keep.accept(vault, [str(t) for t in changed])
         for title in changed:
             print("Changed since it was written, kept as it is now: " + title)
         return 0

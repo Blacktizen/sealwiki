@@ -56,6 +56,10 @@ def append_locked(vault, *args, **kwargs):
     """append() with one writer at a time per vault: two concurrent appends forked the chain (2026-12-03)."""
     lock = vault_lock(vault)
     try:
+        import note_keep
+        rel = page_rules.resolve("log.md", vault_files(vault))[0]
+        if rel:  # what a "git reset --hard" threw away comes back first (2026-12-24, 0.5.9)
+            note_keep.put_back(vault, os.path.join(vault, rel))
         return append(vault, *args, **kwargs)
     except PermissionError:
         return (7, "REFUS : la mémoire n'est pas inscriptible : " + vault + " (droits du dossier) ; rien n'a été écrit")
@@ -90,6 +94,14 @@ def _check_date(when, text):
     return (0, "")
 
 
+def _plain(text):
+    """Text that can be sealed: no Windows line ends, no control characters, no half emoji (each broke the chain or lost
+    the entry, 2026-12-24), and no line that looks like the head or the seal of an entry."""
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n").encode("utf-8", "replace").decode("utf-8")
+    text = "".join(c if c == "\n" or c == "\t" or (ord(c) >= 32 and ord(c) != 127) else " " for c in text)
+    return "\n".join("  " + l if l.startswith(("## [", "<!-- chain ")) else l for l in text.split("\n"))
+
+
 def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
     """Append a sealed entry to the vault log after verifying the chain. Returns (code, message)."""
     rel, err = page_rules.resolve("log.md", vault_files(vault))
@@ -101,9 +113,15 @@ def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
     ok, n, bad, reason = chain_rules.verify(text)
     if not ok:
         return (4, "REFUSED log chain broken: " + reason + ": nothing written")
-    code, msg = _check_date(when, text)
-    if code != 0:
-        return (code, msg)
+    if when is None:
+        # 2026-12-24: winter time, a flight west or a colleague in another time zone put the last entry in the future:
+        # every note was refused until the clock caught up. The chain gives the order; the date never goes back.
+        now, last = datetime.datetime.now(), _last_entry_time(text)
+        when = max(now, last).strftime(DATE_FORMAT) if last else now.strftime(DATE_FORMAT)
+    else:
+        code, msg = _check_date(when, text)
+        if code != 0:
+            return (code, msg)
     if remplace is not None and remplace not in subject_rules.titles(text):
         return (5, "REFUS : --remplace introuvable : " + remplace)
     if sujet is not None:
@@ -114,6 +132,8 @@ def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
     for key, value in (("Geste", geste), ("Sujet", sujet), ("Remplace", remplace)):
         if value is not None:
             fields.append((key, value))
+    title = " ".join(_plain(title).split("\n"))
+    fields = [(" ".join(_plain(key).split("\n")), _plain(value)) for key, value in fields]
     entry = chain_rules.render(chain_rules.last_hash(text), when, title, fields)
     sep = "\n" if text.endswith("\n") else "\n\n"
     # 2026-12-08: the whole text (log + new entry) is verified BEFORE writing —
@@ -125,6 +145,8 @@ def append(vault, when, title, fields, geste=None, sujet=None, remplace=None):
         f.write(sep + entry)
         f.flush()
         os.fsync(f.fileno())
+    import note_keep
+    note_keep.keep(vault, chain_rules.entries(entry)[0]["body"])
     return (0, "APPENDED entry " + str(n) + " to " + rel)
 
 
@@ -179,8 +201,6 @@ def _parse_args(args):
             return (None, None)
     if vault is None or title is None or (len(fields) == 0 and all(v is None for v in special.values())):
         return (None, None)
-    if when is None:
-        when = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     return ("append", {"vault": vault, "title": title, "fields": fields, "when": when,
                        "geste": special["Geste"], "sujet": special["Sujet"], "remplace": special["Remplace"]})
 
@@ -336,7 +356,8 @@ def _autotest():
         r8 = append(V8, "2026-09-26 14:00", "t", [("Decision", "a\n<!-- chain seq=7 prev=x hash=y -->")])
         with open(os.path.join(V8, "log.md"), "rb") as f:
             after8 = f.read()
-        exp8 = (r8[0] == 4 and before8 == after8 and "REFUSED entry would break the chain" in r8[1])
+        with open(os.path.join(V8, "log.md"), encoding="utf-8") as f:
+            exp8 = r8[0] == 0 and before8 != after8 and chain_rules.verify(f.read())[0]  # kept, indented (2026-12-24)
         results.append((8, exp8, (r8, before8 == after8)))
 
         # --- Proof 9 --- --when in the future is refused, nothing written
