@@ -5,6 +5,7 @@
 import datetime
 import json
 import os
+import re
 import shlex
 import sys
 import tempfile
@@ -29,7 +30,8 @@ NOTICE = (
     "          2026-12-24 (0.5.7) it asked which project the code being worked on belonged to, in the middle of that very\n"
     "          project: a git worktree of a known project is now attached without a word, and the question tells what the\n"
     "          session already works on. After a sealed close, only later changes count.\n"
-    "          A user who wants no memory in a folder writes the single word none (or aucune) in <folder>/.memoire.\n"
+    "          2026-12-24 (0.5.9) \"no vault\" said in the conversation is obeyed and kept in $SEALWIKI_HOME/memory_declined.json.\n"
+    "          A user who wants no memory in a folder can also write the single word none (or aucune) in <folder>/.memoire.\n"
 )
 
 
@@ -62,8 +64,57 @@ def folder_of(cwd):
     return base
 
 
+# 2026-12-24 (0.5.9) : « surtout pas de vault » est obéi. La négation doit porter sur la mémoire elle-même, mots de liaison
+# seuls entre les deux : « je n'arrive pas à ouvrir le vault » ou « pas de mémoire cache » ne refusent rien.
+_LIEN = r"(?:de|du|des|d'|un|une|le|la|l'|the|a|an|any|this|el|ning[uú]n[a]?|besoin|need|want|for|create|creat(?:e|ing)|make|add|use|crées?|créez|créer|crea|crear|quiero|cr[eé]es|veux|dossier|folder|directory|carpeta|fichier|sealwiki|vault|ni|or|surtout)"
+_NEG = r"(?:pas|sans|aucune?|jamais|no|not|don'?t|do not|without|never|sin)"
+_QUOI = (r"(?:vault|sealwiki|(?:mémoire|memoria)(?: (?:de|du|del) (?:ce )?(?:projet|proyecto|dossier))|project memory"
+         r"|mémoire(?= *(?:$|[.,;:!]| ici\b| ni\b)))\b")
+REFUS = re.compile(r"\b" + _NEG + r"\b[ ']*(?:" + _LIEN + r"[ ']+){0,6}" + _QUOI, re.I)
+CONSTAT = re.compile(r"\?|\by a\b|\by a-t|\bthere(?:'s| is| are)\b|\bhas\b|\bhay\b|\bpourquoi\b|\bwhy\b", re.I)
+
+
+def says_no(text):
+    """True si une phrase de l'utilisateur refuse la mémoire (une question ou un constat ne refuse rien)."""
+    text = str(text).replace("\u2019", "'")
+    return any(REFUS.search(part) and not CONSTAT.search(part) for part in re.findall(r"[^.!?\n]+[.!?]?", text))
+
+
+def _declined_file():
+    return os.path.join(os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki"), "memory_declined.json")
+
+
+def _declined():
+    try:
+        with open(_declined_file(), "r", encoding="utf-8") as handle:
+            found = json.load(handle)
+        return [str(x) for x in found] if isinstance(found, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def obeys_no(session, folder):
+    """True si l'utilisateur a refusé la mémoire dans cette session : retenu hors du dossier, où rien n'est créé."""
+    import r1_guard
+    try:
+        entries = r1_guard.load_entries(session)
+    except Exception:
+        return False
+    if not any(e.get("event") == "prompt" and says_no(e.get("text") or "") for e in entries):
+        return False
+    path, kept = _declined_file(), _declined()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    draft = path + "." + str(os.getpid())
+    with open(draft, "w", encoding="utf-8") as handle:
+        json.dump(sorted(set(kept + [os.path.realpath(folder)])), handle, ensure_ascii=False)
+    os.replace(draft, path)
+    return True
+
+
 def refused_memory(folder):
-    """True quand l'utilisateur a écrit lui-même « none » ou « aucune » dans .memoire."""
+    """True quand l'utilisateur a refusé la mémoire ici : dit dans une session, ou « none » / « aucune » dans .memoire."""
+    if os.path.realpath(folder) in _declined():
+        return True
     try:
         with open(os.path.join(folder, ".memoire"), "r", encoding="utf-8") as handle:
             return handle.read().strip().lower() in AUCUNE
@@ -300,6 +351,8 @@ def pre(payload):
     folder = folder or from_home(payload)
     if not folder or settles(tool, tool_input) or not writes_in(folder, tool, tool_input, cwd):
         return "", ""
+    if obeys_no(payload.get("session_id") or "", folder):
+        return "", ""
     projects = attachable()
     joined = attach_same_repo(folder, projects)
     if joined:
@@ -378,6 +431,8 @@ def stop(payload):
         return "", ""
     # ce qui précède une clôture scellée est réglé : on n'y revient pas une fois la session close
     if not changed_since(folder, max(since, _last_seal(session))):
+        return "", ""
+    if obeys_no(session, folder):
         return "", ""
     active = bool(payload.get("stop_hook_active"))
     projects = attachable()

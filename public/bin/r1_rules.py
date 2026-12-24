@@ -704,6 +704,12 @@ def counts_as_write(path, cwd):
         return False
     if ".sealwiki" in normalized.split("/")[:-1]:
         return False
+    if os.path.basename(full) in ("overview.md", "todo.md"):
+        # 2026-12-24 (0.5.9): these two pages ARE the memory; an entry saying they were written adds nothing to it
+        import vault_locate
+        vault = vault_locate.resolve(os.path.dirname(full))[1]
+        if vault and os.path.realpath(os.path.dirname(full)) == os.path.realpath(vault):
+            return False
     return has_vault(os.path.dirname(full))
 
 

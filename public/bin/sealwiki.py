@@ -19,7 +19,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.5.8"
+VERSION = "0.5.9"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
@@ -37,7 +37,7 @@ NO_PROJECT_SANS = ("sealwiki : le dossier %s n'a pas encore de m\u00e9moire de p
                    "Aucun projet connu : cr\u00e9e la m\u00e9moire sans rien demander : "
                    "python3 %s --root %s --name %s, puis fais sa demande. Ensuite, après chaque fichier écrit ou commit, "
                    "note-le d'une entrée de journal (journal_add.py, --vault <dossier>/vault) avant de répondre.")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice | --autotest"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--commit] [--project DIR] [--session ID] | version | modules | --notice | --autotest"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints six VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture, garde-fous.\n"
@@ -462,7 +462,7 @@ def _doctor_hook():
             # avec la commande complete (vrai dossier, nom du dossier).
             elif accueil_guard.refused_memory(ici):
                 context = "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas."
-                bandeau[1] = "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)"
+                bandeau[1] = "➡️ pas de mémoire dans ce dossier (votre choix)"
             elif connus:
                 context = NO_PROJECT % (ici, shlex.quote(os.path.join(BIN, "vault_new.py")), shlex.quote(ici), ici)
                 context += "\n" + liste
@@ -476,8 +476,8 @@ def _doctor_hook():
                 bandeau.append(_a_reparer(noms))
             context = (SIMPLE + "\nQuand l'utilisateur demande de clore ou d'enregistrer la session, dans n'importe quelle langue "
                        "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, "
-                       "la suite) et todo.md, une fois ces pages écrites, écris UNE entrée de journal qui les nomme (overview.md, todo.md), puis python3 " + os.path.join(BIN, "sealwiki.py")
-                       + " close --check --project " + root + ", puis la même commande avec close --seal.")
+                       "la suite) et todo.md, en un seul geste (inutile de relire une page déjà montrée plus haut, ni d'écrire une entrée pour ces deux pages), puis UNE commande, qui contrôle, scelle et commite la mémoire : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py"))
+                       + " close --seal --commit --project " + shlex.quote(root) + ". Si elle nomme un manque, écris l'entrée demandée et relance-la.")
         out = {}
         if accueil:
             out["systemMessage"] = "\n".join(bandeau)
@@ -622,6 +622,8 @@ def main(argv=None):
         rest = argv[2:]
         project = os.path.abspath(os.getcwd())
         session = None
+        commit = "--commit" in rest  # 2026-12-24 (0.5.9): check, seal and commit the memory in one command
+        rest = [a for a in rest if a != "--commit"]
         i = 0
         while i < len(rest):
             if rest[i] == "--project" and i + 1 < len(rest):
@@ -634,6 +636,8 @@ def main(argv=None):
                 sys.stderr.write(USAGE_MSG + "\n")
                 return 2
         code, lines = seal_cmd.seal(project, session)
+        if commit and code == 0:
+            lines = lines + seal_cmd.commit_memory(project)
         print("\n".join(lines))
         return code
     if argv and argv[0] == "doctor":

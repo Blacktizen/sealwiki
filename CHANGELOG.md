@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.9 — unreleased
+- A lighter close: one command, `close --seal --commit`, checks, seals and commits the memory folder alone (what you staged elsewhere stays staged). `overview.md` and `todo.md` no longer need a journal entry of their own.
+- “No vault here” said in the conversation is obeyed: nothing is created, no question is asked, now or in later sessions. The choice is kept outside the folder; creating the memory later by hand still works.
+
 ## 0.5.8 — unreleased
 - An entry counts however its vault path is written: `--vault ~/…`, `$HOME/…` or a variable holding `~/…` was looked for in a folder that does not exist, so an entry really written settled nothing and the close kept refusing.
 - A command that only reads and waits (`sleep`, `gh pr checks`, `gh run list`…, `while`/`until`/`if`/`case` around readers) is no longer asked for.

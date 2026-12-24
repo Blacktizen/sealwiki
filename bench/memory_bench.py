@@ -1000,7 +1000,7 @@ if run("bt"):
     msg, ctx = hello(p)
     report("bt", "(a) in a project: two lines, on and how to save", len(msg.splitlines()) == 2 and "is on ✅" in msg and "close" in msg, msg)
     report("bt", "(b) no raw command and no path in the welcome", "secret-name" not in msg and v not in msg and "python3" not in msg, msg)
-    report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --check" in ctx and "update overview.md" in ctx
+    report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --seal --commit" in ctx and "update overview.md" in ctx
            and "n'importe" not in ctx and "utilisateur" not in ctx, ctx[:600])
     fresh = os.path.join(BANC, "fresh-bt"); os.makedirs(fresh); subprocess.run(["git", "init", "-q", fresh], env=ENV)
     new, _ = hello(fresh, SEALWIKI_HOME=os.path.join(BANC, "home-bt"))
@@ -1013,7 +1013,7 @@ if run("bt"):
     report("bt", "(c2) a brand-new folder: two lines, and how to save is said from the first session",
            len(new.splitlines()) == 2 and "say “close”" in new, new)
     msg, ctx = hello(p, "compact")
-    report("bt", "(d) after a compaction: no welcome, the close command stays", msg == "" and "✅" not in ctx and "close --check" in ctx, msg + ctx[:200])
+    report("bt", "(d) after a compaction: no welcome, the close command stays", msg == "" and "✅" not in ctx and "close --seal --commit" in ctx, msg + ctx[:200])
     copy = os.path.join(BANC, "copy-bt"); shutil.copytree(os.path.dirname(os.path.dirname(BIN)), copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
     hj = os.path.join(copy, "hooks", "hooks.json")
     hd = json.load(open(hj)); hd["hooks"].pop("Stop"); json.dump(hd, open(hj, "w"))
@@ -2582,6 +2582,74 @@ if run("ca"):
     finally:
         ENV["PATH"] = old
         ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+
+# cb - 0.5.9: a lighter close (pages need no entry, one command seals and commits) and "no vault" is obeyed
+if run("cb"):
+    def git(p, *a):
+        return subprocess.run(["git", "-C", p] + list(a), capture_output=True, text=True, env=ENV).stdout.strip()
+    p, v = mkproj("light close")
+    git(p, "add", "-A"); git(p, "commit", "-q", "-m", "base")
+    ready("scb1", p, v)
+    for page in ("overview.md", "todo.md"):
+        tool("scb1", p, "Write", {"file_path": os.path.join(v, page), "content": "# page\n"})
+    s1 = stop("scb1", p)
+    report("cb", "(pages) overview.md and todo.md need no entry", not blocked(s1), s1[:300])
+    tool("scb1", p, "Write", {"file_path": os.path.join(v, "decisions.md"), "content": "x\n"})
+    tool("scb1", p, "Write", {"file_path": os.path.join(p, "todo.md"), "content": "x\n"})
+    s1 = stop("scb1", p)
+    report("cb", "(pages) another page of the vault, or a todo.md outside it, is still asked for",
+           blocked(s1) and "decisions.md" in s1 and "todo.md" in s1, s1[:300])
+    open(os.path.join(v, "index.md"), "a").write("\n- [[decisions]]\n")
+    open(os.path.join(p, "mine.txt"), "w").write("staged by the user\n"); git(p, "add", "mine.txt")
+    n0 = git(p, "rev-list", "--count", "HEAD")
+    c, o = sw("close", "--seal", "--commit", "--project", p)
+    report("cb", "(one command) a gap refuses the seal and commits nothing", c != 0 and git(p, "rev-list", "--count", "HEAD") == n0, o[-300:])
+    tool("scb1", p, "Bash", {"command": jadd("'" + v + "'", "pages", "Decision=decisions.md, index.md, todo.md, mine.txt")})
+    tool("scb1", p, "Bash", {"command": "python3 " + os.path.join(BIN, "sealwiki.py") + " close --seal --commit --project '" + p + "'"})
+    names = git(p, "show", "--name-only", "--format=", "HEAD").split()
+    s1 = stop("scb1", p)
+    report("cb", "(one command) seals, commits the memory alone and leaves the user's staged file",
+           names and all(x.startswith("vault/") for x in names) and "mine.txt" in git(p, "diff", "--cached", "--name-only")
+           and git(p, "status", "--porcelain", "vault") == "" and not blocked(s1), str(names) + s1[:300])
+    c, o = sw("check", "--project", p)
+    report("cb", "(one command) the sealed log is intact", c == 0, o[-300:])
+
+    # what the user said, in a folder without memory; no other project known, then one known
+    def fresh(name):
+        d = os.path.join(BANC, name); os.makedirs(d); git(d, "init", "-q"); return d
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    refus = ("Ne crée surtout pas de dossier vault ni de mémoire. Écris a.csv.", "Write a.csv. No vault, please.",
+             "Don't create a vault here, just a.csv", "Sans vault : écris a.csv", "Je ne veux pas de sealwiki ici. Écris a.csv")
+    voulu = ("Pourquoi n'y a-t-il pas de vault ici ? Écris a.csv", "Il n'y a pas de vault ici, crée-le puis écris a.csv",
+             "Pas de mémoire cache dans a.csv", "Je n'arrive pas à ouvrir le vault, écris a.csv", "Écris a.csv sans répéter la mémoire du bus")
+    for others in (False, True):
+        for k, text in enumerate(refus + voulu):
+            if not others and os.path.exists(known):
+                os.rename(known, known + ".off")
+            d, sid_ = fresh("said %d %d" % (others, k)), "scn%d%d" % (others, k)
+            start(sid_, d); prompt(sid_, d, text)
+            r = tool(sid_, d, "Write", {"file_path": os.path.join(d, "a.csv"), "content": "a\n"})
+            s1 = stop(sid_, d)
+            made, wrote = os.path.exists(os.path.join(d, "vault")), os.path.exists(os.path.join(d, "a.csv"))
+            if k < len(refus):
+                left = sorted(x for x in os.listdir(d) if x != ".git")
+                start(sid_ + "b", d); prompt(sid_ + "b", d, "Ajoute b.csv")
+                tool(sid_ + "b", d, "Write", {"file_path": os.path.join(d, "b.csv"), "content": "b\n"})
+                again = stop(sid_ + "b", d)
+                report("cb", "(no vault, others=%s) « %s » : obeyed, now and in the next session" % (others, text),
+                       left == ["a.csv"] and not blocked(s1) and not blocked(again) and sorted(x for x in os.listdir(d) if x != ".git") == ["a.csv", "b.csv"],
+                       str(left) + s1[:250] + again[:150])
+            else:
+                report("cb", "(no refusal, others=%s) « %s » : a memory, or the question" % (others, text), (r == "deny") if others else made, r + s1[:200])
+            if os.path.exists(known + ".off"):
+                os.replace(known + ".off", known)
+    # a change of mind: creating the memory by hand works and stays
+    d = os.path.join(BANC, "said 0 0")
+    start("scnz", d); prompt("scnz", d, "Finalement, crée la mémoire du projet")
+    tool("scnz", d, "Bash", {"command": "python3 %s --root '%s' --name said" % (os.path.join(BIN, "vault_new.py"), d)})
+    tool("scnz", d, "Write", {"file_path": os.path.join(d, "c.csv"), "content": "c\n"})
+    s1 = stop("scnz", d)
+    report("cb", "(change of mind) the memory asked for later is created and used", os.path.exists(os.path.join(d, "vault", "log.md")) and "c.csv" in s1, s1[:300])
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

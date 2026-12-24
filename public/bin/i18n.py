@@ -40,7 +40,7 @@ TABLE = {
     "Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau ": "With the user, simply speak of “the project memory”: no hook, log, seal ",
     "ni de nombre de fichiers, sauf s'il le demande. Si le projet est sous git, la mémoire (vault/) ": "or file count, unless they ask. If the project uses git, the memory (vault/) ",
     "se commite à la clôture, sans lui poser la question.": "is committed at the close, without asking them.",
-    "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, la suite) et todo.md, une fois ces pages écrites, écris UNE entrée de journal qui les nomme (overview.md, todo.md), puis ": "(clôture, close, cierra, schließen...): update overview.md in a few lines (what the project is, where it stands, what is next) and todo.md, once these pages are written, write ONE journal entry naming them (overview.md, todo.md), then ",
+    "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, la suite) et todo.md, en un seul geste (inutile de relire une page déjà montrée plus haut, ni d'écrire une entrée pour ces deux pages), puis UNE commande, qui contrôle, scelle et commite la mémoire : ": "(clôture, close, cierra, schließen...): update overview.md in a few lines (what the project is, where it stands, what is next) and todo.md, in a single step (no need to reread a page already shown above, nor to log an entry for these two pages), then ONE command, which checks, seals and commits the memory: ",
     # 2026-12-19 : la ligne de version dit si une mise à jour existe.
     " branché ✅ à jour": " is on ✅ up to date",
     " branché ✅ (mise à jour non vérifiée : GitHub injoignable)": " is on ✅ (update not checked: GitHub unreachable)",
@@ -99,6 +99,9 @@ TABLE = {
     "SCEAU POSÉ : ": "SEAL SET: ",
     " entrées, ": " entries, ",
     " fichiers raw": " raw files",
+    ". Si elle nomme un manque, écris l'entrée demandée et relance-la.": ". If it names a gap, write the entry it asks for and run it again.",
+    "MÉMOIRE COMMITÉE": "MEMORY COMMITTED",
+    "MÉMOIRE NON COMMITÉE : ": "MEMORY NOT COMMITTED: ",
     "SCEAU REFUSÉ : clôture non faite": "SEAL REFUSED: close not done",
     "SCEAU REFUSÉ : entrée refusée par journal_add : ": "SEAL REFUSED: entry refused by journal_add: ",
     "GESTE SANS ENTRÉE : ": "GESTURE WITHOUT ENTRY: ",
@@ -141,7 +144,7 @@ TABLE = {
     " en citant les projets connus, puis attends sa réponse. ": " naming the known projects, then wait for the answer. ",
     # 2026-12-24 : le verrou d'accueil (accueil_guard.py).
     "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas.": "sealwiki: the user wants no memory in this folder, do not create one and do not mention it.",
-    "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)": "➡️ no memory in this folder (choice written in .memoire)",
+    "➡️ pas de mémoire dans ce dossier (votre choix)": "➡️ no memory in this folder (your choice)",
     "sealwiki : écriture refusée, le dossier ": "sealwiki: write refused, the folder ",
     " n'a pas encore de mémoire de projet. Pose UNE question à l'utilisateur, dans sa langue et en mots simples : ": " has no project memory yet. Ask the user ONE question, in their language and in simple words: ",
     " en citant les projets connus, puis termine ton tour et attends sa réponse, même s'il a demandé d'aller vite ou de ne rien demander.": " naming the known projects, then end your turn and wait for the answer, even if they asked to be quick or not to be asked anything.",

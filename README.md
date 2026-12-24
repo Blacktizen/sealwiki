@@ -8,7 +8,7 @@ Every change and every stated decision goes into a sealed Markdown journal, in y
 The next session, on any machine, starts from it.
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.5.8-blue)
+![version](https://img.shields.io/badge/version-0.5.9-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
@@ -65,7 +65,7 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 At the start of every session, two lines: it is on (and whether an update exists), and how to save.
 
 ```
-➡️ 🦭 sealwiki 0.5.8 is on ✅ up to date
+➡️ 🦭 sealwiki 0.5.9 is on ✅ up to date
 ➡️ say “close” to save to the project memory
 ```
 
@@ -220,7 +220,7 @@ In Claude Code: **`/sealwiki:doctor`** (status) and **`/sealwiki:close`** (close
 sealwiki.py doctor              # one OK/FAIL line per component, with the fix
 sealwiki.py check               # is the journal chain intact?
 sealwiki.py close --check       # is the session complete?
-sealwiki.py close --seal        # same check, then seal
+sealwiki.py close --seal --commit # same check, then seal and commit the memory
 sealwiki.py repair              # remove a torn last entry after a crash (a copy is kept)
 sealwiki.py init --name NAME    # create a vault by hand
 journal_add.py --vault V --title T --field "Décision=..."   # add an entry (also an MCP tool)

@@ -166,6 +166,38 @@ def seal(project, session=None):
                 + str(len(man["raw"])) + " fichiers raw"])
 
 
+def commit_memory(project):
+    """After the seal, commit the memory folder and nothing else (2026-12-24, 0.5.9). One line of report, never an
+    error: the seal is already set. Only when the memory lives inside the project's own git repository; what the
+    user staged elsewhere stays staged."""
+    root, vault = vault_locate.resolve(os.path.abspath(project))
+    if not root or not vault:
+        return []
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith(("GIT_AUTHOR", "GIT_COMMITTER"))}
+
+    def git(*args):
+        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, env=env, timeout=60)
+
+    try:
+        top = git("rev-parse", "--show-toplevel")
+        real = os.path.realpath(vault)
+        if top.returncode != 0 or os.path.realpath(top.stdout.strip()) != os.path.realpath(root) \
+                or not real.startswith(os.path.realpath(root) + os.sep):
+            return []
+        if git("check-ignore", "-q", "--", real).returncode == 0:
+            return []
+        done = git("add", "--", real)
+        if done.returncode == 0 and git("diff", "--cached", "--quiet", "--", real).returncode == 0:
+            return []
+        if done.returncode == 0:
+            done = git("commit", "-q", "-m", "Project memory: session closed", "--", real)
+        if done.returncode == 0:
+            return ["MÉMOIRE COMMITÉE"]
+        return ["MÉMOIRE NON COMMITÉE : " + " ".join((done.stderr or done.stdout).split())[:200]]
+    except (OSError, subprocess.SubprocessError) as error:
+        return ["MÉMOIRE NON COMMITÉE : " + str(error)[:200]]
+
+
 def verify_manifest(project):
     """Compare each raw file listed in the manifest with its recorded sha, then the journal.
     Return (code, lines).
