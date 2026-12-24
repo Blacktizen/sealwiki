@@ -187,6 +187,9 @@ def display_geste(text):
     return text if text.startswith("write: ") else text[:120]
 
 
+QUOTED_SCRIPT = re.compile(r"""\s(["'])([^"'\n]*(?:journal_add|journal-ajout)\.py)\1(?=\s)""")
+
+
 def is_log_call(command):
     # 2026-12-10 (lot 44): the variables assigned in the same command are replaced by their
     # value before the call is judged: "J=.../journal_add.py; python3 $J --vault v" is the
@@ -195,6 +198,8 @@ def is_log_call(command):
     # python3 "$B" --vault v" is the journal call it really runs (safe_vars.resolve_scripts).
     import safe_vars
     command = safe_vars.resolve_scripts(safe_vars.resolve(command))
+    # python3 "$J" with J=.../journal_add.py: the quoted path of the script is that script (2026-12-24, 0.5.9)
+    command = QUOTED_SCRIPT.sub(lambda m: " " + re.sub(r"\s", "_", m.group(2)), command)
     return bool(LOG_CALL.search(effective_command(command)))
 
 
@@ -515,10 +520,58 @@ def mcp_entry(entry):
     return (args["title"], fields)
 
 
+APPENDED_N = re.compile(r"APPENDED entry (\d+) to ")
+
+
+def _minutes(entry):
+    return _event_minute(entry.get("ts"))
+
+
+def written_entries(entry, after, logs):
+    """The journal_add calls, written plainly, of the entries a Bash call really added to a memory (2026-12-24, 0.5.9).
+    A shell function, a loop or a script hides them from any reading of the command: the log itself says what was
+    written. An entry counts when the call answered its number and the log holds it at the minutes of the call."""
+    import shlex
+    import chain_rules
+    import vault_locate
+    numbers = [int(n) for n in APPENDED_N.findall(str(after.get("response")))]
+    start, end = _minutes(entry), _minutes(after)
+    if not numbers or start is None or end is None:
+        return []
+    vaults = [vault_locate.resolve(entry.get("cwd") or "")[1]]
+    try:
+        import personal
+        import projets_connus
+        vaults += [p.get("vault") for p in projets_connus.known()] + [personal.vault()]
+    except Exception:
+        pass
+    out = []
+    for vault in dict.fromkeys(os.path.realpath(v) for v in vaults if v):
+        if vault not in logs:
+            try:
+                with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
+                    text = handle.read()
+                found = chain_rules.entries(text)
+                logs[vault] = (found, len(found) - chain_rules.verify(text)[1])
+            except (OSError, UnicodeDecodeError):
+                logs[vault] = ([], 0)
+        found, shift = logs[vault]
+        for number in numbers:
+            place = number + shift  # journal_add answers the number of entries before this one
+            lines = found[place]["body"].split("\n") if 0 <= place < len(found) else [""]
+            head = re.match(r"^## \[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.+)$", lines[0])
+            if head and start <= datetime.datetime.strptime(head.group(1), "%Y-%m-%d %H:%M") <= end:
+                fields = [line.replace(": ", "=", 1) for line in lines[1:] if re.match(r"^\S[^:]*: ", line)]
+                out.append(shlex.join(["python3", "journal_add.py", "--vault", vault, "--title", head.group(2)]
+                                      + [part for field in fields for part in ("--field", field)]))
+    return out
+
+
 def executed_commands(entries):
     import call_outcome
     done = call_outcome.finished_ids(entries)
-    result = []
+    result, logs = [], {}
+    answered = {e.get("id"): e for e in entries if e.get("event") == "tool_after" and "APPENDED entry" in str(e.get("response"))}
     for entry in entries:
         mcp = mcp_log_command(entry)  # the MCP journal_add tool settles like the shell command (2026-12-07)
         if mcp and entry.get("id") in done:
@@ -534,6 +587,9 @@ def executed_commands(entries):
             command = payload.get("command")
             if not isinstance(command, str):
                 continue
+            after = answered.get(entry.get("id"))
+            if after is not None and (not is_log_call(command) or "$" in entry_text(command)):
+                command = "\n".join(written_entries(entry, after, logs) + [command])  # first: its title is the real one
             result.append((entry, command))
     return result
 
@@ -1147,8 +1203,10 @@ def executed_calls(entries):
             call_id = entry.get("id")
             framed = call_id in snap  # the two snapshots ran for this call (lot 4)
             seen = set()
-            for path in shell_writes.terminal_writes(command, entry.get("cwd", "")):
-                if framed and not snap[call_id] and os.path.basename(path) == UNKNOWN_TARGET:
+            texts = list(shell_writes.terminal_writes(command, entry.get("cwd", "")))
+            found = [p for p in snap.get(call_id, ()) if p not in texts]  # "echo x > $f": the snapshots give its name
+            for path in texts:
+                if framed and (found or not snap[call_id]) and os.path.basename(path) == UNKNOWN_TARGET:
                     # the snapshots saw no change: a target the command text cannot name
                     # is not a write (2026-12-08, 0.4.2 lot 4)
                     continue

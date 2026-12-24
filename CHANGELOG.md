@@ -22,6 +22,8 @@
 - An entry whose title holds quotes settles its work; `git stash` and `git stash pop` ask for nothing.
 - After a crash, the last requests are written once and shown at the very next start. The text you write in a file never decides which project a request belongs to.
 - Decisions: more ways to say them are read, and a question without its mark never blocks.
+- A note really written counts, however its command is spelled: a quoted variable, a shell function, a loop, a script. The log itself is read.
+- Projects kept in a folder of projects inside another (`~/Documents/GitHub/site`), or named `app` or `test`, get their own memory. Noting a file from such a folder settles it.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

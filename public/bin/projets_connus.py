@@ -144,7 +144,7 @@ def record(root, vault):
         entry = {"name": os.path.basename(root), "root": root, "vault": vault, "id": memory_id(vault)}
         entries = known()
         # a memory already known did not move; an id several memories share (made before 0.5.9) proves nothing
-        if entry["id"] and not any(p.get("root") == root or p.get("id") == entry["id"] for p in entries):
+        if entry["id"] and not any(p.get("root") == root or (p.get("id") == entry["id"] and os.path.isdir(str(p.get("vault")))) for p in entries):
             _follow_rename(entry)
         updated = [entry if p.get("root") == root else p for p in entries]
         if not any(p.get("root") == root for p in updated):

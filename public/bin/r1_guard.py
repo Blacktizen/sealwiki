@@ -270,7 +270,7 @@ def exempt(command, entry):
         return False
 
 
-def reason(missing, folder=""):
+def reason(missing, folder="", entries=()):
     # 2026-12-10 (lot 43): the message names the REAL vault of the project (vault_locate.resolve,
     # the same path the close uses); "<project vault>" stays only when no vault is found. It also
     # says the entry is always allowed: at the bac (scenario vaultext, 10/12) the vault sat outside
@@ -282,6 +282,8 @@ def reason(missing, folder=""):
             _root, vault = vault_locate.resolve(folder)
         except Exception:
             vault = ""
+    if not vault:  # session open on a shelf or at home: the memory of the project it wrote in (2026-12-24, 0.5.9)
+        vault = (written_vaults(entries) or [""])[-1]
     # 2026-12-11 (lot 46): under claude -p only the LAST message reaches the user, so the answer must be
     # given again. 2026-12-16 (lot 58): in an attended session (the app, the terminal) every message is
     # on screen, and repeating the answer showed it twice. Claude Code says which: 1 attended, 0 not.
@@ -425,7 +427,14 @@ def turn_calls(entries, start):
     return gestures, log_calls
 
 
-def auto_vault(payload, gesture_entries):
+def written_vaults(entries):
+    """The vaults of the projects the files written by these calls belong to, first written first."""
+    import vault_locate
+    found = [vault_locate.resolve(os.path.dirname(path))[1] for path in r1_rules.executed_writes(entries)]
+    return [v for v in dict.fromkeys(found) if v]
+
+
+def auto_vault(payload, gesture_entries, turn=()):
     """The vault the auto entry belongs to: the vault of the session's project, or the vault of
     the project a gesture of the turn ran in ("" when the turn holds no project at all)."""
     import vault_locate
@@ -437,11 +446,14 @@ def auto_vault(payload, gesture_entries):
         folder = entry.get("cwd")
         if isinstance(folder, str) and folder and folder not in folders:
             folders.append(folder)
+    written = written_vaults(turn)
+    if len(written) == 1 and all(str(e.get("tool")) in r1_rules.WRITE_TOOLS for e in gesture_entries):
+        return written[0]  # files of one project only: its memory, wherever the session is open (2026-12-24, 0.5.9)
     for folder in folders:
         _root, vault = vault_locate.resolve(folder)
         if vault:
             return vault
-    return ""
+    return written[0] if len(written) == 1 else ""
 
 
 def auto_entry(session, payload, entries, missing):
@@ -472,7 +484,7 @@ def auto_entry(session, payload, entries, missing):
         return False
     if not any(i > last_index and entry_landed(command, entry, since) for i, entry, command in log_calls):
         return False  # no entry added after the last gesture of the turn
-    vault = auto_vault(payload, [entry for _i, entry in gestures])
+    vault = auto_vault(payload, [entry for _i, entry in gestures], entries[start:])
     if not vault:
         return False
     import journal_add
@@ -512,13 +524,13 @@ def run_hook(text):
     if payload.get("stop_hook_active"):
         os.makedirs(session_log.sessions_root(), exist_ok=True)
         stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-        line = stamp + " " + session + " " + reason(missing, payload.get("cwd") or "") + "\n"
+        line = stamp + " " + session + " " + reason(missing, payload.get("cwd") or "", entries) + "\n"
         target = os.path.join(session_log.sessions_root(), "r1-missing.log")
         with open(target, "a") as handle:
             handle.write(line)
         persist_missing(payload, entries, session, missing)
         return ""
-    text = reason(missing, payload.get("cwd") or "")
+    text = reason(missing, payload.get("cwd") or "", entries)
     folders = [payload.get("cwd") or ""] + gesture_folders(entries)
     if not any(has_vault(folder) for folder in folders if folder):
         # 2026-12-11 (lot 50): the command is given EXACT — the real folder from the payload and its

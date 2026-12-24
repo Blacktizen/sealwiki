@@ -78,8 +78,7 @@ def closed_here(folder):
         return False
     if lines[0].lower() in ("none", "aucune"):
         return True
-    target = os.path.expanduser(lines[0])
-    return os.path.isabs(target) and not os.path.exists(target)
+    return not os.path.exists(os.path.join(folder, os.path.expanduser(lines[0])))
 
 
 def resolve(folder):

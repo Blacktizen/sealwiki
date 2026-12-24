@@ -99,14 +99,39 @@ def is_shelf(folder):
 
 
 def under_shelf(shelf, tool, tool_input, cwd):
-    """The project of a shelf that a call writes in: the first folder under the shelf, "" for a file of the shelf."""
+    """The project of a shelf that a call writes in: the git repository, else the first folder that is not a shelf
+    itself (~/Documents/GitHub/site is site, 2026-12-24). "" for a file of the shelf."""
     import journal_guard
     for target in journal_guard.write_targets(tool, tool_input, cwd) if isinstance(tool_input, dict) else ():
         if target != "<unknown>" and _inside(target, shelf):
             rel = os.path.relpath(os.path.realpath(target), os.path.realpath(shelf)).split(os.sep)
-            if len(rel) > 1 and rel[0].lower() not in INNER:
-                return os.path.join(shelf, rel[0])
+            path = [os.path.join(shelf, *rel[:k]) for k in range(1, len(rel))]
+            if not path or not _may_hold(shelf, rel[0]):
+                continue
+            for folder in path:
+                if os.path.exists(os.path.join(folder, ".git")):
+                    return folder
+            for k, folder in enumerate(path):
+                if k + 1 == len(path) or not is_shelf(folder) or not _may_hold(folder, rel[k + 1]):
+                    return "" if always_shelf(folder) else folder
     return ""
+
+
+def _may_hold(shelf, name):
+    """A folder named app or test is a project under ~/Projects, a part of one anywhere else."""
+    return always_shelf(shelf) or name.lower() not in INNER
+
+
+def projects_in(shelf, depth=2):
+    """The folders of a shelf that can be projects, those of a shelf inside it included."""
+    out = []
+    for name in sorted(os.listdir(shelf)):
+        folder = os.path.join(shelf, name)
+        if name.startswith(".") or not os.path.isdir(folder) or not _may_hold(shelf, name):
+            continue
+        inside = projects_in(folder, depth - 1) if depth and is_shelf(folder) else []
+        out += inside or [folder]
+    return out
 
 
 def _mark(folder):
@@ -127,8 +152,9 @@ def _mark(folder):
 
 def broken_link(folder):
     """The memory a .memoire points to when it is not there any more, else ""."""
-    target = os.path.expanduser(_mark(folder)[1])
-    return target if os.path.isabs(target) and not os.path.exists(target) else ""
+    place, word = _mark(folder)
+    target = os.path.normpath(os.path.join(place, os.path.expanduser(word))) if word and word.lower() not in AUCUNE else ""
+    return target if target and not os.path.exists(target) else ""
 
 
 def refused_memory(folder):
@@ -146,6 +172,8 @@ def without_memory(cwd, shelves=False):
     """Le dossier à équiper, ou "" s'il n'y a rien à faire."""
     if vault_locate.resolve(cwd)[0]:
         return ""
+    if cwd and broken_link(cwd):  # a sub-folder with its own link, dead: that folder asks, whatever git says above it
+        return _mark(cwd)[0]
     folder = folder_of(cwd)
     if folder and not shelves and always_shelf(folder):
         return ""
@@ -459,8 +487,7 @@ def stop(payload):
     if since is None:
         return "", ""
     if is_shelf(folder):  # a script made a project in a folder of projects: that one needs a memory, not the shelf
-        held = [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if not n.startswith(".") and n.lower() not in INNER]
-        held = [d for d in held if os.path.isdir(d) and not vault_locate.resolve(d)[0] and not refused_memory(d)
+        held = [d for d in projects_in(folder) if not vault_locate.resolve(d)[0] and not refused_memory(d)
                 and changed_since(d, max(since, _last_seal(session)))]
         folder = held[0] if held else ("" if always_shelf(folder) else folder)
         if not folder:

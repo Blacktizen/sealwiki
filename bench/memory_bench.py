@@ -3548,6 +3548,108 @@ if run("ck"):
             missed.append(text)
     report("ck", "(real decisions) more ways to say it are read", not missed, str(missed))
 
+# cl - 0.5.9: a note really written counts, however the shell call is spelled (seen in real Sonnet sessions, 2026-12-24)
+if run("cl"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    p, v = mkproj("cl note")
+    j = os.path.join(BIN, "journal_add.py")
+    forms = {
+        "quoted variable": 'V="$PWD/vault"; J=' + j + '\necho 2 > f0.csv; python3 "$J" --vault "$V" --title "f0" --field Decision="f0.csv: 530, on prend Kermadec"',
+        "after a heredoc": "python3 - <<'EOF'\nopen('f1.csv','w').write(\"n\\'est\")\nEOF\nJ=" + j + '\npython3 $J --vault "$PWD/vault" --title "f1" --field "Decision=f1.csv: 530, on prend Kermadec" &&\npython3 $J --vault "$PWD/vault" --title "other" --field "Decision=x"',
+        "command in a variable": 'echo x > f2.csv; J="python3 ' + j + ' --vault vault"\n$J --title f2 --field "Decision=f2.csv, on prend Kermadec"',
+        "shell function": "note(){ python3 " + j + ' --vault vault --title "$1" --field "Decision=$2"; }\necho x > f3.csv; note "f3" "f3.csv, on prend Kermadec"',
+        "loop": 'for f in f4.csv g4.csv; do echo x > $f; python3 ' + j + ' --vault vault --title "$f" --field "Decision=$f, on prend Kermadec"; done',
+        "script": "printf '%s\\n' 'echo x > f5.csv' 'python3 " + j + " --vault vault --title f5 --field \"Decision=f5.csv, on prend Kermadec\"' > /tmp/cl5.sh; sh /tmp/cl5.sh; rm /tmp/cl5.sh",
+    }
+    for k, (name, command) in enumerate(forms.items()):
+        open(os.path.join(p, "f0.csv"), "w").write("1")
+        ready("cl%d" % k, p, v)
+        prompt("cl%d" % k, p, "On prend Kermadec.")
+        r = tool("cl%d" % k, p, "Bash", {"command": command})
+        x = stop("cl%d" % k, p)
+        report("cl", "(" + name + ") the note settles its file and the decision", r == "ok" and not blocked(x), r + x[:400])
+    ready("cl9", p, v)
+    tool("cl9", p, "Write", {"file_path": os.path.join(p, "unsaid.csv"), "content": "x"})
+    tool("cl9", p, "Bash", {"command": forms["shell function"]})
+    x = stop("cl9", p)
+    report("cl", "(shell function) a file the note does not name is still claimed", blocked(x) and "unsaid.csv" in x, x[:300])
+    ready("cl10", p, v)
+    tool("cl10", p, "Write", {"file_path": os.path.join(p, "fake.csv"), "content": "x"})
+    tool("cl10", p, "Bash", {"command": "echo 'APPENDED entry 1 to log.md' # journal_add fake.csv"})
+    x = stop("cl10", p)
+    report("cl", "(answer without a note) nothing is settled", blocked(x) and "fake.csv" in x, x[:300])
+
+# cm - 0.5.9: third round of the Sonnet testers, creation (2026-12-24)
+if run("cm"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    forget = lambda: os.path.exists(known) and os.remove(known)
+    has = lambda d: os.path.isfile(os.path.join(d, "vault", "log.md"))
+    text_of = lambda d: open(os.path.join(d, "vault", "log.md"), encoding="utf-8").read() if has(d) else ""
+    forget()
+    docs = os.path.join(HOME, "Documents")
+    hub = os.path.join(docs, "GitHub")
+    for name in ("depot", "sans-git"):
+        os.makedirs(os.path.join(hub, name), exist_ok=True)
+    subprocess.run(["git", "init", "-q", os.path.join(hub, "depot")], env=ENV)
+    start("cm1", docs)
+    prompt("cm1", docs, "DEPOTMOT fais le script")
+    r = tool("cm1", docs, "Write", {"file_path": os.path.join(hub, "depot", "src", "a.py"), "content": "x"})
+    report("cm", "(Documents/GitHub/repo) the repository gets the memory", r == "ok" and has(os.path.join(hub, "depot")) and not has(hub), r)
+    forget()
+    start("cm2", docs)
+    r = tool("cm2", docs, "Write", {"file_path": os.path.join(hub, "sans-git", "a.py"), "content": "x"})
+    report("cm", "(Documents/GitHub/folder) without git too", r == "ok" and has(os.path.join(hub, "sans-git")) and not has(hub), r)
+    forget()
+    start("cm3", docs)
+    tool("cm3", docs, "Bash", {"command": "sh -c 'mkdir -p GitHub/parscript && echo x > GitHub/parscript/i.html'"})
+    stop("cm3", docs)
+    report("cm", "(Documents/GitHub/folder) made by a script", has(os.path.join(hub, "parscript")) and not has(hub), str(os.listdir(hub)))
+
+    shelf = os.path.join(HOME, "Projets")
+    for k, name in enumerate(("app", "test")):
+        forget()
+        os.makedirs(shelf, exist_ok=True)
+        start("cm4%d" % k, shelf)
+        r = tool("cm4%d" % k, shelf, "Write", {"file_path": os.path.join(shelf, name, "main.py"), "content": "x"})
+        report("cm", "(~/Projets/" + name + ") a project like another", r == "ok" and has(os.path.join(shelf, name)) and not has(shelf), r)
+
+    for k, place in enumerate((shelf, HOME)):
+        forget()
+        sid, p = "cm5%d" % k, os.path.join(place, "meteo%d" % k)
+        start(sid, place)
+        prompt(sid, place, "fais une page météo")
+        r = tool(sid, place, "Write", {"file_path": os.path.join(p, "main.py"), "content": "x"})
+        x0 = stop(sid, place)
+        report("cm", "(from %s) the message names the real memory" % os.path.basename(place), blocked(x0) and os.path.join(p, "vault") in x0 and "<project vault>" not in x0, r + x0[:400])
+        tool(sid, place, "Bash", {"command": jadd(os.path.join(p, "vault"), "ajout", "Decision=premiere page")})
+        x = stop(sid, place)
+        report("cm", "(from %s) a note after the file ends the turn, in that memory" % os.path.basename(place), not blocked(x) and "main.py" in text_of(p), x[:400])
+
+    a, va = mkproj("cmavant")
+    w = os.path.join(BANC, "cmattache")
+    os.makedirs(w)
+    open(os.path.join(w, ".memoire"), "w").write(va + "\n")
+    start("cm6", w)
+    start("cm7", a)
+    prompt("cm7", a, "RENOMMEMOT garde ceci")
+    os.rename(a, a + "2")
+    start("cm8", a + "2")
+    r = tool("cm9", w, "Write", {"file_path": os.path.join(w, "z.txt"), "content": "x"})
+    report("cm", "(renamed, with a folder attached) what was said follows", "RENOMMEMOT" in text_of(a + "2"))
+    report("cm", "(renamed, with a folder attached) the attached folder finds it", "introuvable" not in start("cm11", w) and tool("cm11", w, "Read", {"file_path": os.path.join(a + "2", "vault", "overview.md")}) == "ok"
+           and tool("cm11", w, "Write", {"file_path": os.path.join(w, "y.txt"), "content": "x"}) == "ok")
+
+    parent, vp = mkproj("cmparent")
+    d = os.path.join(parent, "mort")
+    os.makedirs(d)
+    open(os.path.join(d, ".memoire"), "w").write("../../disparu/vault\n")
+    start("cm12", d)
+    prompt("cm12", d, "RELATIFMOT note")
+    r = tool("cm12", d, "Write", {"file_path": os.path.join(d, "a.txt"), "content": "x"})
+    fire("SessionEnd", {"session_id": "cm12", "cwd": d, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d)
+    report("cm", "(dead relative link) asked, never given to the parent", r == "deny" and "RELATIFMOT" not in text_of(parent), r)
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
