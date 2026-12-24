@@ -3255,6 +3255,22 @@ if run("ch"):
     x = during("chB", "D=/tmp/chx\npython3 $D/d.py", "made.txt")
     report("ch", "(sub-agent) a file made by its script is seen, by its name", blocked(x) and "made.txt" in x, x[:300])
 
+    p, v = mkproj("chmeanwhile")
+    subprocess.run("git add -A; git -c user.name=t -c user.email=t@t commit -qm init", shell=True, cwd=p, env=ENV)
+    ready("ch2", p, v)
+    long_ = {"session_id": "ch2", "cwd": p, "transcript_path": "", "tool_name": "Bash", "tool_use_id": "chL", "tool_input": {"command": "sleep 45; sh wait.sh"}}
+    fire("PreToolUse", dict(long_, hook_event_name="PreToolUse"), p)
+    tool("ch2", p, "Write", {"file_path": os.path.join(p, "w.py"), "content": "x"})
+    tool("ch2", p, "Bash", {"command": "echo x > made.py; git add w.py made.py; git -c user.name=t -c user.email=t@t commit -qm 'the work'"})
+    tool("ch2", p, "Bash", {"command": jadd(v, "the work", "Decision=git commit the work: w.py, made.py")})
+    x = stop("ch2", p)
+    open(os.path.join(p, "alone.py"), "w").write("x")
+    fire("PostToolUse", dict(long_, hook_event_name="PostToolUse", tool_response={"stdout": "", "exit": 0}), p)
+    y = stop("ch2", p)
+    head = y.split("Run python3")[0]
+    report("ch", "(commands running together) work already noted is not claimed again, new work is", not blocked(x) and "alone.py" in head
+           and "the work" not in head and "w.py" not in head and "made.py" not in head, x[:300] + y[:500])
+
 # ci - 0.5.9: second round of the Sonnet testers, creation (2026-12-24)
 if run("ci"):
     ENV.pop("SEALWIKI_SNAP_LIMIT", None)

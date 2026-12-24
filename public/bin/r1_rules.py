@@ -960,7 +960,7 @@ def snapshot_writes(entries):
         if entry.get("id"):
             commands[entry.get("id")] = command
     tasks = background_tasks(entries)
-    found = {}
+    found, meanwhile = {}, seen_meanwhile(entries, "snap_writes")
     for entry in entries:
         if entry.get("event") != "tool_after":
             continue
@@ -969,7 +969,8 @@ def snapshot_writes(entries):
         if not call_id or not isinstance(paths, list):
             continue
         kept = [path for path in paths
-                if isinstance(path, str) and path and counts_as_write(path, entry.get("cwd", ""))]
+                if isinstance(path, str) and path and path not in meanwhile.get(call_id, ())
+                and counts_as_write(path, entry.get("cwd", ""))]
         if kept and tasks:
             ts = entry.get("ts", "")
             if any(task_open_for(path, launch_ts, ts) for _tid, path, launch_ts in tasks):
@@ -980,11 +981,31 @@ def snapshot_writes(entries):
     return found
 
 
+def seen_meanwhile(entries, key):
+    """{tool_use_id: what other calls that ended while this one was running already account for}: a sub-agent waiting
+    45 seconds sees in its snapshots the commit and the files of everyone, claimed again once noted (2026-12-24, 0.5.9)."""
+    opened, ended, out = {}, [], {}
+    for entry in entries:
+        event, call_id = entry.get("event"), entry.get("id")
+        if event == "tool_before" and call_id:
+            opened[call_id] = (len(ended), entry)
+        elif event == "tool_after" and call_id in opened:
+            since, before = opened.pop(call_id)
+            others = ended[since:]
+            if others:
+                out[call_id] = set().union(*others)
+            own = {t for t in entry.get(key) or () if isinstance(t, str)} if isinstance(entry.get(key), list) else set()
+            if key == "snap_writes" and before.get("tool") in WRITE_TOOLS:
+                own.add(os.path.normpath(os.path.join(before.get("cwd") or "", write_path(before.get("input", "")) or "")))
+            ended.append(own)
+    return out
+
+
 def snapshot_refs(entries):
     """{tool_use_id: [gesture texts]}: what HEAD and the refs did inside each finished Bash call
     (session_log + snap_writes, 2026-12-08, lot 11). A commit, a merge or a tag made by a script
     run by its name is in none of the command words: only the two snapshots of the call see it."""
-    found = {}
+    found, meanwhile = {}, seen_meanwhile(entries, "snap_refs")
     for entry in entries:
         if entry.get("event") != "tool_after":
             continue
@@ -992,7 +1013,7 @@ def snapshot_refs(entries):
         refs = entry.get("snap_refs")
         if not call_id or not isinstance(refs, list):
             continue
-        kept = [text for text in refs if isinstance(text, str) and text]
+        kept = [text for text in refs if isinstance(text, str) and text and text not in meanwhile.get(call_id, ())]
         if kept:
             found[call_id] = kept
     return found

@@ -28,6 +28,7 @@
 - `repair` brings a changed `raw/` file back as it was sealed and keeps your version aside.
 - A command that makes its own project folder (`mkdir site && …`, `git clone URL site`) works: the memory is created right after it.
 - A file written in another project is asked for in the memory of that project. A folder whose `.memoire` says `none` is never asked for a decision.
+- Several commands running together (sub-agents): a commit or a file seen by all of them is claimed once.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.
