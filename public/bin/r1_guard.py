@@ -270,20 +270,43 @@ def exempt(command, entry):
         return False
 
 
+def memory_of(missing, folder, entries):
+    """(memory the note belongs to, files of another project as {memory: names}). One project, its own memory: files
+    written in beta from a session open in alpha are noted in beta; what is said outside any project is personal
+    (2026-12-24, 0.5.9)."""
+    import vault_locate
+    here = vault_locate.resolve(folder)[1] if folder else ""
+    names = {n for m in missing if str(m).startswith("write: ") for n in str(m)[len("write: "):].split(", ")}
+    places = {}
+    for path in r1_rules.executed_writes(entries):
+        if r1_rules.write_display(path) in names:
+            vault = vault_locate.resolve(os.path.dirname(path))[1]
+            if vault and os.path.basename(path) not in places.setdefault(vault, []):
+                places[vault].append(os.path.basename(path))
+    only_writes = all(str(m).startswith("write: ") for m in missing)
+    if len(places) == 1 and only_writes:
+        return next(iter(places)), {}
+    if here:
+        return here, {v: n for v, n in places.items() if v != here}
+    if places:
+        return next(iter(places)), {v: n for v, n in list(places.items())[1:]}
+    import personal
+    if folder and all(str(m).startswith("decision said: ") for m in missing) and not personal.temporary(folder):
+        return personal.ensure(), {}
+    return "", {}
+
+
 def reason(missing, folder="", entries=()):
     # 2026-12-10 (lot 43): the message names the REAL vault of the project (vault_locate.resolve,
     # the same path the close uses); "<project vault>" stays only when no vault is found. It also
     # says the entry is always allowed: at the bac (scenario vaultext, 10/12) the vault sat outside
     # the folder, the user had forbidden writing outside it, and Claude refused the entry — lost gesture.
-    vault = ""
-    if folder:
-        try:
-            import vault_locate
-            _root, vault = vault_locate.resolve(folder)
-        except Exception:
-            vault = ""
-    if not vault:  # session open on a shelf or at home: the memory of the project it wrote in (2026-12-24, 0.5.9)
-        vault = (written_vaults(entries) or [""])[-1]
+    try:
+        vault, others = memory_of(missing, folder, entries)
+    except Exception:
+        vault, others = "", {}
+    vault = vault or (written_vaults(entries) or [""])[-1]
+    elsewhere = "".join(" " + ", ".join(names) + " belongs to another project: note it with --vault " + place + "." for place, names in others.items())
     # 2026-12-11 (lot 46): under claude -p only the LAST message reaches the user, so the answer must be
     # given again. 2026-12-16 (lot 58): in an attended session (the app, the terminal) every message is
     # on screen, and repeating the answer showed it twice. Claude Code says which: 1 attended, 0 not.
@@ -292,7 +315,7 @@ def reason(missing, folder="", entries=()):
     else:
         ending = "then give your full answer again (the user sees only your last message)."
     return "R1 MISSING: " + str(len(missing)) + " gesture(s) without a log entry: " + " | ".join(
-        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, " + ending + " The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
+        r1_rules.display_geste(m) for m in missing[-5:]) + ". Run python3 " + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + " --vault " + (vault if vault else "<project vault>") + " --title T --field Decision=D, " + ending + elsewhere + " The journal entry is this project's memory: it is always allowed, even when the vault is outside the folder or writes elsewhere are forbidden."
 
 
 def has_vault(folder):
@@ -518,6 +541,10 @@ def run_hook(text):
     if not turn_blocks(payload, entries):
         return ""
     missing = r1_rules.missing_log(entries, exempt, landed=entry_landed)
+    if missing and any(str(m).startswith("decision said: ") for m in missing):
+        import accueil_guard
+        if accueil_guard.refused_memory(payload.get("cwd") or "") and not has_vault(payload.get("cwd") or ""):
+            missing = [m for m in missing if not str(m).startswith("decision said: ")]  # .memoire says none: no memory to note it in
     if not missing:
         return ""
     if auto_entry(session, payload, entries, missing):
@@ -535,7 +562,7 @@ def run_hook(text):
         return ""
     text = reason(missing, payload.get("cwd") or "", entries)
     folders = [payload.get("cwd") or ""] + gesture_folders(entries)
-    if not any(has_vault(folder) for folder in folders if folder):
+    if "--vault <project vault>" in text and not any(has_vault(folder) for folder in folders if folder):
         # 2026-12-11 (lot 50): the command is given EXACT — the real folder from the payload and its
         # name, never a "<folder>" placeholder nobody can run. With no known project there is nothing
         # to attach the folder to: the memory is created now, then the entry is written.

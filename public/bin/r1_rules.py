@@ -1320,6 +1320,8 @@ DECISION_MARKERS = [
     "[a\\u00e0] partir de maintenant",
     r"ne plus jamais",
     r"ne jamais",
+    "(?:on a|nous avons) d[e\\u00e9]cid[e\\u00e9]",
+    r"(?:lo |ya )?(?:decidimos|hemos decidido|he decidido|decid[i\u00ed] usar)",
     r"we decided",
     r"we decide",
     r"let[' ]?s go with",

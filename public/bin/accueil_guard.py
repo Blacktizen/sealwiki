@@ -92,7 +92,8 @@ def is_shelf(folder):
         inside = [n for n in os.listdir(folder) if not n.startswith(".")]
     except OSError:
         inside = []
-    if any(os.path.isfile(os.path.join(folder, n)) or n.lower() in INNER for n in inside):
+    git = lambda n: os.path.exists(os.path.join(folder, n, ".git"))  # a repository named app or docs is a project
+    if any(os.path.isfile(os.path.join(folder, n)) or n.lower() in INNER and not git(n) for n in inside):
         return False
     held = sum(1 for n in inside if any(os.path.exists(os.path.join(folder, n, m)) for m in (".git", ".memoire", "vault")))
     return held > 1 or os.path.basename(folder).lower() in SHELVES
@@ -118,8 +119,8 @@ def under_shelf(shelf, tool, tool_input, cwd):
 
 
 def _may_hold(shelf, name):
-    """A folder named app or test is a project under ~/Projects, a part of one anywhere else."""
-    return always_shelf(shelf) or name.lower() not in INNER
+    """A folder named app or test is a project under ~/Projects or with its own git, a part of one anywhere else."""
+    return always_shelf(shelf) or name.lower() not in INNER or os.path.exists(os.path.join(shelf, name, ".git"))
 
 
 def projects_in(shelf, depth=2):
@@ -229,6 +230,43 @@ def from_home(payload):
         if folder and not vault_locate.resolve(folder)[0] and not refused_memory(folder):
             return folder
     return ""
+
+
+def _deferred(session):
+    home = os.environ.get("SEALWIKI_HOME") or os.path.join(os.path.expanduser("~"), ".sealwiki")
+    return os.path.join(home, "accueil", os.path.basename(session) + ".txt")
+
+
+def _defer(session, folder):
+    try:
+        os.makedirs(os.path.dirname(_deferred(session)), exist_ok=True)
+        with open(_deferred(session), "w", encoding="utf-8") as handle:
+            handle.write(folder)
+    except OSError:
+        pass
+
+
+def after(payload):
+    """The end of a command that made a project folder: its memory now. (hook output, vault created)."""
+    path = _deferred(payload.get("session_id") or "")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            folder = handle.read()
+        os.remove(path)
+    except OSError:
+        return "", ""
+    if not os.path.isdir(folder) or vault_locate.resolve(folder)[0] or refused_memory(folder):
+        return "", ""
+    say = lambda text: json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}, ensure_ascii=False)
+    projects = attachable()
+    joined = attach_same_repo(folder, projects)
+    if joined:
+        return say(attached_text(folder, joined)), ""
+    if projects:
+        return say(question(folder, projects, session_vault(payload.get("session_id") or ""))
+                   .replace("écriture refusée, le dossier", "la commande est passée, mais le dossier")), ""
+    vault = create(folder)
+    return (say(created_text(vault)), vault) if vault else ("", "")
 
 
 def vault_asked(command):
@@ -402,6 +440,11 @@ def pre(payload):
         if not folder or vault_locate.resolve(folder)[0] or refused_memory(folder):
             return "", ""
     if not folder or settles(tool, tool_input) or not writes_in(folder, tool, tool_input, cwd):
+        return "", ""
+    if tool == "Bash" and not os.path.exists(folder):
+        # "mkdir site && ..." or "git clone URL site" makes the folder itself: a memory put there first made the
+        # command fail (2026-12-24, 0.5.9). It is given right after the call, by after().
+        _defer(payload.get("session_id") or "", folder)
         return "", ""
     lost = broken_link(folder)
     if lost:
@@ -637,7 +680,9 @@ def _autotest():
         check("14c depuis le dossier personnel, un dossier neuf reçoit sa mémoire, à sa racine", has(fresh) and "vient d'être créée" in out, out)
         other = os.path.join(away, "autre")
         out = hook("pre", "h4", home, "Bash", {"command": "mkdir -p " + other + " && echo x > " + other + "/a"})
-        check("14d puis un deuxième : la question", "deny" in out and "neuf" in out and not has(other), out)
+        check("14d une commande qui crée elle-même son dossier passe, sans mémoire posée avant elle", out == "" and not os.path.exists(other), out)
+        out = hook("pre", "h4", home, "Write", {"file_path": os.path.join(other, "a")})
+        check("14d puis un deuxième projet : la question", "deny" in out and "neuf" in out and not has(other), out)
         out = hook("pre", "h4", home, "Edit", {"file_path": os.path.join(fresh, "src", "a.py")})
         check("14e écrire dans un projet équipé reste libre", out == "", out)
         repo = new("depot")

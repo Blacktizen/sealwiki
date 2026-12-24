@@ -26,6 +26,8 @@
 - Projects kept in a folder of projects inside another (`~/Documents/GitHub/site`), or named `app` or `test`, get their own memory. Noting a file from such a folder settles it.
 - Dozens of files made in one folder (`node_modules/`, `venv/`) are noted by the name of the folder. Files brought by a merge or a pull are not claimed again.
 - `repair` brings a changed `raw/` file back as it was sealed and keeps your version aside.
+- A command that makes its own project folder (`mkdir site && …`, `git clone URL site`) works: the memory is created right after it.
+- A file written in another project is asked for in the memory of that project. A folder whose `.memoire` says `none` is never asked for a decision.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

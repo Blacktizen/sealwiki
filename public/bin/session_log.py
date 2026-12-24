@@ -166,7 +166,26 @@ def run_hook(text):
     line = append(session, entry)
     if payload.get("hook_event_name") == "Stop":
         end_of_turn(payload.get("cwd") or "", session)
+    if payload.get("hook_event_name") in ("PostToolUse", "PostToolUseFailure") and payload.get("tool_name") == "Bash":
+        welcome(payload, session)
     return line
+
+
+def welcome(payload, session):
+    """The memory of the project folder this command has just made (accueil_guard.after)."""
+    home = os.environ.get("SEALWIKI_HOME") or os.path.join(os.path.expanduser("~"), ".sealwiki")
+    if not os.path.exists(os.path.join(home, "accueil", os.path.basename(session) + ".txt")):
+        return
+    try:
+        import accueil_guard
+        out, vault = accueil_guard.after(payload)
+        if vault:
+            import verrou
+            verrou.mark_read(vault, session)
+        if out:
+            print(out)
+    except Exception:
+        pass
 
 
 def end_of_turn(cwd, session):

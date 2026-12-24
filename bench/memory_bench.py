@@ -3762,6 +3762,81 @@ if run("cn"):
     x = stop(s, p)
     report("cn", "(title made by a command) the note counts", not blocked(x), x[:300])
 
+# co - 0.5.9: fourth round of the Sonnet testers, creation (2026-12-24)
+if run("co"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    forget = lambda: os.path.exists(known) and os.remove(known)
+    has = lambda d: os.path.isfile(os.path.join(d, "vault", "log.md"))
+    text_of = lambda d: open(os.path.join(d, "vault", "log.md"), encoding="utf-8").read() if has(d) else ""
+    for k, shelf in enumerate((os.path.join(HOME, "code"), os.path.join(HOME, "Documents", "GitHub"))):
+        forget()
+        for name in ("app", "blog"):
+            os.makedirs(os.path.join(shelf, name))
+            subprocess.run(["git", "init", "-q", os.path.join(shelf, name)], env=ENV)
+        start("co1%d" % k, shelf)
+        r = tool("co1%d" % k, shelf, "Write", {"file_path": os.path.join(shelf, "blog", "p.md"), "content": "x"})
+        forget()
+        r2 = tool("co1%d" % k, shelf, "Write", {"file_path": os.path.join(shelf, "app", "a.py"), "content": "x"})
+        report("co", "(%s holds repositories app and blog) each one has its memory, the shelf none" % os.path.basename(shelf),
+               r == r2 == "ok" and has(os.path.join(shelf, "blog")) and has(os.path.join(shelf, "app")) and not has(shelf), r + r2)
+
+    source = os.path.join(BANC, "cosource")
+    os.makedirs(source)
+    subprocess.run("git init -q; echo a > a; git add a; git -c user.name=t -c user.email=t@t commit -qm a", shell=True, cwd=source, env=ENV)
+    projects = os.path.join(HOME, "Projects")
+    os.makedirs(projects, exist_ok=True)
+    for k, place in enumerate((projects, HOME, os.path.join(HOME, "Documents"))):
+        for j, (name, command) in enumerate((("sitem%d", "mkdir %s && echo hi > %s/a.py"), ("sitec%d", "git clone -q " + source + " %s && echo z > %s/z.txt"))):
+            name = name % k
+            sid, d = "co2%d%d" % (k, j), os.path.join(place, name)
+            forget()
+            start(sid, place)
+            prompt(sid, place, "NOUVEAU%d%d fais le site" % (k, j))
+            tool(sid, place, "Bash", {"command": command % (name, name)})
+            made = os.path.exists(os.path.join(d, "a.py" if j == 0 else "z.txt"))
+            report("co", "(%s, %s) the command works and the memory follows" % (os.path.basename(place), command.split()[0]), made and has(d) and not has(place), str(made) + str(has(d)))
+    a, va = mkproj("coalpha")
+    b, vb = mkproj("cobeta")
+    start("co30", a)
+    start("co31", projects)
+    base = {"session_id": "co31", "cwd": projects, "transcript_path": "", "tool_name": "Bash", "tool_use_id": "co31a", "tool_input": {"command": "mkdir known && echo hi > known/a.py"}}
+    x = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), projects)
+    subprocess.run(base["tool_input"]["command"], shell=True, cwd=projects, env=ENV)
+    y = fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response={"stdout": "", "exit": 0}), projects)
+    r = tool("co31", projects, "Write", {"file_path": os.path.join(projects, "known", "b.py"), "content": "x"})
+    report("co", "(projects already known) the command passes, the question comes right after, the next write waits",
+           '"deny"' not in x and "coalpha" in y and "known" in y and r == "deny", x[:200] + y[:400] + r)
+
+    ready("co4", a, va)
+    prompt("co4", a, "ajoute la page")
+    tool("co4", a, "Write", {"file_path": os.path.join(b, "y.py"), "content": "x"})
+    x = stop("co4", a)
+    report("co", "(file of another project) the message names the memory of that project", blocked(x) and "--vault " + vb in x and "--vault " + va not in x, x[:500])
+    tool("co4", a, "Write", {"file_path": os.path.join(a, "own.py"), "content": "x"})
+    x = stop("co4", a)
+    report("co", "(files of two projects) each one goes to its own memory", blocked(x) and "--vault " + va in x and "y.py belongs to another project: note it with --vault " + vb in x, x[:900])
+    tool("co4", a, "Bash", {"command": jadd(vb, "page", "Decision=y.py")})
+    tool("co4", a, "Bash", {"command": jadd(va, "own", "Decision=own.py")})
+    x = stop("co4", a)
+    report("co", "(files of two projects) then the turn ends", not blocked(x), x[:400])
+
+    d = os.path.join(BANC, "conone")
+    os.makedirs(d)
+    open(os.path.join(d, ".memoire"), "w").write("none\n")
+    start("co5", d)
+    prompt("co5", d, "We decided to use SQLite.")
+    x = stop("co5", d)
+    report("co", "(none in .memoire) a decision is not asked for", not blocked(x), x[:300])
+    start("co6", HOME)
+    prompt("co6", HOME, "On a décidé de prendre SQLite.")
+    x = stop("co6", HOME)
+    report("co", "(at home) a decision goes to the personal memory", blocked(x) and os.path.join(HOME, "sealwiki-personal", "vault") in x and "<project vault>" not in x, x[:500])
+    ready("co7", a, va)
+    prompt("co7", a, "Decidimos usar SQLite para el proyecto.")
+    x = stop("co7", a)
+    report("co", "(Spanish) a decision is heard", blocked(x) and "SQLite" in x, x[:300])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
