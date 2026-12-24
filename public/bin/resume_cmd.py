@@ -1,5 +1,6 @@
 import sys
 import os
+import shlex
 import datetime
 import subprocess
 import tempfile
@@ -179,11 +180,14 @@ def _build_resume_lines(vault_dir, entries_count):
         housekeeping = ("setup", "cl\u00f4ture", "cl\u00f4ture scell\u00e9e", "Demandes de la session", "Gestes du tour (auto)")
         all_entries = [e for e in every if _entry_title(e) not in housekeeping]
         asked = [e for e in every if _entry_title(e) == "Demandes de la session"][-1:]
-        replaced = {}
+        replaced = {}  # entry -> title of the later entry that replaces it (an entry never marks itself or a later one)
+        by_title = {}
         for e in all_entries:
             for bline in e["body"].splitlines()[1:]:
                 if bline.startswith("Remplace: "):
-                    replaced[bline[10:].strip()] = _entry_title(e)
+                    for old in by_title.pop(bline[10:].strip(), []):
+                        replaced[id(old)] = _entry_title(e)
+            by_title.setdefault(_entry_title(e), []).append(e)
         if entries_count < len(all_entries):
             recent = all_entries[-entries_count:]
         else:
@@ -204,12 +208,13 @@ def _build_resume_lines(vault_dir, entries_count):
                     first_line = body_lines[0]
                     if first_line.startswith("## "):
                         first_line = first_line[3:]
-                    by = replaced.get(_entry_title(entry))
+                    by = replaced.get(id(entry))
                     lines.append("### " + first_line + (" (replaced by: " + by + ")" if by else ""))
-                    for bline in body_lines[1:]:
+                    rest = body_lines[1:]
+                    if entry in asked and len("\n".join(rest)) > 1500:
+                        rest = ("\n".join(rest)[:1500] + " [... whole text in log.md]").splitlines()
+                    for bline in rest:
                         stripped = bline.rstrip()
-                        if stripped and entry in asked and len(stripped) > 1500:
-                            stripped = stripped[:1500] + " [... whole text in log.md]"
                         if stripped:
                             lines.append(stripped)
         else:
@@ -233,7 +238,7 @@ def _build_resume_lines(vault_dir, entries_count):
             first = body_lines[0] if body_lines else ""
             if first.startswith("## "):
                 first = first[3:]
-            by = replaced.get(_entry_title(entry))
+            by = replaced.get(id(entry))
             heads.append("- " + first + (" (replaced by: " + by + ")" if by else ""))
         if heads:
             lines.extend(heads[:40])
@@ -275,7 +280,7 @@ def _build_resume_lines(vault_dir, entries_count):
     lines.append(
         "Before answering a question about the project's past, look in the titles above,"
         " then search the log: grep -n -i <word> "
-        + os.path.abspath(vault_dir) + "/log.md. Say you do not know only after that."
+        + shlex.quote(os.path.abspath(vault_dir) + "/log.md") + ". Say you do not know only after that."
     )
 
     return lines, chain_ok

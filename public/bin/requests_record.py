@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import shutil
 
 BIN = os.path.dirname(os.path.abspath(__file__))
@@ -101,8 +102,9 @@ def _requests_of(session, vault):
         if not isinstance(obj, dict):
             continue
         place = owner(obj.get("cwd"))
-        linked = linked or place == home or _writes_to(obj, vault) \
-            or (place is None and bool(obj.get("vault")) and os.path.realpath(obj["vault"]) == home)
+        if place is None and obj.get("vault"):
+            place = os.path.realpath(obj["vault"])  # the folder is gone (deleted worktree): its memory was noted then
+        linked = linked or place == home or _writes_to(obj, vault)
         if obj.get("event") != "prompt" or place not in (home, None):
             continue
         seq, body = obj.get("seq"), obj.get("text")
@@ -194,6 +196,9 @@ def record(project, sessions=None):
         if not fresh:
             continue
         for last_seq, joined in _batches(fresh):
+            # short lines: a grep in log.md shows the sentence, not 60,000 characters; the indent keeps a line of the
+            # user from ever looking like the head or the seal of an entry
+            joined = "\n  ".join(textwrap.wrap(joined, 300, break_long_words=False, break_on_hyphens=False))
             proc = subprocess.run(
                 [sys.executable, "-I", os.path.join(BIN, "journal_add.py"),
                  "--vault", vault, "--title", TITLE,
@@ -331,7 +336,7 @@ def _autotest():
         n = record(proj)
         log5 = read_log(vault)
         entry5 = last_requests_entry(log5)
-        ok5 = (n == 1 and "1. " + "a" * 400 in entry5
+        ok5 = (n == 1 and "a" * 400 in entry5
                and "Jusqu-a: 11" in entry5)
         report(5, ok5, "1 entree, la demande entiere",
                "n=" + str(n) + " whole=" + str("a" * 400 in entry5))

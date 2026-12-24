@@ -167,9 +167,16 @@ def seal(project, session=None):
 
 
 def _kept_in_git(vault, size, sha):
-    """True when a commit of any branch still holds the sealed log: the session only changed branch."""
+    """True when the session only changed branch: the log is the one committed on the current branch (or that one with
+    entries added), and a commit of another branch still holds the sealed log. A log cut on its own branch no longer
+    starts with what HEAD holds: it is reported."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
+        head = subprocess.run(["git", "-C", vault, "show", "HEAD:./log.md"], capture_output=True, env=env, timeout=10)
+        with open(os.path.join(vault, "log.md"), "rb") as handle:
+            now = handle.read()
+        if head.returncode != 0 or not head.stdout or not now.startswith(head.stdout):
+            return False
         found = subprocess.run(["git", "-C", vault, "log", "--all", "-n", "60", "--format=%H", "--", "log.md"],
                                capture_output=True, text=True, env=env, timeout=10)
         for commit in found.stdout.split():

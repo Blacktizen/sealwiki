@@ -1352,10 +1352,10 @@ if run("at"):
     open(log_path, "w", encoding="utf-8").write(text[:cut])
     c, o = sw("check", "--project", p)
     report("at", "(b) log cut before its last sealed entry: check exits 9 and says JOURNAL AMPUTÉ",
-           c == 9 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[:300])
+           c == 9 and "JOURNAL CUT" in o, "code=" + str(c) + " " + o[:300])
     c, o = sw("close", "--check", "--project", p)
     report("at", "(b) close --check fails and says JOURNAL AMPUTÉ",
-           c != 0 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[-300:])
+           c != 0 and "JOURNAL CUT" in o, "code=" + str(c) + " " + o[-300:])
     s = start("sat2", p)
     report("at", "(b) the resume says LOG CUT", "LOG CUT" in s, s[:300])
 
@@ -1368,7 +1368,7 @@ if run("at"):
     open(mpath, "w").write('{"format_version": 1, "log_sha256": "' + "0" * 64 + '", "entries": 99, "raw": {}}')
     c, o = sw("check", "--project", p3)
     report("at", "(c) old manifest without log_bytes, entries 99 > 2: check exits 9",
-           c == 9 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[:300])
+           c == 9 and "JOURNAL CUT" in o, "code=" + str(c) + " " + o[:300])
 
     # (d) the same manifest with entries 1 <= 2: check exits 0
     open(mpath, "w").write('{"format_version": 1, "log_sha256": "' + "0" * 64 + '", "entries": 1, "raw": {}}')
@@ -2745,6 +2745,49 @@ if run("cc"):
     ready("ccd", d, vd)
     tool("ccd", d, "Bash", {"command": "rm " + "vault/todo.md"})
     report("cc", "(pages) deleting todo.md is still asked for", blocked(stop("ccd", d)))
+
+    def told(sid_, p_):
+        out = []
+        for line in start(sid_, p_).splitlines():
+            if line.startswith("{"):
+                out.append((json.loads(line).get("hookSpecificOutput") or {}).get("additionalContext") or "")
+        return "\n".join(out)
+
+    import re
+    u, vu = mkproj("cccut")
+    git(u, "add", "-A")
+    git(u, "commit", "-qm", "base")
+    add(u, vu, "kept")
+    add(u, vu, "lostone")
+    c0, o0 = sw("close", "--seal", "--commit", "--project", u)
+    t = log_of(vu)
+    open(os.path.join(vu, "log.md"), "w", encoding="utf-8").write(t[:t.index("\n## [", t.index("note kept")) + 1])
+    c, o = sw("close", "--check", "--project", u)
+    report("cc", "(cut) a log cut after a sealed and committed close is reported", c0 == 0 and c == 1 and "problem(s)" in o, o0 + o)
+
+    w_, vw = mkproj("ccsame")
+    for port in ("8001", "8002"):
+        subprocess.run(jadd(vw, "Port", "Decision=" + port) + (' --remplace "Port"' if port == "8002" else ""), shell=True, env=ENV, cwd=w_, capture_output=True)
+    add(w_, vw, "later")
+    x = told("ccsm", w_).split("\n")
+    at = lambda p_: x[x.index("Decision: " + p_) - 1]
+    report("cc", "(resume) same title: only the older entry is marked replaced", "replaced by" in at("8001") and "replaced by" not in at("8002"), at("8001") + " | " + at("8002"))
+
+    y, vy = mkproj("ccgone")
+    z, vz = mkproj("ccgone2")
+    start("ccgo", y)
+    prompt("ccgo", y, "DEMANDEDISPARUE")
+    tool("ccgo", z, "Bash", {"command": jadd(vz, "from y", "Decision=y")})
+    shutil.rmtree(y)
+    ended("ccgo", z)
+    report("cc", "(own project) the request of a deleted folder is not copied into another project", "DEMANDEDISPARUE" not in log_of(vz))
+    prompt("cclo", z, "MOTRARE " + "remplissage " * 20000)
+    ended("cclo", z)
+    ctx = told("cclp", z)
+    found = re.search(r"grep -n[^\n]*log\.md'?", ctx)
+    cmd = found.group(0).replace("<word>", "motrare") if found else "false"
+    r = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=ENV, cwd=z)
+    report("cc", "(resume) the search given at start-up finds a word in a huge request and stays short", "MOTRARE" in r.stdout and len(r.stdout) < 3000, cmd + " -> %d" % len(r.stdout))
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
