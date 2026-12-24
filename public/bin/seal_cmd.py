@@ -212,8 +212,10 @@ def commit_memory(project):
     user staged elsewhere stays staged."""
     root, vault = vault_locate.resolve(os.path.abspath(project))
     import personal
-    if not root or not vault or personal.is_personal(vault):
-        return []  # the personal memory never goes into git
+    if not root or not vault:
+        return []
+    if personal.is_personal(vault):
+        return ["Mémoire personnelle : jamais mise dans git"]
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith(("GIT_AUTHOR", "GIT_COMMITTER"))}
 
     def git(*args):
@@ -224,9 +226,9 @@ def commit_memory(project):
         real = os.path.realpath(vault)
         if top.returncode != 0 or os.path.realpath(top.stdout.strip()) != os.path.realpath(root) \
                 or not real.startswith(os.path.realpath(root) + os.sep):
-            return []
+            return ["MÉMOIRE NON COMMITÉE : elle n'est pas dans un dépôt git du projet ; elle est bien enregistrée sur le disque"]
         if git("check-ignore", "-q", "--", real).returncode == 0:
-            return []
+            return ["MÉMOIRE NON COMMITÉE : git l'ignore (.gitignore) ; elle est bien enregistrée sur le disque"]
         done = git("add", "--", real)
         if done.returncode == 0 and git("diff", "--cached", "--quiet", "--", real).returncode == 0:
             return []

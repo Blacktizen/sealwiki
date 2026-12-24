@@ -134,7 +134,8 @@ def owned_requests(session):
             continue
         place = _vault_at(cwd, seen) if isinstance(cwd, str) and os.path.isdir(cwd) else ""
         if not place and obj.get("vault"):
-            place = os.path.realpath(obj["vault"])  # the folder is gone (deleted worktree): its memory was noted then
+            # the folder is gone (deleted worktree, renamed project): its memory was noted then
+            place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
         nowhere = not isinstance(cwd, str) or personal.temporary(cwd)
         turns.append((seq, _clean(body), place, set(), set(), nowhere))
     out = []
@@ -254,6 +255,19 @@ def record(project, sessions=None, vault=None):
                 break  # the rest is taken again at the next recording: nothing is skipped
             written += 1
     return written
+
+
+def follow(old_vaults, vault):
+    """A project was renamed: record in its memory the requests of the sessions that ran under the old name."""
+    import glob
+    for path in glob.glob(os.path.join(session_log.sessions_root(), "*", "*.jsonl")):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        if any(json.dumps(old, ensure_ascii=False) in text for old in old_vaults):
+            record(os.path.dirname(vault), [os.path.splitext(os.path.basename(path))[0]], vault)
 
 
 def file_session(session):

@@ -141,7 +141,7 @@ def entry_landed(command, entry, since):
                     entry_title = header_match.group(2)
 
                     # Check exact title match
-                    if entry_title != title:
+                    if not r1_rules.title_fits(title, entry_title):
                         continue
 
                     # Parse entry time and compare minutes (both naive local time)

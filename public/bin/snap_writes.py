@@ -172,6 +172,39 @@ def _sha(path, limit):
         return ABSENT
 
 
+SKIP = {".git", ".sealwiki", "node_modules", "__pycache__", ".venv", "venv", "Library", ".cache"}
+MOST = 20000  # files: past it, no snapshot
+
+
+def _in_git(root):
+    here = os.path.abspath(root)
+    while True:
+        if os.path.exists(os.path.join(here, ".git")):
+            return True
+        parent = os.path.dirname(here)
+        if parent == here:
+            return False
+        here = parent
+
+
+def _walk(root, limit):
+    """Without git (2026-12-24, 0.5.9): every file with its size and time, so a file made or deleted by a script is
+    seen. None past the delay or MOST files."""
+    out = {}
+    for folder, names, files in os.walk(root):
+        names[:] = [n for n in names if n not in SKIP]
+        if time.monotonic() > limit or len(out) > MOST:
+            return None
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            out[os.path.relpath(path, root)] = "%d:%d" % (info.st_size, info.st_mtime_ns)
+    return out
+
+
 def snapshot(root, limit=None):
     """{relative path: sha256 or ABSENT} for every file the status lists in root, plus the ignored
     files of the root (depth 1) and of config/ (2026-12-08, lot 15).
@@ -187,7 +220,7 @@ def snapshot(root, limit=None):
             capture_output=True, timeout=min(4.0, remaining),
             env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"))
         if proc.returncode != 0:
-            return None
+            return _walk(root, limit) if not _in_git(root) else None
         files = _listed(proc.stdout)
         ignored = _ignored(root, limit)
         if ignored is None:
@@ -638,8 +671,11 @@ def _autotest():
     os.makedirs(novault)
     write("vault/log.md", "# log\n", novault)
     write(".memoire", "vault\n", novault)
-    check("8b a project without git takes no snapshot",
-          take(novault, "c8") is None and finish(novault, "c8") == [], None)
+    framed = take(novault, "c9") is not None
+    write("made.txt", "x", novault)
+    got = finish(novault, "c9")
+    check("8b a project without git is read by its files (0.5.9)",
+          framed and got == [os.path.realpath(os.path.join(novault, "made.txt"))], got)
 
     # 9: finish_framed says whether the two snapshots framed the call (2026-12-08, 0.4.2 lot 4):
     # a framed call that changed nothing is framed with no write; a call never framed is not

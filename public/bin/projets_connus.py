@@ -44,6 +44,73 @@ def _write_registry(entries):
         raise
 
 
+def memory_id(vault):
+    """What stays the same when a project is renamed: the seal of the first entry of its log ("" if unreadable)."""
+    try:
+        with open(os.path.join(vault, "log.md"), "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("<!-- chain "):
+                    return line.split("=")[-1].split(" ")[0].strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return ""
+
+
+def _state(name):
+    """A small JSON object kept in the sealwiki home, {} when absent."""
+    try:
+        with open(os.path.join(_home(), name), "r", encoding="utf-8") as handle:
+            found = json.load(handle)
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _keep_state(name, found):
+    path = os.path.join(_home(), name)
+    draft = path + "." + str(os.getpid())
+    with open(draft, "w", encoding="utf-8") as handle:
+        json.dump(found, handle, ensure_ascii=False)
+    os.replace(draft, path)
+
+
+def _remember_gone(entries):
+    """The projects whose folder disappeared: renamed, perhaps (2026-12-24, 0.5.9)."""
+    try:
+        gone = _state("projets_partis.json")
+        for p in entries:
+            if p.get("id") and p.get("vault"):
+                gone[p["vault"]] = p["id"]
+        _keep_state("projets_partis.json", gone)
+    except OSError:
+        pass
+
+
+def _follow_rename(entry):
+    """The same memory under another folder, while the old folder is gone: what was said there follows it."""
+    gone = _state("projets_partis.json")
+    old = [v for v, i in gone.items() if i and i == entry["id"] and not os.path.isdir(v)]
+    if not old:
+        return
+    moved = _state("projets_renommes.json")
+    for vault in old:
+        gone.pop(vault)
+        moved[vault] = entry["vault"]
+    _keep_state("projets_renommes.json", moved)
+    _keep_state("projets_partis.json", gone)
+    import requests_record
+    requests_record.follow(old, entry["vault"])
+
+
+def moved_to(vault):
+    """Where the memory once at this path lives now (the path itself when it never moved)."""
+    moved, seen = _state("projets_renommes.json"), set()
+    while vault in moved and vault not in seen and not os.path.isdir(vault):
+        seen.add(vault)
+        vault = moved[vault]
+    return vault
+
+
 def known():
     """La liste lue dans le registre, sans les projets dont le dossier n'existe plus ;
     [] si le fichier est absent ou illisible. Un projet retiré est réécrit du registre."""
@@ -58,6 +125,7 @@ def known():
                and isinstance(p.get("root"), str) and isinstance(p.get("name"), str)]
     alive = [p for p in entries if os.path.isdir(p["root"])]
     if len(alive) != len(entries):
+        _remember_gone([p for p in entries if p not in alive])
         try:
             _write_registry(alive)
         except Exception:
@@ -73,8 +141,9 @@ def record(root, vault):
         import personal
         if os.path.realpath(root) == os.path.realpath(os.path.expanduser("~")) or personal.is_personal(root):
             return
-        entry = {"name": os.path.basename(root), "root": root, "vault": vault}
+        entry = {"name": os.path.basename(root), "root": root, "vault": vault, "id": memory_id(vault)}
         entries = known()
+        _follow_rename(entry)
         updated = [entry if p.get("root") == root else p for p in entries]
         if not any(p.get("root") == root for p in updated):
             updated.append(entry)

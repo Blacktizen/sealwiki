@@ -148,9 +148,13 @@ def targets_vault(payload, vault):
 
     if tool_name == "Bash":
         cmd = tool_input.get("command", "")
-        contains_vault = (vault_real in cmd) or ("vault/" in cmd)
-        has_write_op = any(op in cmd for op in (">", "tee ", "sed -i", "mv ", "cp ", "rm ", "journal_add.py"))
-        return contains_vault and has_write_op
+        # 2026-12-24 (0.5.9): the files the command really writes; a text that quotes "vault/" and ">" writes nothing
+        import journal_guard
+        import r1_rules
+        hit = [t for t in journal_guard.write_targets("Bash", {"command": cmd}, cwd) if t != "<unknown>"]
+        hit += r1_rules.log_vaults(cmd, cwd)
+        reals = [os.path.realpath(os.path.join(cwd, t)) for t in hit]
+        return any(t == vault_real or t.startswith(vault_real + os.sep) for t in reals)
 
     return False
 

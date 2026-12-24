@@ -58,7 +58,8 @@ def _ensure_gitignore(project):
 def init(project, name):
     """Mount a vault in project. Return (code, lines)."""
     project = os.path.abspath(project)
-    vault = os.path.join(project, "vault")
+    home = vault_new.place(project)
+    vault = os.path.join(home, "vault")
     if (os.path.isdir(vault) and os.listdir(vault)) or os.path.exists(os.path.join(project, ".memoire")):
         return (3, ["REFUS : vault déjà présent : " + vault])
     env = _git_env()
@@ -67,11 +68,11 @@ def init(project, name):
             return (4, ["ÉCHEC : git init dans " + project])
     today = datetime.date.today().isoformat()
     try:
-        vault_new.create(project, name, today)
+        vault_new.create(home, name, today)
     except FileExistsError:
         return (3, ["REFUS : vault déjà présent : " + vault])
     with open(os.path.join(project, ".memoire"), "w", encoding="utf-8") as handle:
-        handle.write("vault\n")
+        handle.write(os.path.relpath(vault, project) + "\n")
     _ensure_gitignore(project)  # .sealwiki/ (hooks chaines, manques) reste hors de git (lot 5)
     import hooks_chain  # existing git hooks are chained, git errors reported (2026-12-03)
     own = "python3 \"" + os.path.join(BIN, "sealwiki.py") + "\" check --project \"" + project + "\""

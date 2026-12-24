@@ -171,13 +171,15 @@ def create(folder):
     """Crée la mémoire. Le chemin du vault, ou "" si un autre appel vient de la créer."""
     import projets_connus
     import vault_new
-    vault = os.path.join(folder, "vault")
-    os.makedirs(folder, exist_ok=True)
+    home = vault_new.place(folder)
+    vault = os.path.join(home, "vault")
+    os.makedirs(home, exist_ok=True)
     try:
         os.mkdir(vault)  # deux appels en parallèle : un seul crée
     except FileExistsError:
         return ""
-    vault_new.create(folder, os.path.basename(folder), datetime.date.today().isoformat())
+    vault_new.create(home, os.path.basename(folder), datetime.date.today().isoformat())
+    vault_new.point_to(folder, home)
     vault_new.keep_state_out_of_git(folder)
     projets_connus.record(folder, vault)
     return vault

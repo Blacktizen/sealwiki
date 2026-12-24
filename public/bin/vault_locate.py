@@ -4,6 +4,19 @@ import subprocess
 import tempfile
 
 
+def is_memory(vault):
+    """True for a memory folder: it holds a log.md or a SCHEMA.md, or it is empty (being created). Another tool's
+    vault/ (Hashicorp, Ansible) is not ours (2026-12-24, 0.5.9): taking it for ours left the user stuck."""
+    if not os.path.isdir(vault):
+        return False
+    if os.path.isfile(os.path.join(vault, "log.md")) or os.path.isfile(os.path.join(vault, "SCHEMA.md")):
+        return True
+    try:
+        return not os.listdir(vault)
+    except OSError:
+        return True
+
+
 def vault_of(folder):
     if not folder:
         return ""
@@ -28,7 +41,7 @@ def vault_of(folder):
                         break
         except OSError:
             pass
-    if os.path.isdir(os.path.join(folder, "vault")):
+    if is_memory(os.path.join(folder, "vault")):
         return os.path.join(folder, "vault")
     if os.path.isfile(os.path.join(folder, "wiki", "log.md")):
         return os.path.join(folder, "wiki")

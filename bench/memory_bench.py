@@ -2870,6 +2870,108 @@ if run("cd"):
     shutil.rmtree(tmp_)
     report("cd", "(personal) automatic runs in temporary folders do not fill it", "ROBOT" not in text_of(VP))
 
+# ce - 0.5.9: the last known defects of the audit of 2026-12-24: a foreign vault/ folder, a renamed project, a script
+# without git, a state folder that cannot be written, texts taken for writes or decisions, a silent --commit
+if run("ce"):
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def entry_of(p_):
+        found = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import vault_locate; print(vault_locate.resolve(%r)[1])" % (BIN, p_)],
+                               capture_output=True, text=True, env=ENV).stdout.strip()
+        return found, (open(os.path.join(found, "log.md"), encoding="utf-8").read() if found and os.path.isfile(os.path.join(found, "log.md")) else "")
+
+    f_ = os.path.join(HOME, "ce hashicorp")
+    os.makedirs(os.path.join(f_, "vault"))
+    open(os.path.join(f_, "vault", "config.hcl"), "w").write("secret engine\n")
+    start("cef", f_)
+    prompt("cef", f_, "ETRANGER ajoute une page")
+    page = os.path.join(f_, "a.txt")
+    r = tool("cef", f_, "Write", {"file_path": page, "content": "x"})
+    if r == "deny":  # other projects are known: the question; the user answers "a new project"
+        c = tool("cef", f_, "Bash", {"command": "python3 %s --root '%s' --name hashi" % (os.path.join(BIN, "vault_new.py"), f_)})
+        r = tool("cef", f_, "Write", {"file_path": page, "content": "x"})
+    v_, log_ = entry_of(f_)
+    report("ce", "(foreign vault/) the memory is created beside it, nothing is stuck", r == "ok" and log_ != "" and sorted(os.listdir(os.path.join(f_, "vault"))) == ["config.hcl"], str((r, v_)))
+    s_ = stop("cef", f_)
+    if v_ and blocked(s_):
+        tool("cef", f_, "Read", {"file_path": os.path.join(v_, "overview.md")})
+        tool("cef", f_, "Bash", {"command": jadd("'" + v_ + "'", "a.txt", "Decision=a.txt written")})
+        s_ = stop("cef", f_)
+    report("ce", "(foreign vault/) the turn ends once the entry is written", not blocked(s_), s_[:300])
+    ended("cef", f_)
+    report("ce", "(foreign vault/) the request is in its memory", "ETRANGER" in entry_of(f_)[1])
+
+    a, va = mkproj("ceold")
+    ready("cer", a, va)
+    prompt("cer", a, "RENOMMAGE garde cette demande")
+    b = os.path.join(BANC, "cenew")
+    os.rename(a, b)
+    ended("cer", b)
+    start("cer2", b)
+    report("ce", "(renamed project) what was said before is in its memory", "RENOMMAGE" in open(os.path.join(b, "vault", "log.md"), encoding="utf-8").read())
+    c_, vc = mkproj("cecopy")
+    shutil.copytree(c_, c_ + "2")
+    start("cec", c_ + "2")
+    prompt("cec", c_ + "2", "COPIE seulement ici")
+    ended("cec", c_ + "2")
+    report("ce", "(copied project) the original is not taken for renamed", "COPIE" not in open(os.path.join(vc, "log.md"), encoding="utf-8").read())
+
+    n_ = os.path.join(HOME, "cenogit")
+    os.makedirs(n_)
+    subprocess.run([sys.executable, os.path.join(BIN, "vault_new.py"), "--root", n_, "--name", "nogit"], env=ENV, capture_output=True)
+    open(os.path.join(n_, "gen.py"), "w").write("open('made.txt', 'w').write('x')\n")
+    open(os.path.join(n_, "old.tmp"), "w").write("x")
+    ready("cen", n_, os.path.join(n_, "vault"))
+    tool("cen", n_, "Bash", {"command": "python3 gen.py"})
+    s_ = stop("cen", n_)
+    report("ce", "(no git) a file made by a script is asked for", blocked(s_) and "made.txt" in s_, s_[:300])
+    ready("cen2", n_, os.path.join(n_, "vault"))
+    tool("cen2", n_, "Bash", {"command": "find . -name '*.tmp' -delete"})
+    s_ = stop("cen2", n_)
+    report("ce", "(no git) a deleted file is asked for", blocked(s_) and "old.tmp" in s_, s_[:300])
+    ready("cen3", n_, os.path.join(n_, "vault"))
+    tool("cen3", n_, "Bash", {"command": "python3 -c 'print(1)'"})
+    report("ce", "(no git) a script that writes nothing is not", not blocked(stop("cen3", n_)))
+    tool("cen2", n_, "Bash", {"command": jadd(os.path.join(n_, "vault"), "gen", "Decision=made.txt by gen.py, old.tmp deleted")})
+    tool("cen", n_, "Bash", {"command": jadd(os.path.join(n_, "vault"), "gen too", "Decision=made.txt by gen.py")})
+    open(os.path.join(n_, "vault", "overview.md"), "a").write("- gen\n")
+    c, o = sw("close", "--seal", "--commit", "--project", n_)
+    report("ce", "(no git) --commit says that nothing was committed, and why", c == 0 and "NOT COMMITTED" in o and "git" in o, o)
+
+    d, vd = mkproj("cewords")
+    open(os.path.join(vd, "overview.md"), "a").write("- long " + "word " * 1500 + "\n")
+    start("cew", d)
+    prompt("cew", d, "cherche")
+    r = tool("cew", d, "Bash", {"command": "cat > /dev/null <<'X'\nun texte qui cite vault/log.md et a > b\nX"})
+    report("ce", "(false refusal) a text that quotes vault/ and > is not a write to the memory", r == "ok", r)
+    r = tool("cew", d, "Bash", {"command": "echo x >> vault/overview.md"})
+    report("ce", "(real refusal) a real write to the memory still waits for the reading", r == "deny", r)
+    ready("cew2", d, vd)
+    bad = []
+    for k, text in enumerate(("Sans rien modifier, réponds : 14. paquet de certificats 15. fichier à ne jamais modifier",
+                              "15. fichier a ne jamais modifier", "Je prends un café, montre-moi le fichier", "je prends le temps de lire")):
+        prompt("cew2", d, text)
+        if blocked(stop("cew2", d)):
+            bad.append(text)
+    report("ce", "(false decision) ordinary sentences do not block", not bad, str(bad))
+    prompt("cew2", d, "On garde SQLite, ne jamais utiliser Redis")
+    report("ce", "(true decision) still asked for", blocked(stop("cew2", d)))
+    ready("cet", d, vd)
+    tool("cet", d, "Bash", {"command": "H=abc123; git commit --allow-empty -qm 'zebra work'"})
+    tool("cet", d, "Bash", {"command": "H=$(echo abc123); " + jadd(vd, "commit $H zebra work", "Decision=git commit zebra work")})
+    s_ = stop("cet", d)
+    report("ce", "(title with a variable) the entry counts", not blocked(s_), s_[:300])
+
+    ro = os.path.join(BANC, "ro home")
+    os.makedirs(ro)
+    os.chmod(ro, 0o500)
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "doctor", "--hook"], capture_output=True, text=True, cwd=d,
+                       input=json.dumps({"session_id": "cero", "cwd": d, "hook_event_name": "SessionStart", "source": "startup"}),
+                       env=dict(ENV, SEALWIKI_HOME=os.path.join(ro, "state")))
+    os.chmod(ro, 0o700)
+    report("ce", "(state folder read-only) the welcome says nothing can be kept", "cannot be written" in q.stdout, q.stdout[:300] + q.stderr[:200])
+
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

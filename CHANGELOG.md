@@ -5,6 +5,10 @@
 - What you say is kept whole: a request was cut at 300 characters.
 - A personal memory, `~/sealwiki-personal`, for what belongs to no project (health, family, ideas): shown only in the home folder, never committed, never offered as a project. A session opened outside any project files each request where its own turn worked.
 - Each request goes to the memory of its own project; reading another project's memory no longer copies requests into it.
+- A renamed project keeps what was said under its old name. Another tool's `vault/` folder is left alone: the memory goes to `project-memory/`.
+- Without git, files made or deleted by a script are seen too; `--commit` says when nothing was committed, and why.
+- Fewer false alarms: a text that quotes `vault/` and `>`, “a file never to change”, “I take a coffee”; an entry whose title holds a shell variable counts.
+- The welcome no longer says “on” when the state folder cannot be written.
 - `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.

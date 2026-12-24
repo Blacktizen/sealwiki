@@ -362,6 +362,15 @@ def entry_named(entry, command):
     return text
 
 
+def title_fits(asked, written):
+    """True when a title of log.md is the one the command gave; "$H" and "$(...)" stand for whatever the shell put
+    there (2026-12-24, 0.5.9: an entry titled "commit $H" was never found again)."""
+    if asked == written:
+        return True
+    parts = re.split(r"\$\([^)]*\)|`[^`]*`|\$\{[^}]*\}|\$\w+", asked)
+    return len(parts) > 1 and any(p.strip() for p in parts) and bool(re.fullmatch(".*".join(re.escape(p) for p in parts), written))
+
+
 def written_text(entry, command):
     """What log.md really holds for a journal call whose text the shell expanded, "" when not found.
 
@@ -378,7 +387,7 @@ def written_text(entry, command):
                 sealed = chain_rules.entries(handle.read())
             for item in sealed:
                 head = re.match(r"## \[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.*)\n", item["body"])
-                if head and item["hash"] and head.group(2) == title:
+                if head and item["hash"] and title_fits(title, head.group(2)):
                     late = datetime.datetime.fromisoformat(head.group(1)) - start
                     if datetime.timedelta(0) <= late <= datetime.timedelta(minutes=10):
                         found.append(item["body"])
@@ -1207,6 +1216,7 @@ QUOTE_SPANS = re.compile(chr(171) + "[^" + chr(187) + "]*" + chr(187) + "|\"[^\"
                          + "|" + chr(8220) + "[^" + chr(8221) + "]*" + chr(8221))
 SENTENCE_BREAKS = ".!?"
 # a long prompt is read at its two ends, never in the middle (2026-12-08, lot 18)
+NOT_SAID = re.compile(r"(?:^|\s)[a\u00e0] \|ne (?:jamais|plus)|\|(?:je prends|on prend) (?:un |une |le temps|note|mon |ma |mes |la peine)", re.I)
 LONG_PROMPT_WINDOW = 1500
 LONG_PROMPT_HEAD = 300  # 0.4.4 read the first 300 characters of pasted text: kept
 
@@ -1300,6 +1310,8 @@ def said_decision(text):
         # se recouvrent, le texte est lu entier.
         body = body[:LONG_PROMPT_HEAD] + ". " + body[-LONG_PROMPT_WINDOW:]
     for match in DECISION_RE.finditer(body):
+        if NOT_SAID.search(body[max(0, match.start() - 3):match.start()] + "|" + body[match.start():match.end() + 12]):
+            continue  # "a file never to change" describes, "I take a coffee" decides nothing (2026-12-24, 0.5.9)
         lo, hi = _sentence_bounds(body, match.start())
         sentence = body[lo:hi].strip()
         lowered = sentence.lower()

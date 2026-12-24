@@ -422,6 +422,14 @@ def _a_reparer(noms):
     return "⚠️ à réparer : " + ", ".join(noms) + " — tapez /sealwiki:doctor"
 
 
+def _can_keep():
+    try:
+        os.makedirs(_home(), exist_ok=True)
+    except OSError:
+        return False
+    return os.access(_home(), os.W_OK)
+
+
 def _personal_context(session):
     """2026-12-24 (0.5.9): in the home folder, the memory of what belongs to no project."""
     try:
@@ -500,6 +508,8 @@ def _doctor_hook():
                        "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, "
                        "la suite) et todo.md, en un seul geste (inutile de relire une page déjà montrée plus haut, ni d'écrire une entrée pour ces deux pages), puis UNE commande, qui contrôle, scelle et commite la mémoire : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py"))
                        + " close --seal --commit --project " + shlex.quote(root) + ". Si elle nomme un manque, écris l'entrée demandée et relance-la.")
+        if not _can_keep():  # 2026-12-24 (0.5.9): "on" while nothing could be kept was a lie
+            bandeau[0] = "🔴 sealwiki ne peut rien enregistrer : le dossier " + _home() + " n'est pas inscriptible"
         out = {}
         if accueil:
             out["systemMessage"] = "\n".join(bandeau)

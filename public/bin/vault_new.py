@@ -64,6 +64,22 @@ def create(root, name, today):
     return sorted(files.keys())
 
 
+def place(root):
+    """The folder that will hold vault/: root, or root/project-memory when root/vault belongs to another tool."""
+    import vault_locate
+    vault = os.path.join(root, "vault")
+    if os.path.isdir(vault) and os.listdir(vault) and not vault_locate.is_memory(vault):
+        return os.path.join(root, "project-memory")
+    return root
+
+
+def point_to(root, home):
+    """Tell sealwiki where the memory is when it is not root/vault."""
+    if home != root:
+        with open(os.path.join(root, ".memoire"), "w", encoding="utf-8") as handle:
+            handle.write(os.path.relpath(os.path.join(home, "vault"), root) + "\n")
+
+
 def next_step(vault):
     """La commande exacte de la première note : sans elle l'assistant devait la chercher."""
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py")
@@ -261,9 +277,12 @@ def main():
     if today is None:
         today = datetime.date.today().isoformat()
 
-    vault = os.path.join(root, "vault")
+    root = os.path.abspath(root)
+    home = place(root)
+    vault = os.path.join(home, "vault")
     try:
-        create(root, name, today)
+        create(home, name, today)
+        point_to(root, home)
         # 2026-12-17 : l'état local de sealwiki reste hors de git, sans toucher au .gitignore de
         # l'utilisateur (sinon le commit de la mémoire n'est plus un commit du vault seul).
         keep_state_out_of_git(root)
