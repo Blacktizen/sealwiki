@@ -1,0 +1,129 @@
+"""Self-tests of public/bin/chain_rules.py: python3 tests/run.py chain_rules"""
+import subprocess
+
+
+def _autotest():
+    """Run the seven proofs; print one PASS/FAIL line per proof; return True if all pass."""
+    PRE = "---\ntitle: Log\n---\n# Log\n\n"
+    E1 = render(GENESIS, "2026-09-26 10:00", "setup", [("Decision", "vault created")])
+    E2 = render(entry_hash(GENESIS, E1.split("<!--")[0]), "2026-09-26 11:00", "second", [("Decision", "b")])
+    LOG = PRE + E1 + "\n" + E2
+    H2 = entries(LOG)[1]["hash"] if len(entries(LOG)) == 2 else ""
+    E3 = render(H2, "2026-09-26 12:00", "third", [("Why", "c")])
+
+    all_pass = True
+
+    # Proof 1
+    r1 = (
+        E1.startswith("## [2026-09-26 10:00] setup\nDecision: vault created\n<!-- chain prev=" + GENESIS + " hash=")
+        and E1.endswith(" -->\n")
+        and verify(LOG) == (True, 2, None, "")
+        and verify(PRE) == (True, 0, None, "")
+        and last_hash(PRE) == GENESIS
+    )
+    a1 = (
+        E1.startswith("## [2026-09-26 10:00] setup\nDecision: vault created\n<!-- chain prev=" + GENESIS + " hash="),
+        E1.endswith(" -->\n"),
+        verify(LOG),
+        verify(PRE),
+        last_hash(PRE),
+    )
+    if r1:
+        print("PASS 1 expected=True actual=True")
+    else:
+        all_pass = False
+        print("FAIL 1 expected=True actual=" + repr(a1))
+
+    # Proof 2
+    r2 = (
+        verify(LOG + "\n" + E3) == (True, 3, None, "")
+        and last_hash(LOG + "\n" + E3) == entries(LOG + "\n" + E3)[2]["hash"]
+    )
+    a2 = (verify(LOG + "\n" + E3), last_hash(LOG + "\n" + E3), entries(LOG + "\n" + E3)[2]["hash"])
+    if r2:
+        print("PASS 2 expected=True actual=True")
+    else:
+        all_pass = False
+        print("FAIL 2 expected=True actual=" + repr(a2))
+
+    # Proof 3
+    r3 = (
+        verify(LOG.replace("Decision: b", "Decision: B")) == (False, 2, 1, "entry 1 was rewritten")
+        and verify(PRE + E2) == (False, 1, 0, "entry 0 does not follow the previous one")
+    )
+    a3 = (verify(LOG.replace("Decision: b", "Decision: B")), verify(PRE + E2))
+    if r3:
+        print("PASS 3 expected=True actual=True")
+    else:
+        all_pass = False
+        print("FAIL 3 expected=True actual=" + repr(a3))
+
+    # Proof 4
+    r4 = (
+        verify(LOG + "\n## [2026-09-26 13:00] unsealed\nDecision: x\n") == (False, 3, 2, "entry 2 has no seal")
+        and last_hash(LOG + "\n## [2026-09-26 13:00] unsealed\n") is None
+        and verify(PRE + E1 + "\n" + E3) == (False, 2, 1, "entry 1 does not follow the previous one")
+    )
+    a4 = (
+        verify(LOG + "\n## [2026-09-26 13:00] unsealed\nDecision: x\n"),
+        last_hash(LOG + "\n## [2026-09-26 13:00] unsealed\n"),
+        verify(PRE + E1 + "\n" + E3),
+    )
+    if r4:
+        print("PASS 4 expected=True actual=True")
+    else:
+        all_pass = False
+        print("FAIL 4 expected=True actual=" + repr(a4))
+
+    # Proof 5
+    proc = subprocess.run(
+        [sys.executable, os.path.abspath(__file__), "--notice"],
+        capture_output=True,
+        text=True,
+    )
+    proc2 = subprocess.run(
+        [sys.executable, os.path.abspath(__file__)],
+        capture_output=True,
+        text=True,
+    )
+    r5 = (
+        proc.returncode == 0
+        and proc.stdout.startswith("NAME      chain_rules.py")
+        and proc2.returncode == 2
+        and proc2.stdout == USAGE
+    )
+    a5 = (proc.returncode, proc.stdout[:40], proc2.returncode, proc2.stdout)
+    if r5:
+        print("PASS 5 expected=True actual=True")
+    else:
+        all_pass = False
+        print("FAIL 5 expected=True actual=" + repr(a5))
+
+    # Proof 6
+    OLDH = "# Log\n\n## [2025-01-01 10:00] ancien\nDecision: a\n"
+    sfx, serr = history_seal.seal_text(OLDH)
+    t = OLDH + sfx
+    lh = last_hash(t)
+    t2 = t + render(lh, "2026-12-03 10:00", "suite", [("Decision", "b")])
+    r6 = verify(t2)[0] is True and lh != GENESIS
+    a6 = (verify(t2)[0], lh != GENESIS)
+    if r6:
+        print("PASS 6 expected=True actual=True")
+    else:
+        all_pass = False
+        print("FAIL 6 expected=True actual=" + repr(a6))
+
+    # Proof 7
+    t3 = t2.replace("Decision: a", "Decision: X")
+    r7 = verify(t3)[0] is False
+    a7 = (verify(t3)[0],)
+    if r7:
+        print("PASS 7 expected=True actual=True")
+    else:
+        all_pass = False
+        print("FAIL 7 expected=True actual=" + repr(a7))
+
+    return all_pass
+
+
+ENTRY = _autotest

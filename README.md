@@ -174,7 +174,7 @@ Every push runs on Linux and macOS × Python 3.10 and 3.12 ([CI](https://github.
 
 | Bench | What it proves | Run it |
 |---|---|---|
-| Self-tests | every module checks itself (`--autotest`) | `python3 public/bin/<module>.py --autotest` |
+| [Self-tests](tests/auto) | every module, on its own | `python3 tests/run.py` |
 | [Hook bench](bench/hooks_bench.py) | the plugin's **real** hooks, fed realistic Claude Code events: gestures blocked, entries accepted, crashes, catch-up | `python3 bench/hooks_bench.py` |
 | [Memory bench](bench/memory_bench.py) | every way a change or a decision could be forgotten — crash mid-write, vague entries, hidden commands, scripts, MCP tools, parallel sessions, decisions said in chat — is caught | `python3 bench/memory_bench.py` |
 | [Journal bench](bench/journal_bench.py) | 10,000 entries checked in well under a second; 6 kinds of tampering (edit, delete, insert, swap, unseal, last entry) refused by **two independent verifiers** | `python3 bench/journal_bench.py` |

@@ -18,11 +18,11 @@ sealwiki = "sealwiki:main"
 package-dir = { "" = "public/bin" }
 # Flat modules that import each other; new modules (init_cmd, ...) are added here.
 py-modules = [
-  "block_log", "block_rules", "chain_rules", "close_check", "close_cmd",
+  "block_log", "block_rules", "chain_rules", "close_check",
   "cloture_preuve", "commit_claims", "exit_log",
   "history_seal", "i18n", "journal_add", "journal_guard",
-  "page_rules", "quote_mask", "r1_guard", "r1_rules",
-  "reading_gate", "resume_cmd", "safe_vars", "sealwiki", "session_chain",
+  "page_rules", "quote_mask", "refus_chaine", "r1_guard", "r1_rules",
+  "resume_cmd", "safe_vars", "sealwiki", "session_chain",
   "session_event", "session_log", "session_resume", "shell_quotes",
   "shell_split", "shell_vars", "snap_writes", "subject_rules",
   "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd", "attach_cmd", "note_keep",

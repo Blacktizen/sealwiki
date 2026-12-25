@@ -1,0 +1,55 @@
+"""Self-tests of public/bin/quote_mask.py: python3 tests/run.py quote_mask"""
+import subprocess
+
+
+def _autotest():
+    """Run the five built-in test cases and report results."""
+    F1 = 'echo "a $(b \')\' c) d" x'
+    M1 = 'echo "' + ' ' * 14 + '" x'
+    F2 = 'echo "$(grep -c \'"x\' f)" ; ls'
+    M2 = 'echo "' + ' ' * 17 + '" ; ls'
+    F3 = 'echo "$(tee a.py'
+    M3 = 'echo "' + ' ' * 10
+    F4 = 'echo \'a"b\' "c\\"d"'
+    M4 = 'echo \'   \' "    "'
+    F5 = 'echo "${X:-"a b"}" ; ls'
+    M5 = 'echo "' + ' ' * 11 + '" ; ls'
+
+    cases = [
+        (F1, M1, "CLOSED", 0),
+        (F2, M2, "CLOSED", 0),
+        (F3, M3, "OPEN", 1),
+        (F4, M4, "CLOSED", 0),
+        (F5, M5, "CLOSED", 0),
+    ]
+
+    all_pass = True
+    for idx, (fixture, expected_mask, expected_status, expected_code) in enumerate(cases, 1):
+        expected_line1 = "|" + expected_mask + "|"
+        proc = subprocess.run(
+            [sys.executable, __file__, "--scan", fixture],
+            capture_output=True,
+            text=True,
+        )
+        lines = proc.stdout.splitlines()
+        got_line1 = lines[0] if len(lines) > 0 else ""
+        got_line2 = lines[1] if len(lines) > 1 else ""
+        got_code = proc.returncode
+
+        ok = (got_line1 == expected_line1 and got_line2 == expected_status and got_code == expected_code)
+        if ok:
+            print("PASS test {}: expected [{}] [{}] [{}], got [{}] [{}] [{}]".format(
+                idx, expected_line1, expected_status, expected_code,
+                got_line1, got_line2, got_code
+            ))
+        else:
+            print("FAIL test {}: expected [{}] [{}] [{}], got [{}] [{}] [{}]".format(
+                idx, expected_line1, expected_status, expected_code,
+                got_line1, got_line2, got_code
+            ))
+            all_pass = False
+
+    return 0 if all_pass else 1
+
+
+ENTRY = _autotest
