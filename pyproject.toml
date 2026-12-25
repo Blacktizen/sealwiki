@@ -20,7 +20,7 @@ package-dir = { "" = "public/bin" }
 py-modules = [
   "chain_rules", "close_check",
   "cloture_preuve", "commit_claims", "exit_log",
-  "history_seal", "i18n", "journal_add", "journal_guard",
+  "history_seal", "hook", "i18n", "journal_add", "journal_guard",
   "page_rules", "quote_mask", "refus_chaine", "r1_guard", "r1_rules",
   "resume_cmd", "safe_vars", "sealwiki", "session_chain",
   "session_event", "session_log", "session_resume", "shell_quotes",

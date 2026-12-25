@@ -160,7 +160,7 @@ def _claude_installed(directory):
     for path in (os.path.join(cfg, "settings.json"),
                  os.path.join(directory, ".claude", "settings.json"),
                  os.path.join(directory, ".claude", "settings.local.json")):
-        if any("r1_guard.py" in c for c in _stop_commands(_read_json(path))):
+        if any("r1_guard" in c for c in _stop_commands(_read_json(path))):
             return True
     return False
 
@@ -188,7 +188,7 @@ def _check_r1(directory):
         hooks = _load_hooks()
     except (OSError, ValueError, KeyError, TypeError):
         hooks = None
-    if hooks is None or not isinstance(hooks, dict) or not any("r1_guard.py" in c for c in _commands(hooks, "Stop")):
+    if hooks is None or not isinstance(hooks, dict) or not any("r1_guard" in c for c in _commands(hooks, "Stop")):
         return ("ROUGE", "R1", "la garde du Stop n'est pas branchée",
                 "rebrancher r1_guard.py sur Stop dans " + HOOKS_JSON)
     guard = os.path.join(BIN, "r1_guard.py")

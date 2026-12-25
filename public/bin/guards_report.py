@@ -18,12 +18,12 @@ from __future__ import annotations
 from typing import Any
 
 _GUARDS: list[tuple[str, str, str, str]] = [
-    ("write_guard", "PreToolUse", "write_guard.py", "protège réglages, journaux et code du plugin"),
-    ("verrou pre", "PreToolUse", 'verrou.py" pre', "relecture de l'overview et manques ouverts"),
-    ("journal des appels", "PostToolUse", "session_log.py", "trace chaque appel terminé"),
-    ("PostToolUseFailure", "PostToolUseFailure", "session_log.py", "trace les appels en échec"),
-    ("r1_guard", "Stop", "r1_guard.py", "bloque la fin du tour sans entrée de journal"),
-    ("verrou stop", "Stop", 'verrou.py" stop', "rattrapage non soldé"),
+    ("write_guard", "PreToolUse", "write_guard", "protège réglages, journaux et code du plugin"),
+    ("verrou pre", "PreToolUse", "verrou:pre", "relecture de l'overview et manques ouverts"),
+    ("journal des appels", "PostToolUse", "session_log", "trace chaque appel terminé"),
+    ("PostToolUseFailure", "PostToolUseFailure", "session_log", "trace les appels en échec"),
+    ("r1_guard", "Stop", "r1_guard", "bloque la fin du tour sans entrée de journal"),
+    ("verrou stop", "Stop", "verrou:stop", "rattrapage non soldé"),
 ]
 
 

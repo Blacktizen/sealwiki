@@ -260,7 +260,7 @@ _NOTICE = (
 _USAGE = "usage: session_log.py [--check SESSION] | --notice   (no argument: hook mode, reads the hook payload on stdin)"
 
 
-def _main():
+def main():
     args = sys.argv[1:]
     if len(args) == 0:
         text = sys.stdin.read()
@@ -295,4 +295,4 @@ def _main():
 
 if __name__ == "__main__":
     import exit_log
-    exit_log.run(_main, "session_log", sys.argv[1:])
+    exit_log.run(main, "session_log", sys.argv[1:])
