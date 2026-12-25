@@ -13,15 +13,6 @@ if BIN not in sys.path:
 
 import chain_rules
 
-NOTICE = (
-    "NAME      note_keep.py - keeps a copy of each journal entry in the sealwiki home, and puts back the ones the log lost.\n"
-    "READS     $SEALWIKI_HOME/notes/<memory>.jsonl, <vault>/log.md, the log.md of the other git branches and of the stash.\n"
-    "WRITES    the copy (one line per entry: its text, the real instant it was written), and the missing entries at the end of log.md.\n"
-    "PITFALLS  2026-12-24 \"git reset --hard\", \"git restore .\" or a revert dropped the notes not committed yet, and nobody said so.\n"
-    "          An entry that another branch, a tag or a stash still holds is not lost: it is left where it is. One written on\n"
-    "          a branch deleted since went with it.\n"
-    "          Nothing is put back during a merge or a rebase, nor on a detached HEAD.\n"
-)
 KEPT = 3000  # lines; beyond, the oldest third goes: they are in the log, and in git
 
 
@@ -290,7 +281,3 @@ def restore(vault):
         return put_back(vault, os.path.join(vault, "log.md"))
     finally:
         lock.close()
-
-
-if __name__ == "__main__":
-    print(NOTICE)

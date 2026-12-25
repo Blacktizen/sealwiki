@@ -1,4 +1,5 @@
 """Self-tests of public/bin/history_seal.py: python3 tests/run.py history_seal"""
+import sys
 import os
 import subprocess
 import tempfile
@@ -138,4 +139,21 @@ def autotest():
     return 0 if all_pass else 1
 
 
-ENTRY = autotest
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--autotest":
+        sys.exit(autotest())
+    elif len(sys.argv) >= 3 and sys.argv[1] == "seal":
+        path = sys.argv[2]
+        code, msg = seal_file(path)
+        if code == 0:
+            print(msg)
+        else:
+            print(msg, file=sys.stderr)
+        sys.exit(code)
+    else:
+        print("usage: history_seal.py seal <log.md> | --autotest", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

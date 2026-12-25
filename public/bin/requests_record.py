@@ -45,12 +45,12 @@ NOISE_PREFIXES = (
 
 HEAD = re.compile(r"^## \[\d{4}-\d\d-\d\d \d\d:\d\d\] (.*)$")
 
-USAGE_MSG = "usage: requests_record.py --notice | --autotest | --hook"
+USAGE_MSG = "usage: requests_record.py --notice | --hook"
 NOTICE = (
     "NAME      requests_record.py - record(project, sessions) appends one \"Demandes de la session\" entry per session that holds user requests newer than the last requests entry for that session; called by close --seal before the manifest is computed (all sessions of the project since the last sealed close); called as --hook by the SessionEnd hook, for the session that just ended; called by verrou.py start, for the project's dead sessions only (a living session is never touched).\n"
     "READS     --project vault, vault/log.md, the session journals under the sessions root (prompt events only); --hook reads the hook JSON on stdin (session_id, cwd).\n"
     "WRITES    one entry per concerned session through journal_add.py, with fields Demandes-de (full session id), Jusqu-a (seq of the last prompt event kept) and Demandes (texts, numbered, separated by a middle dot). Such an entry never settles a gesture or a decision.\n"
-    "EXAMPLE   python3 requests_record.py --autotest\n"
+    "EXAMPLE   python3 requests_record.py --hook\n"
     "PITFALLS  2026-12-09 (0.4.8 lot 27) the field is never named Session or Renvoi : those two fields settle every gap of a session (close_check.py), and a requests entry must settle nothing.\n"
     "          2026-12-11 (0.5.1 lot 52) --hook always exits 0 and prints nothing on stdout: a failing hook must never block the end of a session; errors go to stderr.\n"
 )

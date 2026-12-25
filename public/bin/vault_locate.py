@@ -1,5 +1,4 @@
 import os
-import sys
 
 
 def is_memory(vault):
@@ -107,13 +106,3 @@ def resolve(folder):
         if parent == current:
             return ("", "")
         current = parent
-
-
-if __name__ == "__main__":
-    args = sys.argv[1:]
-    if len(args) == 1:
-        print(repr(resolve(args[0])))
-        sys.exit(0)
-    else:
-        print("usage: vault_locate.py DIR | --autotest", file=sys.stderr)
-        sys.exit(2)

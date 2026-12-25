@@ -1,4 +1,5 @@
 """Self-tests of public/bin/dead_links.py: python3 tests/run.py dead_links"""
+import sys
 import tempfile
 import subprocess
 
@@ -70,4 +71,37 @@ def _run_autotest():
     sys.exit(0 if all_pass else 1)
 
 
-ENTRY = _run_autotest
+def _notice():
+    print("NAME: dead_links.py")
+    print("READS: fichiers .md sous le vault passe")
+    print("WRITES: rien")
+    print("EXAMPLE: python dead_links.py --vault ./mon_vault")
+    print("PITFALLS: 2026-12-04 un lien vers une page absente passait la cloture sans un mot ; il est desormais averti, sans bloquer.")
+
+
+def _usage():
+    print("Usage: python dead_links.py --autotest | --vault <dossier> | --notice")
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        _usage()
+        sys.exit(2)
+    if args[0] == "--autotest":
+        _run_autotest()
+    elif args[0] == "--vault":
+        vault_path = args[1] if len(args) > 1 else None
+        for line in warnings(vault_path):
+            print(line)
+        sys.exit(0)
+    elif args[0] == "--notice":
+        _notice()
+        sys.exit(0)
+    else:
+        _usage()
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

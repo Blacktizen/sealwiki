@@ -36,7 +36,6 @@ PWD_USE = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
 CD_ARG = re.compile(r"(?:^|[;&|\n(]\s*|\b(?:do|then)\s+)\(?\s*cd\s+(\"[^\"]*\"|'[^']*'|(?:\\.|[^\s\\;&|)])+)")
 GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
 
-APPENDED = re.compile(r"APPENDED entry \d+ to ([^\s\\\"]+)")
 
 TITLE_ARG = re.compile(r"--(?:title|titre)(?:(?:\s|\\\n)+|=)")
 
@@ -1976,39 +1975,3 @@ def trace_only(files):
         if normalized.endswith(".bak"):
             return False
     return True
-
-
-NOTICE = (
-    "NAME      r1_rules.py - finds, in a session log, the state-changing shell commands that ran without a vault log entry after them.\n"
-    "READS     nothing: pure module; the caller passes the log events and the commands, with shell_quotes.py beside it.\n"
-    "WRITES    nothing: missing_log() returns the commands still waiting for a log entry; trace_only() says whether a commit only carries the vault log.\n"
-    "EXAMPLE   python3 r1_rules.py --notice\n"
-    "PITFALLS  2026-09-06 55 minutes and 5 commits went by without one log entry.\n"
-    "          2026-09-19 a grep that named the log tool disarmed the guard: only a real call counts, never a mention.\n"
-    "          2026-12-04 a write to a target built from a variable showed only \"<cible inconnue>\": the message now names the folder the entry must cite.\n"
-    "          2026-12-04 --vault $PWD/vault stayed text and settled nothing: $PWD now equals the folder the command runs in (the hook cwd, moved by the cd that precede it).\n"
-    "          2026-12-08 a commit hidden in sh -c, bash -c, eval or an echo piped to sh was invisible, an MCP tool that writes was never a gesture, and a journal call sitting in a longer command settled everything around it: wrapped_payloads() reads the wrapped text, mcp_gesture() names the MCP write, and an entry settles only its own text (entry_text).\n"
-    "          2026-12-08 a decision said in the conversation (\"we decided\", \"on garde\") waited for no entry at all: said_decision() reads the prompt events, and the first accepted entry after it settles it.\n"
-    "          2026-12-08 lot 8: a commit sitting after 120 characters of preparation was named by the head of the command (\"echo step00...\"), so no entry naming it could settle it, in the pending list and in manques.jsonl alike: gesture_text() starts the text at the gesture itself, or at the wrapped payload that carries it.\n"
-    "          2026-12-08 lot 2: any accepted entry settled a said decision whatever it said, a conditional (\"si on garde...\") and a marker quoted in a report blocked the turn, and \"Je choisis PostgreSQL\" went unseen: said_decision() reads the whole sentence (no letter lost), ignores si/if sentences, requests (\"je veux que tu\"), quoted spans and pasted text over 1500 characters; an entry settles a said decision only by naming one of its distinctive words.\n"
-    "          2026-12-08 lot 4: an MCP action that acts under another verb (execute_sql, send_message) passed without an entry, and a Bash call that only read was held a write to an unknown target: MCP_WRITE_WORDS names those verbs, MCP_READ_PREFIXES keeps a read-only action out, and an unknown target framed by two snapshots that saw no change is not a write.\n"
-    "          2026-12-08 lot 11: bash ci.sh committing or tagging held no gesture at all - the command text holds no git word and the commit empties git status without changing a byte: snapshot_refs() reads what the two snapshots saw HEAD and the refs do (snap_refs on the tool_after line) and missing_log injects it only when the command text names no git gesture, so a text gesture is never doubled.\n"
-    "          2026-12-08 lot 12: a call whose two instantanes never ran (delay over, project too big, snapshot file gone or unreadable) looked like \"nothing changed\": opaque_call() notes such a command by its own name. reads_only() keeps the commands the existing rules read as read-only (ls, cat, grep, git status, ...) a silence, and a folder without git - which has no instantane to miss - stays untouched.\n"
-    "          2026-12-08 lot 14: \"faisons-le\", \"c'est parti\", \"allons-y\", \"on valide\" went unseen as decisions, a decision cited between backticks or typographic quotes blocked the turn, and a decision said after 1500 characters of prompt was cut away with the rest of the text: DECISION_MARKERS names those phrasings, QUOTE_SPANS covers backticks and typographic quotes, a long prompt is read whole, and REPORTED_SPEECH skips a sentence reporting what someone else wrote.\n"
-    "          2026-12-08 lot 17: every command of a session recorded before the snapshot framing (no instantane was ever attempted there) was claimed opaque - a real close went from 3 problems to 202: opaque_call() now claims a command only when the line carries the snap_tried marker session_log writes when a snapshot is attempted; without the marker the command stays what the old rules saw.\n"
-    "          2026-12-08 lot 18: a sentence sitting in the middle of a 26 000-character pasted report was taken for a decision, and the same git merge --ff-only fix/0.4.0 run twice was settled by no entry naming it (its word was shared with another pending gesture): said_decision() reads a long prompt at its two ends (1500 characters each), never in the middle, and an entry naming a repeated gesture in full - every distinctive word and the verb - settles every copy of it (entry_scope, lot 18).\n"
-)
-
-
-def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "--notice":
-        sys.stdout.write(NOTICE)
-        sys.exit(0)
-    else:
-        sys.stdout.write("usage: r1_rules.py --notice | --autotest\n")
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    import exit_log
-    exit_log.run(main, "r1_rules", sys.argv[1:])

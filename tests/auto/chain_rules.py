@@ -2,6 +2,19 @@
 import subprocess
 
 
+NOTICE = (
+    "NAME      chain_rules.py - seals each entry of a vault's append-only log with the sha256 of the previous one, and verifies the chain.\n"
+    "READS     nothing: pure module; the caller passes the log text.\n"
+    "WRITES    nothing: render() returns the sealed entry to append; verify() returns (ok, entries, first bad index, reason).\n"
+    "EXAMPLE   python3 chain_rules.py --notice\n"
+    "PITFALLS  2026-09-06 a log that nothing checked was rewritten in bulk at the end of a session.\n"
+    "          A rewritten, removed or inserted entry now breaks the chain, and the closing check says which one.\n"
+)
+
+
+USAGE = "usage: chain_rules.py --notice | --autotest\n"
+
+
 def _autotest():
     """Run the seven proofs; print one PASS/FAIL line per proof; return True if all pass."""
     PRE = "---\ntitle: Log\n---\n# Log\n\n"
@@ -126,4 +139,17 @@ def _autotest():
     return all_pass
 
 
-ENTRY = _autotest
+def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "--notice":
+        sys.stdout.write(NOTICE)
+        sys.exit(0)
+    elif len(sys.argv) == 2 and sys.argv[1] == "--autotest":
+        sys.exit(0 if _autotest() else 1)
+    else:
+        sys.stdout.write(USAGE)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    import exit_log
+    exit_log.run(main, "chain_rules", sys.argv[1:])

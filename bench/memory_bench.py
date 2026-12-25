@@ -1669,6 +1669,16 @@ if run("bc"):
         s3 = start("sbc4", p2)
         report("bc", "(b) a gesture without entry keeps its RATTRAPAGE, naming b.txt",
                "RATTRAPAGE" in s3.upper() and "b.txt" in s3, s3[:300])
+        # (c) 0.6.0: noting it is enough, no second command to run
+        x = stop("sbc4", p2)
+        report("bc", "(c) the session told to catch up is held, b.txt named", blocked(x) and "b.txt" in x, x[:300])
+        tool("sbc4", p2, "Bash", {"command": jadd(v2, "b.txt repris", "Decision=b.txt ecrit la veille")})
+        x = stop("sbc4", p2)
+        report("bc", "(c) one entry naming it sets the session free", not blocked(x), x[:300])
+        fire("SessionEnd", {"session_id": "sbc4", "cwd": p2, "hook_event_name": "SessionEnd",
+                            "reason": "exit", "transcript_path": ""}, p2)
+        s5 = start("sbc5", p2)
+        report("bc", "(c) and the next session is not told again", "RATTRAPAGE" not in s5.upper(), s5[:300])
     finally:
         if old_lang is None:
             ENV.pop("SEALWIKI_LANG", None)

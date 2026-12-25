@@ -93,8 +93,3 @@ def terminal_writes(command: str, cwd: str, depth: int = 3) -> list[str]:
 
     except Exception:
         return []
-
-
-if __name__ == "__main__":
-    print("usage: shell_writes.py --autotest")
-    sys.exit(2)

@@ -7,19 +7,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import chain_rules
 
-BIN = os.path.dirname(os.path.abspath(__file__))
-
-NOTICE = (
-    "NAME      subject_rules.py - reads the log.md text and says which subjects are still active: an entry is active when it has a Sujet field and no later entry Remplaces its title.\n"
-    "READS     nothing: pure module; the caller passes the log text.\n"
-    "WRITES    nothing; titles(text) lists entry titles, fields(body) the entry fields, active_by_subject(text) sujet to active titles, duplicates(text) the (sujet, count) pairs with more than one active entry.\n"
-    "EXAMPLE   python3 subject_rules.py --notice\n"
-    "PITFALLS  2026-12-03 two live entries for one subject left the reader unsure which decision stands; the check now goes red on that.\n"
-    "          A subject is only replaced by an entry whose Remplace names the active title, never by a similar title.\n"
-)
-
-USAGE = "usage: subject_rules.py --notice | --autotest\n"
-
 
 def _title_of(body):
     """Return the title of an entry body whose first line is '## [YYYY-MM-DD HH:MM] title'."""
@@ -61,15 +48,3 @@ def active_by_subject(texte):
 def duplicates(texte):
     """Return the sorted list of (sujet, count) for subjects with more than one active entry."""
     return sorted((sujet, len(titles_)) for sujet, titles_ in active_by_subject(texte).items() if len(titles_) > 1)
-
-
-def main():
-    if sys.argv[1:] == ["--notice"]:
-        print(NOTICE)
-        return 0
-    sys.stderr.write(USAGE)
-    return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())

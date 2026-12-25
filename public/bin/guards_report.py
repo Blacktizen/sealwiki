@@ -85,19 +85,6 @@ def guard_states(hooks: Any) -> list[tuple[str, str, str, str]]:
     return states
 
 
-def startup_line(states: list[tuple[str, str, str, str]]) -> str:
-    """Ligne de démarrage pour le hook UserPromptSubmit."""
-    total = len(states)
-    verts = [label for color, label, _, _ in states if color == "VERT"]
-    n = len(verts)
-
-    if n == total:
-        return f"sealwiki branché : garde-fous {n}/{total} actifs ({', '.join(verts)})."
-    else:
-        rouges = [label for color, label, _, _ in states if color == "ROUGE"]
-        return f"sealwiki : garde-fous {n}/{total} actifs — DÉBRANCHÉ : {', '.join(rouges)}."
-
-
 def summary(states: list[tuple[str, str, str, str]]) -> tuple[str, str, str, str]:
     """Bilan pour la commande doctor : (couleur, composant, détail, fix_premier_rouge)."""
     total = len(states)

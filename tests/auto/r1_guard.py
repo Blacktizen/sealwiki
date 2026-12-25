@@ -3,6 +3,9 @@ import tempfile
 import shutil
 
 
+LOG = "python3 public/bin/journal_add.py --vault /w/vault --title t --field Decision=d"
+
+
 def autotest():
     base = tempfile.mkdtemp()
     os.environ["SEALWIKI_SESSIONS"] = os.path.join(base, "sessions")

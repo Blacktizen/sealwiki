@@ -1,6 +1,7 @@
 """Self-tests of public/bin/refus_chaine.py: python3 tests/run.py refus_chaine"""
 
 
+
 def _autotest():
     checks = []
 
@@ -56,4 +57,8 @@ def _autotest():
     return 1 if bad else 0
 
 
-ENTRY = _autotest
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(_autotest())
+    print("usage: refus_chaine.explain(reason, tool_name, tool_input, is_culprit) | --autotest")
+    sys.exit(0)

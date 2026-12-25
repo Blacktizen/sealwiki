@@ -4,7 +4,6 @@
 import os
 import shlex
 import sys
-import glob
 import json
 import re
 from datetime import datetime
@@ -12,18 +11,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import r1_rules  # noqa: E402
 import r1_guard  # noqa: E402
-import session_log  # noqa: E402
 import entry_scope  # noqa: E402
-
-
-def latest_session():
-    root = session_log.sessions_root()
-    pattern = os.path.join(root, "*", "*.jsonl")
-    files = glob.glob(pattern)
-    if not files:
-        return None
-    best = max(files, key=os.path.getmtime)
-    return os.path.splitext(os.path.basename(best))[0]
 
 
 def last_entry_time(log_path):
@@ -215,7 +203,7 @@ def check(project, session):
         return 1, lignes
 
 
-USAGE = "usage: close_check.py [--project DIR] [--session ID] | --notice | --autotest"
+USAGE = "usage: close_check.py [--project DIR] [--session ID] | --notice"
 
 
 def _notice():

@@ -5,6 +5,22 @@ import tempfile
 import vault_new
 
 
+BIN = os.path.dirname(os.path.abspath(__file__))
+
+
+NOTICE = (
+    "NAME      subject_rules.py - reads the log.md text and says which subjects are still active: an entry is active when it has a Sujet field and no later entry Remplaces its title.\n"
+    "READS     nothing: pure module; the caller passes the log text.\n"
+    "WRITES    nothing; titles(text) lists entry titles, fields(body) the entry fields, active_by_subject(text) sujet to active titles, duplicates(text) the (sujet, count) pairs with more than one active entry.\n"
+    "EXAMPLE   python3 subject_rules.py --notice\n"
+    "PITFALLS  2026-12-03 two live entries for one subject left the reader unsure which decision stands; the check now goes red on that.\n"
+    "          A subject is only replaced by an entry whose Remplace names the active title, never by a similar title.\n"
+)
+
+
+USAGE = "usage: subject_rules.py --notice | --autotest\n"
+
+
 def _fixture(tmp, name):
     """Vault made by vault_new plus two active entries of subject x, per the given fixture. Return the project path."""
     proj = os.path.join(tmp, name)
@@ -72,7 +88,7 @@ def _autotest():
         r3 = run(os.path.join(BIN, "journal_add.py"),
                  ["--vault", os.path.join(proj2, "vault"), "--title", "port3", "--field", "Decision=c",
                   "--sujet", "port", "--remplace", "port"])
-        c3 = run(os.path.join(BIN, "init_cmd.py"), ["check", "--project", proj2])
+        c3 = run(os.path.join(BIN, "sealwiki.py"), ["check", "--project", proj2])
         report(3, r3.returncode == 0 and c3.returncode == 0, "code 0 puis check code 0",
                "codes " + str(r3.returncode) + " puis " + str(c3.returncode))
 
@@ -91,7 +107,7 @@ def _autotest():
 
         # 5: check on the fixture: code 5.
         proj5 = _fixture(tmp, "FIX5")
-        c5 = run(os.path.join(BIN, "init_cmd.py"), ["check", "--project", proj5])
+        c5 = run(os.path.join(BIN, "sealwiki.py"), ["check", "--project", proj5])
         ok5 = c5.returncode == 5 and "CHECK ROUGE : sujet x : 2 entrées actives" in c5.stdout
         report(5, ok5, "check code 5 avec CHECK ROUGE : sujet x : 2 entrées actives",
                "code " + str(c5.returncode) + " stdout=" + repr(c5.stdout))
@@ -100,4 +116,15 @@ def _autotest():
     return 0 if failures == 0 else 1
 
 
-ENTRY = _autotest
+def main():
+    if sys.argv[1:] == ["--notice"]:
+        print(NOTICE)
+        return 0
+    if sys.argv[1:] == ["--autotest"]:
+        return _autotest()
+    sys.stderr.write(USAGE)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

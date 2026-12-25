@@ -1,6 +1,7 @@
 """Self-tests of public/bin/journal_guard.py: python3 tests/run.py journal_guard"""
 
 
+
 def run_autotest():
     import tempfile
     d = os.path.realpath(tempfile.mkdtemp())
@@ -65,4 +66,7 @@ def run_autotest():
     return 1 if bad else 0
 
 
-ENTRY = run_autotest
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(run_autotest())
+    print(__doc__)

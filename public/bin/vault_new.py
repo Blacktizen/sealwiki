@@ -15,7 +15,7 @@ INDEX = "# Index\n\n- [[SCHEMA]] the rules\n- [[overview]] where we stand\n- [[t
 SOURCES = "# Sources\n\nEvery file of raw/ is cited here by its name.\n"
 LOG_HEAD = "# Log - append-only, sealed\n\n"
 
-USAGE = "usage: vault_new.py --root DIR --name NAME [--today YYYY-MM-DD] | --notice | --autotest"
+USAGE = "usage: vault_new.py --root DIR --name NAME [--today YYYY-MM-DD] | --notice"
 
 NOTICE = (
     "NAME      vault_new.py - mounts a new project's memory vault in one command: folders, rules, todo, sealed log, index and sources.\n"

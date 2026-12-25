@@ -1,6 +1,7 @@
 """Self-tests of public/bin/shell_writes.py: python3 tests/run.py shell_writes"""
 
 
+
 def _autotest():
     import shutil
     import tempfile
@@ -43,4 +44,8 @@ def _autotest():
     return 0 if failures == 0 else 1
 
 
-ENTRY = _autotest
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(_autotest())
+    print("usage: shell_writes.py --autotest")
+    sys.exit(2)

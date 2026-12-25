@@ -8,16 +8,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 INPUT_LIMIT = 20000
 RESPONSE_LIMIT = 4000
 
-NOTICE = """NAME      session_event.py - turns what a Claude Code hook receives into one session log entry, and reads back what the assistant wrote since the last human message.
-READS     nothing: pure module; the caller passes the hook payload, the time, the vault and the transcript lines.
-WRITES    nothing: build() returns the entry, before it is sealed.
-EXAMPLE   python3 session_event.py --notice
-PITFALLS  2026-09-19 a tool result is sent to the model as a user message: it is not a human message, and never resets the turn.
-          A long tool input is cut, but its sha256 is taken on the whole input.
-"""
-
-USAGE = "usage: session_event.py --notice | --autotest"
-
 
 def texts_since_last_human(transcript_lines):
     records = []
@@ -131,21 +121,3 @@ def build(payload, now, vault, transcript_lines):
         entry["event"] = name
 
     return entry
-
-
-def main():
-    if len(sys.argv) < 2:
-        print(USAGE)
-        sys.exit(2)
-    arg = sys.argv[1]
-    if arg == "--notice":
-        sys.stdout.write(NOTICE)
-        sys.exit(0)
-    else:
-        print(USAGE)
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    import exit_log
-    exit_log.run(main, "session_event", sys.argv[1:])

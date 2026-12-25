@@ -4,7 +4,7 @@ runs NONE of the parts. The refusal text must say so, name the refused part, and
 others so they get re-run in a separate call. Only the text changes: a guard never refuses
 more (or less) than before. Accents are written with \\u escapes: no accented bytes in code.
 
-usage: refus_chaine.explain(reason, tool_name, tool_input, is_culprit) | --autotest"""
+usage: refus_chaine.explain(reason, tool_name, tool_input, is_culprit)"""
 
 import os
 import sys
@@ -62,8 +62,3 @@ def explain(reason, tool_name, tool_input, is_culprit):
         return out
     except Exception:
         return reason
-
-
-if __name__ == "__main__":
-    print("usage: refus_chaine.explain(reason, tool_name, tool_input, is_culprit) | --autotest")
-    sys.exit(0)

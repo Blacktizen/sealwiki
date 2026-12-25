@@ -1,6 +1,51 @@
 """Self-tests of public/bin/projets_connus.py: python3 tests/run.py projets_connus"""
 
 
+
+DRIVER = """import os, sys
+sys.path.insert(0, sys.argv[1])
+import projets_connus as pc
+proj, cafe = sys.argv[2], sys.argv[3]
+ok = True
+pc.record(proj, os.path.join(proj, "vault"))
+pc.record(proj, os.path.join(proj, "vault2"))
+lst = [p for p in pc.known() if p.get("root") == proj]
+if len(lst) != 1 or lst[0].get("vault") != os.path.join(proj, "vault2"):
+    ok = False
+if not lst or lst[0].get("name") != os.path.basename(proj):
+    ok = False
+pc.record(cafe, os.path.join(cafe, "vault"))
+if len(pc.known()) != 2:
+    ok = False
+if len(pc.match("On reprend le projet Recettes ?")) != 1:
+    ok = False
+if len(pc.match("le fichier recettesX.txt")) != 0:
+    ok = False
+if len(pc.match("un cafe et un café")) != 1:
+    ok = False
+if len(pc.match("rien a dire ici")) != 0:
+    ok = False
+print("OK" if ok else "FAUX")
+"""
+
+
+DRIVER_GONE = """import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import projets_connus as pc
+home, present, gone = sys.argv[2], sys.argv[3], sys.argv[4]
+ok = True
+if sorted(p["name"] for p in pc.known()) != ["present"]:
+    ok = False
+try:
+    reg = json.load(open(os.path.join(home, "projets.json"), encoding="utf-8"))
+    if sorted(p.get("name") for p in reg) != ["present"]:
+        ok = False
+except (OSError, ValueError):
+    ok = False
+print("OK" if ok else "FAUX")
+"""
+
+
 def _run_sub_hook(payload_text, env, cwd):
     import subprocess
     return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--hook"],

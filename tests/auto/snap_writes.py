@@ -1,6 +1,7 @@
 """Self-tests of public/bin/snap_writes.py: python3 tests/run.py snap_writes"""
 
 
+
 def finish_framed(cwd, call_id):
     """PostToolUse of the same call: (paths written, framed). See finish_full."""
     paths, framed, _gestures = finish_full(cwd, call_id)
@@ -158,4 +159,8 @@ def _autotest():
     return 0 if all(line.startswith("PASS") for line in results) else 1
 
 
-ENTRY = _autotest
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(_autotest())
+    print("usage: snap_writes.py --autotest")
+    sys.exit(2)

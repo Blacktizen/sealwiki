@@ -11,7 +11,7 @@ import chain_rules
 import page_rules
 import subject_rules
 
-USAGE = 'usage: journal_add.py --vault DIR --title TITLE --field KEY=VALUE [--field KEY=VALUE ...] [--geste ID] [--sujet S] [--remplace TITRE] [--when "YYYY-MM-DD HH:MM"] | --notice | --autotest'
+USAGE = 'usage: journal_add.py --vault DIR --title TITLE --field KEY=VALUE [--field KEY=VALUE ...] [--geste ID] [--sujet S] [--remplace TITRE] [--when "YYYY-MM-DD HH:MM"] | --notice'
 
 NOTICE = (
     "NAME      journal_add.py - appends one sealed entry to a vault's append-only log, after checking the existing chain.\n"
@@ -209,8 +209,6 @@ def main():
     if mode == "notice":
         print(NOTICE)
         sys.exit(0)
-    if mode == "autotest":
-        sys.exit(_autotest())
     # 0.3.0 : an entry with no content (no field, or only empty / punctuation values) settles nothing.
     values = [str(v) for v in (kw["fields"].values() if isinstance(kw["fields"], dict) else
                                [f[1] if isinstance(f, (list, tuple)) and len(f) > 1 else f for f in (kw["fields"] or [])])]

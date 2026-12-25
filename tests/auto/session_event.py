@@ -2,6 +2,18 @@
 import subprocess
 
 
+NOTICE = """NAME      session_event.py - turns what a Claude Code hook receives into one session log entry, and reads back what the assistant wrote since the last human message.
+READS     nothing: pure module; the caller passes the hook payload, the time, the vault and the transcript lines.
+WRITES    nothing: build() returns the entry, before it is sealed.
+EXAMPLE   python3 session_event.py --notice
+PITFALLS  2026-09-19 a tool result is sent to the model as a user message: it is not a human message, and never resets the turn.
+          A long tool input is cut, but its sha256 is taken on the whole input.
+"""
+
+
+USAGE = "usage: session_event.py --notice | --autotest"
+
+
 def _autotest():
     NOW = "2026-09-26T10:00:00+02:00"
     BASE = {"session_id": "s1", "cwd": "/w"}
@@ -105,4 +117,21 @@ def _autotest():
     return 0 if all_pass else 1
 
 
-ENTRY = _autotest
+def main():
+    if len(sys.argv) < 2:
+        print(USAGE)
+        sys.exit(2)
+    arg = sys.argv[1]
+    if arg == "--notice":
+        sys.stdout.write(NOTICE)
+        sys.exit(0)
+    elif arg == "--autotest":
+        sys.exit(_autotest())
+    else:
+        print(USAGE)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    import exit_log
+    exit_log.run(main, "session_event", sys.argv[1:])

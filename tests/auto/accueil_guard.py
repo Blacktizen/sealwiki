@@ -1,6 +1,21 @@
 """Self-tests of public/bin/accueil_guard.py: python3 tests/run.py accueil_guard"""
 
 
+
+NOTICE = (
+    "NAME      accueil_guard.py - makes sure a folder that is worked in has a project memory.\n"
+    "READS     the hook payload, $CLAUDE_PROJECT_DIR, <folder>/.memoire, the known projects (projets_connus.py), file dates at the end of a turn.\n"
+    "WRITES    <folder>/vault when no other project is known; otherwise nothing: it refuses the write until the user has answered.\n"
+    "EXAMPLE   called by verrou.py pre and verrou.py stop when the folder has no memory.\n"
+    "PITFALLS  2026-12-24 the start-up text only ASKED the assistant to create the memory: told to be quick, it wrote the file and\n"
+    "          created nothing, or asked after writing. The memory no longer depends on the assistant's goodwill.\n"
+    "          2026-12-24 (0.5.7) it asked which project the code being worked on belonged to, in the middle of that very\n"
+    "          project: a git worktree of a known project is now attached without a word, and the question tells what the\n"
+    "          session already works on. After a sealed close, only later changes count.\n"
+    "          A user who wants no memory in a folder writes the single word none (or aucune) in <folder>/.memoire.\n"
+)
+
+
 def _log_in(base, home, session):
     import glob
     return glob.glob(os.path.join(base, home, "sessions", "*", session + ".jsonl"))
@@ -222,4 +237,7 @@ def _autotest():
     return 0 if all(results) else 1
 
 
-ENTRY = _autotest
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(_autotest())
+    print(NOTICE)

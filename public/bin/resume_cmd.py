@@ -29,7 +29,7 @@ NOTICE = (
 )
 
 USAGE_MSG = (
-    "usage: resume_cmd.py [--vault DIR] [--entries N] | --notice | --autotest"
+    "usage: resume_cmd.py [--vault DIR] [--entries N] | --notice"
 )
 
 
@@ -318,7 +318,6 @@ def main(argv):
     vault_dir = None
     entries_count = 5
     notice_flag = False
-    autotest_flag = False
 
     i = 0
     while i < len(argv):
@@ -352,9 +351,6 @@ def main(argv):
     if notice_flag:
         print(NOTICE)
         return 0
-
-    if autotest_flag:
-        return _run_autotest()
 
     if vault_dir is None:
         vault_dir = os.path.join(os.getcwd(), "vault")

@@ -27,7 +27,6 @@ PITFALLS
     2026-12-08 lot 7 : verrou.py close écrit 'clôture scellée' sans contrôle strict ; une
     entrée ne compte comme clôture que si son corps porte une ligne 'Manifeste:' — seule
     close --seal (seal_cmd.py) l'écrit, donc seule elle déplace la fenêtre des sessions.
-    Autotest : python3 close_scope.py --autotest.
 """
 
 import os
@@ -61,68 +60,6 @@ def nested_project(root: str, cwd_abs: str) -> bool:
     if not proj or proj == root:
         return False
     return proj.startswith(root + os.sep)
-
-
-def session_for_project(project: str) -> str | None:
-    """
-    Retourne le nom (sans .jsonl) du fichier de session le plus récent qui concerne le projet,
-    ou None si aucun.
-    """
-    root = r1_rules.project_root(project)
-    if root is None:
-        return None
-    root = os.path.abspath(root)
-
-    vault_tuple = vault_locate.resolve(project)
-    vault = os.path.abspath(vault_tuple[1])
-
-    sessions_root = session_log.sessions_root()
-    pattern = os.path.join(sessions_root, "*", "*.jsonl")
-    candidates = glob.glob(pattern)
-
-    relevant = []
-    for filepath in candidates:
-        try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        obj = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-
-                    # Critères d'appartenance
-                    if obj.get("vault") and os.path.abspath(obj["vault"]) == vault:
-                        relevant.append(filepath)
-                        break
-                    cwd = obj.get("cwd")
-                    if cwd:
-                        cwd_abs = os.path.abspath(cwd)
-                        if cwd_abs == root or cwd_abs.startswith(root + os.sep):
-                            if not nested_project(root, cwd_abs):
-                                # a session run inside a nested project (a folder under root
-                                # holding its own vault) is not the parent's to judge
-                                # (2026-12-08, lot 13)
-                                relevant.append(filepath)
-                                break
-                    inp = obj.get("input")
-                    if isinstance(inp, str) and vault in inp:
-                        relevant.append(filepath)
-                        break
-        except OSError:
-            continue
-
-    if not relevant:
-        return None
-
-    # Le plus récent par mtime
-    latest = max(relevant, key=os.path.getmtime)
-    name = os.path.basename(latest)
-    if name.endswith(".jsonl"):
-        name = name[:-6]
-    return name
 
 
 # Un titre de cloture commence par l'un de ces prefix(es) : seal_cmd.py ecrit
@@ -523,10 +460,3 @@ def _strict_check(project: str, session: str | None = None, leave: set = frozens
         # et un code 1 ; avant, 'lignes' pouvait ne pas exister (UnboundLocalError).
         lignes.append("CLOSE CHECK ERROR: " + type(e).__name__)
         return (1, lignes)
-
-
-_USAGE = "usage: close_scope.py --autotest"
-
-if __name__ == "__main__":
-    print(_USAGE, file=sys.stderr)
-    sys.exit(2)

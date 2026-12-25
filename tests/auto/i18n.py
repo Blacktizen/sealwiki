@@ -1,6 +1,14 @@
 """Self-tests of public/bin/i18n.py: python3 tests/run.py i18n"""
 
 
+
+NOTICE = (
+    "NAME      i18n.py - picks the display language (en or fr) and translates sealwiki's French messages to English.\n"
+    "READS     $SEALWIKI_LANG, $SEALWIKI_HOME (default ~/.sealwiki)/preferences.json {\"lang\"}, $LC_ALL/$LC_MESSAGES/$LANG, macOS AppleLocale.\n"
+    "WRITES    nothing: tr(text) returns the text for the chosen language; install() wraps sys.stdout.\n"
+)
+
+
 def _autotest():
     import tempfile
     ok = True
@@ -30,4 +38,9 @@ def _autotest():
     return 0 if ok else 1
 
 
-ENTRY = _autotest
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--autotest"]:
+        sys.exit(_autotest())
+    if sys.argv[1:] == ["--notice"]:
+        print(NOTICE); sys.exit(0)
+    print(lang())

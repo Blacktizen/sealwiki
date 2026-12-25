@@ -182,7 +182,7 @@ def entry_landed(command, entry, since):
         return False
 
 
-USAGE = "usage: r1_guard.py [--session SESSION] | --notice | --autotest   (no argument: Stop hook mode, reads the hook payload on stdin)"
+USAGE = "usage: r1_guard.py [--session SESSION] | --notice   (no argument: Stop hook mode, reads the hook payload on stdin)"
 
 NOTICE = (
     "NAME      r1_guard.py - the end-of-turn hook: blocks the end of a turn while a state-changing command ran without a vault log entry after it.\n"
@@ -615,9 +615,6 @@ def run_hook(text):
         else:
             text += " No project vault here: attach this folder to a project first (rattacher : " + commande + ", or a .memoire file naming the vault)."
     return json.dumps({"decision": "block", "reason": text})
-
-
-LOG = "python3 public/bin/journal_add.py --vault /w/vault --title t --field Decision=d"
 
 
 def before(ident, command, cwd):

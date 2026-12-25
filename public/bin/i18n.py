@@ -8,11 +8,6 @@ import re
 import subprocess
 import sys
 
-NOTICE = (
-    "NAME      i18n.py - picks the display language (en or fr) and translates sealwiki's French messages to English.\n"
-    "READS     $SEALWIKI_LANG, $SEALWIKI_HOME (default ~/.sealwiki)/preferences.json {\"lang\"}, $LC_ALL/$LC_MESSAGES/$LANG, macOS AppleLocale.\n"
-    "WRITES    nothing: tr(text) returns the text for the chosen language; install() wraps sys.stdout.\n"
-)
 
 # Fragments, French -> English. Longest first at use time. Only text shown to people; never journal content.
 TABLE = {
@@ -146,7 +141,7 @@ TABLE = {
     "log.md : chaîne cassée à l'entrée ": "log.md: chain broken at entry ",
     "MODE RATTRAPAGE : la clôture de la session ": "CATCH-UP MODE: the close of session ",
     " n'est pas scellée.": " is not sealed.",
-    "RATTRAPAGE non soldé : écris une entrée par geste, relis l'overview, puis python3 ": "CATCH-UP not settled: write one entry per gesture, reread the overview, then python3 ",
+    "RATTRAPAGE non soldé : écris l'entrée qui nomme ce travail d'une session précédente (": "CATCH-UP not settled: write the entry that names this work of an earlier session (",
     "Aucun autre travail tant que ce n'est pas soldé : une entrée par geste avec python3 ": "No other work until it is settled: one entry per gesture with python3 ",
     " et n'écris pas d'entrée à sa place.": " and do not write an entry in its place.",
     "Une autre session est ouverte sur ce vault : ": "Another session is open on this vault: ",
@@ -275,9 +270,3 @@ def install():
     if lang() != "fr" and not isinstance(sys.stdout, _Writer):
         sys.stdout = _Writer(sys.stdout)
         sys.stderr = _Writer(sys.stderr)
-
-
-if __name__ == "__main__":
-    if sys.argv[1:] == ["--notice"]:
-        print(NOTICE); sys.exit(0)
-    print(lang())

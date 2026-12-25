@@ -8,7 +8,7 @@ import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-USAGE = "usage: mcp_server.py | --notice | --autotest"
+USAGE = "usage: mcp_server.py | --notice"
 
 NOTICE = (
     "NAME      mcp_server.py - a Model Context Protocol server on stdio: one JSON-RPC 2.0 message per line on stdin, one JSON answer per line on stdout (flushed), exposing journal_add, check, doctor and close_check.\n"
@@ -129,14 +129,6 @@ def handle_message(msg):
         params = msg.get("params") or {}
         return {"jsonrpc": "2.0", "id": msgid, "result": _call_tool(params.get("name"), params.get("arguments"))}
     return {"jsonrpc": "2.0", "id": msgid, "error": {"code": -32601, "message": "Method not found"}}
-
-
-FIXTURE = [
-    '{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}',
-    '{"jsonrpc": "2.0", "method": "notifications/initialized"}',
-    '{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}',
-    '{"jsonrpc": "2.0", "id": 4, "method": "nimporte"}',
-]
 
 
 def main():

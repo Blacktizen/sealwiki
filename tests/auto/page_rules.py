@@ -4,6 +4,23 @@ import hashlib
 import subprocess
 
 
+MARKERS = ["⛔⛔", "⛔", "⭐⭐"]
+
+
+_NOTICE = (
+    "NAME      page_rules.py - finds a vault's required-reading pages by name anywhere in the vault, and extracts their bearing lines and fingerprint.\n"
+    "READS     nothing: pure module; the caller passes the SCHEMA.md text, the vault's relative file list and the page texts.\n"
+    "WRITES    nothing: required_pages() returns (paths, errors); a missing or ambiguous page is an error, never a guess.\n"
+    "EXAMPLE   python3 page_rules.py --notice\n"
+    "PITFALLS  2026-09-22 the old gate joined the vault path and the page name: moving a page into a subfolder bricked it.\n"
+    "          Pages are now resolved by name, like a wiki link; two pages with the same name are refused.\n"
+    "          2026-10-03 a page under raw/ or a line hidden in a comment, a code block or YAML front matter became required reading; both are now skipped.\n"
+)
+
+
+_USAGE = "usage: page_rules.py --notice | --autotest\n"
+
+
 def _strip_comments(line, in_html, in_percent):
     """Remove HTML and %% comments from one line, tracking cross-line state."""
     out = []
@@ -100,6 +117,21 @@ def fingerprint(pages):
         segment = "\x00".join([base] + bearing_lines(text))
         segments.append(segment)
     return hashlib.sha256("\x00".join(segments).encode("utf-8")).hexdigest()
+
+
+SCHEMA = "# Schema\n<!-- REQUIRED-READING\noverview.md\n\ntodo\nbible.md\n-->\nrest\n"
+
+
+SCHEMA_EMPTY = "# Schema\n<!-- REQUIRED-READING\n-->\n"
+
+
+FILES = ["overview.md", "todo.md", "02-models/bible.md", "raw/a.txt"]
+
+
+FILES_DUP = ["overview.md", "todo.md", "bible.md", "02-models/bible.md"]
+
+
+PAGE = "# Title\n⛔⛔  never   this\nplain line\n\t⭐⭐ keep\tthis \n⛔ and ⭐⭐ both\n"
 
 
 def _autotest():
@@ -203,4 +235,22 @@ def _autotest():
     return 0 if all_pass else 1
 
 
-ENTRY = _autotest
+def _main():
+    args = sys.argv[1:]
+    if args == ["--notice"]:
+        sys.stdout.write(_NOTICE)
+        sys.exit(0)
+    elif args == ["--autotest"]:
+        sys.exit(_autotest())
+    else:
+        sys.stdout.write(_USAGE)
+        sys.exit(2)
+
+
+def _cli():
+        _main()
+
+
+if __name__ == "__main__":
+    import exit_log
+    exit_log.run(_cli, "page_rules", sys.argv[1:])

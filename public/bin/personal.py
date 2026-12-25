@@ -6,16 +6,8 @@ close --commit refuses to commit it. It is not listed among the projects a folde
 import datetime
 import glob
 import os
-import sys
 import tempfile
 
-NOTICE = (
-    "NAME      personal.py - where the personal memory lives (~/sealwiki-personal, or $SEALWIKI_PERSONAL), and its creation.\n"
-    "READS     nothing but the folder itself.\n"
-    "WRITES    ensure() creates <folder>/vault, <folder>/.gitignore (ignores everything) once.\n"
-    "EXAMPLE   python3 personal.py --notice\n"
-    "PITFALLS  2026-12-24 what was said in the home folder reached no vault, and a session opened there poured all its requests into the project it touched.\n"
-)
 ALIVE_SECONDS = 1800  # like verrou.ALIVE_MINUTES
 
 
@@ -86,11 +78,3 @@ def looked():
             pass
     except OSError:
         pass
-
-
-if __name__ == "__main__":
-    if sys.argv[1:] == ["--notice"]:
-        print(NOTICE)
-        sys.exit(0)
-    sys.stderr.write("usage: personal.py --notice\n")
-    sys.exit(2)

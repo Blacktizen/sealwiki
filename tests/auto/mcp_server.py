@@ -3,6 +3,14 @@ import tempfile
 import shutil
 
 
+FIXTURE = [
+    '{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}',
+    '{"jsonrpc": "2.0", "method": "notifications/initialized"}',
+    '{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}',
+    '{"jsonrpc": "2.0", "id": 4, "method": "nimporte"}',
+]
+
+
 def _run_server(lines):
     """Feed lines to the server in a subprocess; return (process, list of parsed answers)."""
     proc = subprocess.run([sys.executable, os.path.abspath(__file__)],

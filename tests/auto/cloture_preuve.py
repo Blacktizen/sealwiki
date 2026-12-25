@@ -1,6 +1,26 @@
 """Self-tests of public/bin/cloture_preuve.py: python3 tests/run.py cloture_preuve"""
+import sys
+import tempfile
 import shutil
 import subprocess
+
+
+def seal(root, vault, session, when):
+    pages = page_digest(vault)
+    seal_dir = os.path.join(root, ".sealwiki")
+    os.makedirs(seal_dir, exist_ok=True)
+    target = os.path.join(seal_dir, "cloture.json")
+    payload = {"ts": when, "session": session, "pages": pages}
+    fd, tmp = tempfile.mkstemp(dir=seal_dir)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(payload, f)
+        os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return pages
 
 
 def _run_autotest():
@@ -106,4 +126,21 @@ def _run_autotest():
     return ok
 
 
-ENTRY = _run_autotest
+def main():
+    args = sys.argv[1:]
+    if args == ["--notice"]:
+        print("NAME: cloture_preuve.py")
+        print("READS: vault (.md), .sealwiki/cloture.json")
+        print("WRITES: .sealwiki/cloture.json uniquement")
+        print("EXAMPLE: --autotest")
+        sys.exit(0)
+    elif args == ["--autotest"]:
+        ok = _run_autotest()
+        sys.exit(0 if ok else 1)
+    else:
+        sys.stderr.write("usage: cloture_preuve.py --notice | --autotest\n")
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

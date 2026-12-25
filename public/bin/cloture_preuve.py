@@ -1,8 +1,6 @@
 import os
-import sys
 import json
 import hashlib
-import tempfile
 import datetime
 
 
@@ -52,24 +50,6 @@ def last_seal(root):
     return data
 
 
-def seal(root, vault, session, when):
-    pages = page_digest(vault)
-    seal_dir = os.path.join(root, ".sealwiki")
-    os.makedirs(seal_dir, exist_ok=True)
-    target = os.path.join(seal_dir, "cloture.json")
-    payload = {"ts": when, "session": session, "pages": pages}
-    fd, tmp = tempfile.mkstemp(dir=seal_dir)
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(payload, f)
-        os.replace(tmp, target)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
-    return pages
-
-
 def changed_pages(root, vault, since):
     current = page_digest(vault)
     sealed = last_seal(root)
@@ -95,20 +75,3 @@ def changed_pages(root, vault, since):
         if mtime >= since_dt:
             out.append(p)
     return sorted(out)
-
-
-def main():
-    args = sys.argv[1:]
-    if args == ["--notice"]:
-        print("NAME: cloture_preuve.py")
-        print("READS: vault (.md), .sealwiki/cloture.json")
-        print("WRITES: .sealwiki/cloture.json uniquement")
-        print("EXAMPLE: --autotest")
-        sys.exit(0)
-    else:
-        sys.stderr.write("usage: cloture_preuve.py --notice | --autotest\n")
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    main()

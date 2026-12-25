@@ -1,6 +1,7 @@
 """Self-tests of public/bin/verrou_ferme.py: python3 tests/run.py verrou_ferme"""
 
 
+
 def _autotest() -> int:
     """Epreuves du verrou ferme: un manque ouvert + une ligne non-objet refusent l'ecriture;
     une exception sur la lecture des manques refuse aussi (jamais un trou ouvert)."""
@@ -66,4 +67,11 @@ def _autotest() -> int:
     return 0 if all(r.startswith("PASS") for r in results) else 1
 
 
-ENTRY = _autotest
+_USAGE = "usage: verrou_ferme.py --autotest"
+
+
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(_autotest())
+    print(_USAGE, file=sys.stderr)
+    sys.exit(2)

@@ -5,28 +5,12 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quote_mask
 
-# Fixtures
-H1 = "python3 - <<'EOF'\nprint('<path>')\nEOF\nls"
-H2 = "cat <<-END > out.py\n\tx = 1\n\tEND\necho done"
-H3 = "cat <<A <<B\na1\nA\nb1\nb2\nB"
-H4 = 'grep x <<< "a" ; echo "<<EOF"'
-H5 = "cat <<EOF\nno end"
-M1 = "echo 'a\nb' <<EOF\nbody\nEOF"
-M2 = "cat <<EOF\ndon't\nEOF\necho 'x'"
-P1 = 'python3 -c "\n# not a comment\n" # real'
 
 # Functions
 def mask_quotes(text):
     # a quote inside $( ) opened in double quotes has its own quotes (quote_mask.py).
     return quote_mask.scan(text)[0]
 
-
-def quotes_closed(text):
-    return quote_mask.quotes_closed(text)
-
-def quoted_flags(text):
-    # one boolean per character: True where the shell reads it as data held by quotes (quote_mask.py).
-    return quote_mask.quoted_flags(text)
 
 def strip_comments(text):
     if not isinstance(text, str):
@@ -169,30 +153,3 @@ def extract_heredocs(text):
         bodies.append({"delimiter": delim, "body": "", "line": text[line_start:]})
 
     return "".join(out), bodies
-
-NOTICE = """NAME      shell_quotes.py - masks quoted text, strips comments and lifts heredoc bodies out of a shell command, so that only real shell syntax is judged.
-READS     nothing: pure module; it works on the command text it is given.
-WRITES    nothing: every function returns a new string, a boolean or a list.
-EXAMPLE   python3 shell_quotes.py --notice
-PITFALLS  2026-09-25 a Python heredoc whose body held '<path>' was refused as a write: a heredoc body is data, not shell.
-          2026-09-25 a trailing comment naming the delegation tool exempted a real write: a comment is never shell."""
-
-usage_str = "usage: shell_quotes.py --notice | --autotest"
-
-
-def _cli():
-    if len(sys.argv) > 1:
-        if sys.argv[1] == "--notice":
-            print(NOTICE)
-            sys.exit(0)
-        else:
-            print(usage_str)
-            sys.exit(2)
-    else:
-        print(usage_str)
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    import exit_log
-    exit_log.run(_cli, "shell_quotes", sys.argv[1:])

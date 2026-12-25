@@ -2,6 +2,35 @@
 import subprocess
 
 
+T1 = "Done in `3fb9ccf` and `f2911be`.\nWord `deadbeef0cafe` too.\n"
+
+
+T2 = "Karpathy gist, revision `a1b2c3d4e5f6a7b8c9d0` unchanged.\nFile sha256 `0a1b2c3d4e5f6a7b` here.\n"
+
+
+T3 = "The hash of commit `9f8743b` is kept.\n"
+
+
+T4 = "Cron id `5e641f9aa` and `ecf74eb`.\n"
+
+
+T6 = "Built `digest_rules.py` `9f8743b` with hashlib `ecf74eb`.\n"
+
+
+T5 = "```\nsee `c287246`\n```\nout `319f3ff` and `abcdefa` and `1234567` and `3FB9CCF`.\n"
+
+
+NOTICE = (
+    "NAME      commit_claims.py - lists the hex hashes a markdown text presents as commits, and sets apart, with their motive, those that name something else.\n"
+    "READS     nothing: pure module; the caller passes the text, and optionally the qualifier words and the declared non-commit ids.\n"
+    "WRITES    nothing: claims() returns {\"commits\": [...], \"excluded\": [(token, motive), ...]}; the caller must announce the excluded count.\n"
+    "EXAMPLE   python3 commit_claims.py --notice\n"
+    "PITFALLS  2026-09-22 a gist revision cited as proof was checked as a local commit and made the closing check fail.\n"
+    "          A hash preceded by a qualifier word (gist, sha256, fingerprint...) is set apart, unless \"commit\" stands next to it;\n"
+    "          2026-09-26 \"digest_rules.py\" set a real commit apart: a qualifier counts only as a whole word.\n"
+)
+
+
 def _autotest():
     """Run the five test cases; print one line per test; return exit code."""
     failures = 0
@@ -84,4 +113,17 @@ def _autotest():
     return 1 if failures else 0
 
 
-ENTRY = _autotest
+def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "--notice":
+        sys.stdout.write(NOTICE)
+        sys.exit(0)
+    elif len(sys.argv) == 2 and sys.argv[1] == "--autotest":
+        sys.exit(_autotest())
+    else:
+        sys.stdout.write("usage: commit_claims.py --notice | --autotest\n")
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    import exit_log
+    exit_log.run(main, "commit_claims", sys.argv[1:])

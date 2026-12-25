@@ -11,6 +11,16 @@ def head(lines):
     return {"seq": record["seq"], "hash": record["hash"]}
 
 
+NOTICE_TEXT = (
+    "NAME      session_chain.py - seals each line of a session log with the sha256 of the previous one, verifies the chain, and compares the log to its anchor.\n"
+    "READS     nothing: pure module; the caller passes the log lines and the anchor.\n"
+    "WRITES    nothing: seal() returns the line to append; verify() returns (ok, lines, first bad index, reason); anchor_verdict() one word.\n"
+    "EXAMPLE   python3 session_chain.py --notice\n"
+    "PITFALLS  2026-09-19 a chain cannot see a truncation: the last lines removed leave a valid chain.\n"
+    "          The anchor, kept outside the log, is what sees it: TRUNCATED."
+)
+
+
 def _autotest():
     r0 = seal(None, {"event": "start", "ts": "2026-09-26T10:00:00+02:00"})
     r1 = seal(r0, {"event": "prompt", "text": "fix the parser"})
@@ -122,4 +132,16 @@ def _autotest():
     sys.exit(0)
 
 
-ENTRY = _autotest
+def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "--notice":
+        print(NOTICE_TEXT)
+        sys.exit(0)
+    if len(sys.argv) == 2 and sys.argv[1] == "--autotest":
+        _autotest()
+    print("usage: session_chain.py --notice | --autotest")
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    import exit_log
+    exit_log.run(main, "session_chain", sys.argv[1:])

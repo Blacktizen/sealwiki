@@ -3,6 +3,21 @@ import tempfile
 import shutil
 
 
+LOG = "# Log\n\n" + chain_rules.render(chain_rules.GENESIS, "2026-09-26 00:00", "setup", [("Decision", "created")])
+
+
+BASE = {
+    "SCHEMA.md": "# S\n<!-- REQUIRED-READING\noverview.md\ntodo.md\n-->\n",
+    "overview.md": "# O\n",
+    "todo.md": "# T\n",
+    "log.md": LOG,
+    "index.md": "# I\n[[SCHEMA]] [[overview]] [[todo]] [[log]] [[sources]] [[decision-a|A]]\n",
+    "sources.md": "# Sources\nnotes.txt\n",
+    "raw/notes.txt": "raw\n",
+    "02-decisions/decision-a.md": "# A\n",
+}
+
+
 def make(vault_dir, files):
     """Write fixture files into a vault directory."""
     for rel_path, text in files.items():

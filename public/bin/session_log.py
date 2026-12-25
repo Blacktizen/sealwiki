@@ -257,7 +257,7 @@ _NOTICE = (
     "          2026-12-09 a command that cd-s into another folder returns its tool_after with that other cwd: the index under <sessions>/instantanes-index names the folder the call started in, so its two snapshots stay together (0.4.8 lot 28).\n"
 )
 
-_USAGE = "usage: session_log.py [--check SESSION] | --notice | --autotest   (no argument: hook mode, reads the hook payload on stdin)"
+_USAGE = "usage: session_log.py [--check SESSION] | --notice   (no argument: hook mode, reads the hook payload on stdin)"
 
 
 def _main():

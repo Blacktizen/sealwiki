@@ -1,4 +1,5 @@
 """Self-tests of public/bin/switch_read.py: python3 tests/run.py switch_read"""
+import sys
 import tempfile
 import subprocess
 
@@ -54,4 +55,12 @@ def run_autotest() -> int:
     return 0 if all_pass else 1
 
 
-ENTRY = run_autotest
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.stderr.write("usage: switch_read.py DOSSIER | --autotest\n")
+        sys.exit(2)
+
+    if sys.argv[1] == "--autotest":
+        sys.exit(run_autotest())
+
+    print(read_switch(sys.argv[1]))

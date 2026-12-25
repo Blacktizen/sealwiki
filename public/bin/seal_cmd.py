@@ -19,21 +19,6 @@ import chain_rules
 import requests_record
 import vault_locate
 
-USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] [--session ID] | verify [--project DIR] | --notice | --autotest"
-
-NOTICE = (
-    "NAME      seal_cmd.py - close --seal writes <project>/.sealwiki/manifest.json (log sha, entry count, sha of every raw file, sha of overview.md) and appends one sealed clôture entry naming that manifest; check compares each raw file with the manifest.\n"
-    "READS     --project (default: current folder), vault/log.md, every file under vault/raw except .keep, <project>/.sealwiki/manifest.json.\n"
-    "WRITES    <project>/.sealwiki/manifest.json and one clôture entry through journal_add.py, only when the closing check passes; a refusal writes nothing. Exit 0 sealed or already sealed, 2 usage, 6 closing not done, 7 raw modified since the seal, 8 manifest present but unreadable, 9 journal amputated since the seal.\n"
-    "EXAMPLE   python3 sealwiki.py close --seal --project ~/projects/demo\n"
-    "PITFALLS  2026-12-03 a sealed closing meant nothing if raw/ could still be edited afterwards; check now refuses on any raw file that no longer matches the manifest.\n"
-    "PITFALLS  2026-12-09 (0.4.8 lot 21) a manifest that was present but unreadable, invalid JSON, or not an object was read as 'no manifest' and check said OK; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
-    "PITFALLS  2026-12-09 (0.4.8 lot 22) a manifest object without a raw key, or whose raw was not an object, was still read as 'no manifest'; it now fails with MANIFESTE ILLISIBLE (code 8).\n"
-    "PITFALLS  2026-12-09 (0.4.8 lot 27) close --seal now appends one \"Demandes de la session\" entry per session holding new user requests (requests_record.py) before the manifest is computed; such an entry settles no gesture and no decision, and its fields are never Session or Renvoi.\n"
-    "PITFALLS  2026-12-09 (0.4.8 lot 28) a failure inside requests_record.record never prevents the seal: the recording is attempted, an error is passed over.\n"
-    "PITFALLS  2026-12-09 (0.4.8 lot 29) a journal whose END disappeared after a seal (rollback, old copy, sync) still passed every check: the manifest now records log_bytes, the byte length of the log it fingerprints, and check fails with JOURNAL AMPUTÉ (code 9) when the current log no longer starts with those bytes; an old manifest without log_bytes falls back to its entries count.\n"
-    "PITFALLS  2026-12-10 (lot 40) close --seal refused --session and judged every session of the day: a gesture of ANOTHER session blocked the seal and no entry of the current session could settle it; close --seal now takes --session ID and judges exactly the same perimeter as close --check --session ID (same function, same result).\n"
-)
 
 TITLE = "clôture"
 HEAD = re.compile(r"^## \[\d{4}-\d\d-\d\d \d\d:\d\d\] (.*)$")
@@ -436,42 +421,3 @@ def verify_manifest(project):
                     + str(n_now) + " aujourd'hui) \u2014 "
                     + "pour corriger sans perdre une seule entr\u00e9e : sealwiki.py repair --project " + shlex.quote(project)])
     return (0, [])
-
-
-def main(argv=None):
-    if argv is None:
-        argv = sys.argv[1:]
-    if argv == ["--notice"]:
-        print(NOTICE)
-        return 0
-    if not argv or argv[0] not in ("seal", "verify"):
-        sys.stderr.write(USAGE_MSG + "\n")
-        return 2
-    cmd = argv[0]
-    rest = argv[1:]
-    project = os.path.abspath(os.getcwd())
-    session = None
-    i = 0
-    while i < len(rest):
-        if rest[i] == "--project" and i + 1 < len(rest):
-            project = os.path.abspath(rest[i + 1])
-            i += 2
-        elif rest[i] == "--session" and i + 1 < len(rest):
-            session = rest[i + 1]
-            i += 2
-        else:
-            sys.stderr.write(USAGE_MSG + "\n")
-            return 2
-    if cmd == "verify" and session is not None:
-        sys.stderr.write(USAGE_MSG + "\n")  # verify has no session: it checks the whole manifest
-        return 2
-    if cmd == "seal":
-        code, lines = seal(project, session)
-    else:
-        code, lines = verify_manifest(project)
-    print("\n".join(lines))
-    return code
-
-
-if __name__ == "__main__":
-    sys.exit(main())

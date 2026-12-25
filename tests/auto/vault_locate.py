@@ -1,4 +1,5 @@
 """Self-tests of public/bin/vault_locate.py: python3 tests/run.py vault_locate"""
+import sys
 import subprocess
 import tempfile
 
@@ -183,4 +184,13 @@ def _autotest():
     return 0 if all_pass else 1
 
 
-ENTRY = _autotest
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args == ["--autotest"]:
+        sys.exit(_autotest())
+    elif len(args) == 1:
+        print(repr(resolve(args[0])))
+        sys.exit(0)
+    else:
+        print("usage: vault_locate.py DIR | --autotest", file=sys.stderr)
+        sys.exit(2)

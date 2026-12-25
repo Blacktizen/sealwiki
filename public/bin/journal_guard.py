@@ -314,7 +314,3 @@ def touched(tool, tool_input, protected, cwd, **_):
     """The protected paths a call writes. A target the rule cannot read is never refused."""
     return [t for t in write_targets(tool, tool_input, cwd)
             if t != "<unknown>" and is_protected(t, protected, cwd)]
-
-
-if __name__ == "__main__":
-    print(__doc__)

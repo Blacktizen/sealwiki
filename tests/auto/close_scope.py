@@ -1,6 +1,69 @@
 """Self-tests of public/bin/close_scope.py: python3 tests/run.py close_scope"""
 
 
+
+def session_for_project(project: str) -> str | None:
+    """
+    Retourne le nom (sans .jsonl) du fichier de session le plus récent qui concerne le projet,
+    ou None si aucun.
+    """
+    root = r1_rules.project_root(project)
+    if root is None:
+        return None
+    root = os.path.abspath(root)
+
+    vault_tuple = vault_locate.resolve(project)
+    vault = os.path.abspath(vault_tuple[1])
+
+    sessions_root = session_log.sessions_root()
+    pattern = os.path.join(sessions_root, "*", "*.jsonl")
+    candidates = glob.glob(pattern)
+
+    relevant = []
+    for filepath in candidates:
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+
+                    # Critères d'appartenance
+                    if obj.get("vault") and os.path.abspath(obj["vault"]) == vault:
+                        relevant.append(filepath)
+                        break
+                    cwd = obj.get("cwd")
+                    if cwd:
+                        cwd_abs = os.path.abspath(cwd)
+                        if cwd_abs == root or cwd_abs.startswith(root + os.sep):
+                            if not nested_project(root, cwd_abs):
+                                # a session run inside a nested project (a folder under root
+                                # holding its own vault) is not the parent's to judge
+                                # (2026-12-08, lot 13)
+                                relevant.append(filepath)
+                                break
+                    inp = obj.get("input")
+                    if isinstance(inp, str) and vault in inp:
+                        relevant.append(filepath)
+                        break
+        except OSError:
+            continue
+
+    if not relevant:
+        return None
+
+    # Le plus récent par mtime
+    latest = max(relevant, key=os.path.getmtime)
+    name = os.path.basename(latest)
+    if name.endswith(".jsonl"):
+        name = name[:-6]
+    return name
+
+
 def _run_autotest() -> int:
     """Epreuves de la portee de la cloture : toutes les sessions du projet sont jugees,
     une exception ne fait plus planter le controle, la derniere cloture se reconnait par
@@ -132,4 +195,11 @@ def _run_autotest() -> int:
     return 0 if all(r.startswith("PASS") for r in results) else 1
 
 
-ENTRY = _run_autotest
+_USAGE = "usage: close_scope.py --autotest"
+
+
+if __name__ == "__main__":
+    if "--autotest" in sys.argv:
+        sys.exit(_run_autotest())
+    print(_USAGE, file=sys.stderr)
+    sys.exit(2)

@@ -15,7 +15,6 @@ PITFALLS
     laissé au second Stop n'empêchait aucune écriture.
     2026-12-08 lot 5 open_gap_refusal rendait "" quand la lecture des manques levait :
     un manques.jsonl cassé laissait donc passer toutes les écritures. Elle rend un deny.
-    Autotest : python3 verrou_ferme.py --autotest.
 """
 
 import json
@@ -107,10 +106,3 @@ def open_gap_refusal(
             "sealwiki: gaps file unreadable (" + type(exc).__name__ + "): "
             "fix .sealwiki/manques.jsonl, then retry."
         )
-
-
-_USAGE = "usage: verrou_ferme.py --autotest"
-
-if __name__ == "__main__":
-    print(_USAGE, file=sys.stderr)
-    sys.exit(2)

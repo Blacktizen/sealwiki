@@ -1,4 +1,16 @@
 """Self-tests of public/bin/close_check.py: python3 tests/run.py close_check"""
+import glob
+import session_log  # noqa: E402
+
+
+def latest_session():
+    root = session_log.sessions_root()
+    pattern = os.path.join(root, "*", "*.jsonl")
+    files = glob.glob(pattern)
+    if not files:
+        return None
+    best = max(files, key=os.path.getmtime)
+    return os.path.splitext(os.path.basename(best))[0]
 
 
 def _run_autotest():

@@ -3,6 +3,9 @@ import shutil
 import tempfile
 
 
+BANDEAU = "➡️ 🦭 sealwiki " + VERSION + " branché ✅"
+
+
 def _run_autotest():
     """Seventeen proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
     SETTINGS_PLUGIN = '{"enabledPlugins": {"sealwiki@sealwiki": true}}'
@@ -45,8 +48,6 @@ def _run_autotest():
         proj = os.path.join(tmp, "PROJ")
         new = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj, "--name", "demo"],
                              capture_output=True, text=True, env=env, cwd=tmp)
-        subprocess.run([sys.executable, "-I", os.path.join(BIN, "close_cmd.py"), "--vault", os.path.join(proj, "vault")],
-                       capture_output=True, text=True, env=env, cwd=tmp)
         # the closing doctor reads: a "clôture scellée" entry in log.md, as close --seal writes it
         # — with its Manifeste line, the only proof of a sealed close (lot 7, 2026-12-08)
         subprocess.run([sys.executable, "-I", os.path.join(BIN, "journal_add.py"), "--vault", os.path.join(proj, "vault"),

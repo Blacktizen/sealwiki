@@ -121,41 +121,6 @@ def settle(write_paths: List[str], command: str) -> List[str]:
     return result
 
 
-def unescape_double_quoted(text: Any) -> Any:
-    """
-    Applique les règles d'échappement bash pour les guillemets doubles.
-
-    À l'intérieur de "..." : un backslash suivi de l'un des caractères $ ` " \
-    est retiré (le caractère reste) ; tout autre backslash reste tel quel.
-
-    Exemple : 'a \\$V b' (caractères : a, espace, backslash, $, V, espace, b)
-    devient 'a $V b'.
-
-    Si `text` n'est pas une str, le retourne tel quel.
-    Ne lève jamais d'exception.
-    """
-    if not isinstance(text, str):
-        return text
-
-    # Les caractères qui "consomment" le backslash précédent dans bash ""
-    special_chars = {'$', '`', '"', '\\'}
-
-    result_chars = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == '\\' and i + 1 < n and text[i + 1] in special_chars:
-            # On saute le backslash, on garde le caractère suivant
-            result_chars.append(text[i + 1])
-            i += 2
-        else:
-            result_chars.append(ch)
-            i += 1
-
-    return ''.join(result_chars)
-
-
 GIT_VERBS = ("commit", "merge", "push", "rebase", "reset", "revert", "cherry-pick", "tag")
 
 
@@ -414,43 +379,3 @@ def names_session(session_id, text) -> bool:
         return False
     except Exception:
         return False
-
-
-if __name__ == "__main__":
-    import sys
-
-    def _autotest():
-        cases = [
-            (names_gesture("git commit -qm feat-a", "feature a committed"), True),
-            (names_gesture("git tag v1", "typo fixed"), False),
-            (names_gesture("git push origin main", "pushed main"), True),
-            # 2026-12-08 lot 1 : une entree ne solde que le geste qu'elle nomme
-            (names_gesture("git commit -qm feat-beta", "commit feat-alpha"), False),
-            (names_gesture("git commit -qm feat-beta", "commit feat-beta"), True),
-            (names_gesture("git tag v1", "tagged v1"), True),
-            # 2026-12-08 lot 7 : les distinctifs viennent du morceau qui court le geste
-            (names_gesture("git -C $W commit -q -F $D/m81.txt && git -C $W log --oneline -1 && git -C $W status --short",
-                           "commit 0.4.1 : gesture_text"), True),
-            (names_gesture("git -C /a/b/sealwiki-public merge --ff-only origin/fix/0.4.2",
-                           "git merge --ff-only de fix/0.4.2 dans main"), True),
-            (names_gesture("git commit -qm feat-beta", "commit feat-alpha"), False),
-            (settle(["/p/src/a.py", "/p/src/b.py"], "src/a.py"), ["/p/src/b.py"]),
-            # 2026-12-08 lot 8 : une cible inconnue se solde en nommant son dossier
-            (settle(["/p/proj/<cible inconnue>"], "commandes de banc dans proj"), []),
-            (settle(["/p/proj/<cible inconnue>"], "commandes de banc ailleurs"),
-             ["/p/proj/<cible inconnue>"]),
-            (settle(["/p/src/a.py", "/p/src/b.py"], "src/a.py"), ["/p/src/b.py"]),
-        ]
-        failures = 0
-        for num, (got, expected) in enumerate(cases, 1):
-            if got == expected:
-                print("PASS %d: attendu %s obtenu %s" % (num, expected, got))
-            else:
-                print("FAIL %d: attendu %s obtenu %s" % (num, expected, got))
-                failures += 1
-        return 0 if failures == 0 else 1
-
-    if "--autotest" in sys.argv:
-        sys.exit(_autotest())
-    print("usage: entry_scope.py --autotest")
-    sys.exit(2)

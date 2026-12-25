@@ -1,5 +1,4 @@
 import os
-import sys
 import json
 
 MODES = ("observe", "active", "silent", "orchestrator")
@@ -30,12 +29,3 @@ def read_switch(home: str) -> tuple:
         return (True, "active")
 
     return (switch["enabled"], switch["mode"])
-
-
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.stderr.write("usage: switch_read.py DOSSIER | --autotest\n")
-        sys.exit(2)
-
-
-    print(read_switch(sys.argv[1]))

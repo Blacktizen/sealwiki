@@ -1,4 +1,93 @@
 """Self-tests of public/bin/verrou.py: python3 tests/run.py verrou"""
+import journal_add
+
+
+def _cmd_close(args):
+    DIR = os.getcwd()
+    i = 0
+    while i < len(args):
+        if args[i] == "--project" and i + 1 < len(args):
+            DIR = args[i + 1]
+            i += 2
+        else:
+            i += 1
+
+    root, vault = vault_locate.resolve(DIR)
+    if not root:
+        print("pas de vault : " + DIR)
+        sys.exit(3)
+
+    sroot = session_log.sessions_root()
+    pattern = os.path.join(sroot, "*", "*.jsonl")
+    matches = glob.glob(pattern)
+    if not matches:
+        print("aucune session")
+        sys.exit(3)
+    import close_scope
+    session = close_scope.session_for_project(DIR)  # the latest one of THIS project (2026-12-24: it was of any project)
+    if not session:
+        print("aucune session")
+        sys.exit(3)
+
+    # etape 1
+    if not read_marked(vault, session):
+        print("REFUS : overview non relue dans cette session : lis " + overview_path(vault) + " avec l'outil Read.")
+        sys.exit(1)
+
+    # etape 2
+    entries = r1_guard.load_entries(session)
+    manque = r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)
+    if manque:
+        print("REFUS : geste sans entrée : " + " | ".join(r1_rules.display_geste(m) for m in manque))
+        sys.exit(1)
+
+    # etape 3
+    rpath = os.path.join(_sealwiki(root), "rattrapage.json")
+    if os.path.exists(rpath):
+        with open(rpath, "r", encoding="utf-8") as f:
+            rdata = json.load(f)
+        ts_min = datetime.datetime.fromisoformat(rdata["ts"])
+        ts_min = (ts_min.astimezone() if ts_min.tzinfo else ts_min).replace(tzinfo=None, second=0, microsecond=0)
+        import close_check
+        compte = sum(1 for minute, text in close_check.log_entries(os.path.join(vault, "log.md"))
+                     if minute >= ts_min and not text.startswith(("cl\u00f4ture", "closing")))
+        if compte < len(rdata["gestes"]):
+            print("REFUS : rattrapage non soldé : " + str(compte) + " entrée(s) sur " + str(len(rdata["gestes"])))
+            sys.exit(1)
+
+    # etape 4
+    when = now()
+    pages = cloture_preuve.seal(root, vault, session, when)
+
+    rattrapage_etat = "soldé" if os.path.exists(rpath) else "aucun"
+    code, message = journal_add.append_locked(  # one writer at a time (2026-12-03)
+        vault,
+        None,
+        "clôture scellée",
+        [
+            ("Etapes", "overview relue ; aucun geste sans entrée ; rattrapage " + rattrapage_etat + " ; empreintes"),
+            ("Pages", "; ".join(p + "=" + pages[p] for p in sorted(pages)) if pages else "aucune"),
+        ]
+    )
+    if code != 0:
+        print(message)
+        sys.exit(1)
+
+    session_log.append(session, {
+        "ts": when,
+        "session": session,
+        "cwd": root,
+        "vault": vault,
+        "event": "close_sealed",
+        "etapes": ["overview", "gestes", "rattrapage", "empreintes"],
+        "pages": pages,
+    })
+
+    if os.path.exists(rpath):
+        os.remove(rpath)
+
+    print("CLÔTURE SCELLÉE : " + str(len(pages)) + " page(s), entrée ajoutée à log.md")
+    sys.exit(0)
 
 
 def _run_sub(args, stdin_data=None, env=None):
@@ -75,42 +164,10 @@ def _autotest_body(tmp):
     ok2 = "deny" in out2a and out2b.strip() == "" and out2c.strip() == ""
     results.append(("PASS" if ok2 else "FAIL", 2, "deny -> empty -> empty", repr(out2a[:60]) + " / " + repr(out2b[:40]) + " / " + repr(out2c[:40])))
 
-    # Epreuve 3 : rattrapage + stop block + close refuse
-    sealwiki = os.path.join(proj, ".sealwiki")
-    os.makedirs(sealwiki, exist_ok=True)
-    rdata = {"session": "a1", "prev": "z", "ts": "2026-12-03T10:00:00+01:00", "gestes": ["git push"], "pages": []}
-    with open(os.path.join(sealwiki, "rattrapage.json"), "w", encoding="utf-8") as f:
-        json.dump(rdata, f, ensure_ascii=False)
-
-    out3s, _, _ = _run_sub(["stop"], stdin_data=STOP, env=env)
-    _run_sub(["pre"], stdin_data=READ, env=env)
-
-    os.environ["SEALWIKI_SESSIONS"] = os.path.join(tmp, "sess")
-    session_log.append("a1", {"ts": "2026-12-03T10:00:00+01:00", "session": "a1", "cwd": proj, "event": "start"})
-
-    out3c, err3c, code3c = _run_sub(["close", "--project", proj], env=env)
-    ok3 = "block" in out3s and code3c == 1 and "rattrapage non soldé" in out3c
-    results.append(("PASS" if ok3 else "FAIL", 3, "block + code1 rattrapage non soldé", repr(out3s[:60]) + " | " + repr(out3c[:80]) + " code=" + str(code3c)))
-
-    # Epreuve 4 : journal_add + close succes + stop vide
-    journal_add.add if hasattr(journal_add, "add") else None  # noqa
-    journal_add.append(vault_dir, "2026-12-03 10:05", "rattrapage", [("Decision", "d")])
-
-    out4c, _, code4c = _run_sub(["close", "--project", proj], env=env)
-    with open(os.path.join(vault_dir, "log.md"), "r", encoding="utf-8") as f:
-        log_content = f.read()
-    ok4_log = "clôture scellée" in log_content
-    ok4_rattrapage = not os.path.exists(os.path.join(sealwiki, "rattrapage.json"))
-    out4s, _, _ = _run_sub(["stop"], stdin_data=STOP, env=env)
-    ok4_stop = out4s.strip() == ""
-    ok4 = code4c == 0 and "CLÔTURE SCELLÉE" in out4c and ok4_log and ok4_rattrapage and ok4_stop
-    results.append(("PASS" if ok4 else "FAIL", 4, "CLÔTURE SCELLÉE + log + rattrapage gone + stop empty", repr(out4c[:60])))
-
-    # Epreuve 5 : close vide + bogus
-    out5a, _, code5a = _run_sub(["close", "--project", vide], env=env)
+    # Epreuve 5 : commande inconnue
     out5b, err5b, code5b = _run_sub(["bogus"], env=env)
-    ok5 = code5a == 3 and "pas de vault" in out5a and code5b == 2 and USAGE in err5b
-    results.append(("PASS" if ok5 else "FAIL", 5, "code3 + pas de vault + code2 usage", "code5a=" + str(code5a) + " " + repr(out5a[:60]) + " code5b=" + str(code5b)))
+    ok5 = code5b == 2 and USAGE in err5b
+    results.append(("PASS" if ok5 else "FAIL", 5, "code2 usage", "code5b=" + str(code5b)))
 
     # Epreuves 6 et 7 (lot 39, 10/12) : catchup ne se declenche que si un geste manque.
     # 6 : chaque geste a son entree, cloture scellee, un geste vient apres le sceau (page du

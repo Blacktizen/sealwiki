@@ -17,16 +17,6 @@ import seal_cmd
 import subject_rules
 import vault_new
 
-USAGE_MSG = "usage: init_cmd.py init [--project DIR] [--name NAME] | check [--project DIR] | --autotest"
-
-NOTICE = (
-    "NAME      init_cmd.py - sealwiki init mounts a vault, a .memoire pointer and a pre-commit hook in a project; sealwiki check verifies the seal chain of its log.md.\n"
-    "READS     --project (default: current folder), --name (default: folder name), <project>/vault, <project>/.memoire.\n"
-    "WRITES    git init if needed, <project>/vault, <project>/.memoire, <project>/.sealwiki/hooks/pre-commit (0755), git core.hooksPath. Exit 0 done, 2 usage, 3 refused or no journal, 4 broken chain, 5 subject with several active entries.\n"
-    "EXAMPLE   python3 sealwiki.py init --project ~/projects/demo --name demo\n"
-    "PITFALLS  2026-12-03 a hand-edited log.md broke a chain unnoticed; the pre-commit hook installed by init runs sealwiki check before every commit.\n"
-)
-
 
 def _git_env():
     """Environment without any GIT_ variable."""
@@ -117,41 +107,3 @@ def check(project):
     if code != 0:
         return (code, lignes)
     return (0, ["CHECK OK : " + str(n) + " entrées scellées"])
-
-
-def main(argv=None):
-    if argv is None:
-        argv = sys.argv[1:]
-    if argv == ["--notice"]:
-        print(NOTICE)
-        return 0
-    if not argv or argv[0] not in ("init", "check"):
-        sys.stderr.write(USAGE_MSG + "\n")
-        return 2
-    cmd = argv[0]
-    rest = argv[1:]
-    project = os.path.abspath(os.getcwd())
-    name = None
-    i = 0
-    while i < len(rest):
-        if rest[i] == "--project" and i + 1 < len(rest):
-            project = os.path.abspath(rest[i + 1])
-            i += 2
-        elif cmd == "init" and rest[i] == "--name" and i + 1 < len(rest):
-            name = rest[i + 1]
-            i += 2
-        else:
-            sys.stderr.write(USAGE_MSG + "\n")
-            return 2
-    if cmd == "init":
-        if name is None:
-            name = os.path.basename(project)
-        code, lines = init(project, name)
-    else:
-        code, lines = check(project)
-    print("\n".join(lines))
-    return code
-
-
-if __name__ == "__main__":
-    sys.exit(main())

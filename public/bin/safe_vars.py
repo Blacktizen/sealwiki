@@ -11,17 +11,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quote_mask
 import shell_vars
 
-NOTICE = (
-    "NAME      safe_vars.py - replaces each $NAME or ${NAME} use of a variable in a shell command by its value only when the variable is bound exactly once, at the top level, to a plain unquoted literal; at the least doubt the command is returned unchanged.\n"
-    "READS     nothing: pure module; it works on the command text it is given, with quote_mask.py and shell_quotes.py beside it.\n"
-    "WRITES    nothing: resolve() returns the new command text; --resolve prints it.\n"
-    "EXAMPLE   python3 safe_vars.py --resolve 'S=/tmp/x; cp /tmp/a $S/g'\n"
-    "PITFALLS  2026-10-05 a resolver that ignored a second binding (read, for, $(...), +=) let a write into a protected folder pass; any second binding now leaves the name unresolved.\n"
-    "          2026-10-10 a word or an assignment inside a here-document body was read as shell: a quoted body never blocks a name, and no body ever assigns one.\n"
-    "          2026-10-10 false && R=x.md was read as a binding: an assignment after && or || is conditional and never resolved.\n"
-)
-
-USAGE = "usage: safe_vars.py --autotest | --notice\n"
 
 # a name is resolved only if every occurrence of it in the raw text
 # is either its single top-level assignment or an exact $NAME / ${NAME} use.
@@ -71,14 +60,6 @@ def _single_quote_spans(text):
     if start is not None:
         spans.append((start, n))
     return spans
-
-
-def _body_regions(text):
-    """Return the (start, end) spans of the heredoc bodies in text."""
-    regions = shell_vars.heredoc_regions(text)
-    if regions is None:
-        return []
-    return [(a, b) for a, b, _q in regions]
 
 
 def _conditional_starts(masked):
@@ -429,21 +410,3 @@ def resolve_scripts(text):
         return _resolve_scripts(text)
     except Exception:
         return text
-
-
-def main():
-    args = sys.argv[1:]
-    if len(args) == 1 and args[0] == "--notice":
-        sys.stdout.write(NOTICE)
-        sys.exit(0)
-    elif len(args) == 2 and args[0] == "--resolve":
-        sys.stdout.write(resolve(args[1]) + "\n")
-        sys.exit(0)
-    else:
-        sys.stdout.write(USAGE)
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    import exit_log
-    exit_log.run(main, "safe_vars", sys.argv[1:])

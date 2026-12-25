@@ -1,5 +1,28 @@
 """Self-tests of public/bin/shell_quotes.py: python3 tests/run.py shell_quotes"""
-import subprocess
+
+
+H1 = "python3 - <<'EOF'\nprint('<path>')\nEOF\nls"
+
+
+H2 = "cat <<-END > out.py\n\tx = 1\n\tEND\necho done"
+
+
+H3 = "cat <<A <<B\na1\nA\nb1\nb2\nB"
+
+
+H4 = 'grep x <<< "a" ; echo "<<EOF"'
+
+
+H5 = "cat <<EOF\nno end"
+
+
+M1 = "echo 'a\nb' <<EOF\nbody\nEOF"
+
+
+M2 = "cat <<EOF\ndon't\nEOF\necho 'x'"
+
+
+P1 = 'python3 -c "\n# not a comment\n" # real'
 
 
 def run_autotest():
@@ -13,20 +36,12 @@ def run_autotest():
             mask_quotes('say "x\\"y" z'),
             mask_quotes("a 'b\nc' d"),
             mask_quotes(5),
-            quotes_closed("echo 'abc"),
-            quotes_closed('echo "a" \'b\''),
-            quotes_closed("it\\'s"),
-            quotes_closed(None)
         )
         expected1 = (
             'echo "   " \'   \' e',
             'say "    " z',
             "a '   ' d",
-            "",
-            False,
-            True,
-            True,
-            False
+            ""
         )
         ok = obtained1 == expected1
         if not ok: all_pass = False
@@ -107,24 +122,6 @@ def run_autotest():
     except Exception as e:
         all_pass = False
         lines.append(f"FAIL 4 - exception: {e!r}")
-
-    # Test 5
-    try:
-        script = os.path.abspath(__file__)
-        # --notice
-        proc_notice = subprocess.run([sys.executable, script, "--notice"], capture_output=True, text=True)
-        # without argument
-        proc_noarg = subprocess.run([sys.executable, script], capture_output=True, text=True)
-        ok_notice = (proc_notice.returncode == 0) and proc_notice.stdout.startswith("NAME      shell_quotes.py")
-        ok_noarg = (proc_noarg.returncode == 2) and (proc_noarg.stdout == usage_str + "\n")
-        ok = ok_notice and ok_noarg
-        if not ok: all_pass = False
-        obtained5 = (proc_notice.returncode, proc_notice.stdout[:50], proc_noarg.returncode, proc_noarg.stdout)
-        expected5 = (0, "NAME      shell_quotes.py", 2, usage_str + "\n")
-        lines.append(f"{'PASS' if ok else 'FAIL'} 5 - expected: {expected5!r}, got: {obtained5!r}")
-    except Exception as e:
-        all_pass = False
-        lines.append(f"FAIL 5 - exception: {e!r}")
 
     for line in lines:
         print(line)

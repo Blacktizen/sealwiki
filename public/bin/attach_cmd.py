@@ -181,7 +181,3 @@ def main(argv):
     code, lines = attach(project, to)
     print("\n".join(lines))
     return code
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

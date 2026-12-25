@@ -10,7 +10,6 @@ import session_log
 import r1_rules
 import r1_guard
 import cloture_preuve
-import journal_add
 
 
 def now():
@@ -130,6 +129,14 @@ def catchup(root, vault, current):
     return {"session": current, "prev": prev, "ts": now(), "gestes": gestes, "pages": pages}
 
 
+def catchup_left(rdata):
+    """What the catch-up still waits for: the gestures of the session before that no entry names, the entries of this
+    session counted (0.6.0; before, a second closing command was the only way out)."""
+    entries = r1_guard.load_entries(rdata.get("prev") or "") + r1_guard.load_entries(rdata["session"])
+    waiting = {str(g) for g in r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)}
+    return [g for g in rdata.get("gestes") or [] if str(g) in waiting]
+
+
 def targets_vault(payload, vault):
     if not vault:
         return False
@@ -220,11 +227,9 @@ def _cmd_start():
             else:
                 lines.append("- aucune")
             jpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py")
-            vpath = os.path.abspath(__file__)
             lines.append(
                 "Aucun autre travail tant que ce n'est pas soldé : une entrée par geste avec python3 "
-                + jpath + " --vault " + vault + " --title T --field Decision=D, relire "
-                + overview_path(vault) + " avec l'outil Read, puis python3 " + vpath + " close --project " + root + "."
+                + jpath + " --vault " + vault + " --title T --field Decision=D"
             )
 
         overview_text = ""
@@ -346,11 +351,15 @@ def _cmd_stop():
             except (OSError, ValueError):
                 rdata = None
             if isinstance(rdata, dict) and rdata.get("session") == payload.get("session_id"):
-                vpath = os.path.abspath(__file__)
+                left = catchup_left(rdata)
+                if not left:
+                    os.remove(rpath)
+                    return
                 out = {
                     "decision": "block",
-                    "reason": "RATTRAPAGE non soldé : écris une entrée par geste, relis l'overview, puis python3 "
-                        + vpath + " close --project " + root + "."
+                    "reason": "RATTRAPAGE non soldé : écris l'entrée qui nomme ce travail d'une session précédente ("
+                        + " | ".join(r1_rules.display_geste(g) for g in left) + ") avec python3 "
+                        + os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py") + "."
                 }
                 print(json.dumps(out, ensure_ascii=False))
     except Exception as exc:
@@ -362,108 +371,17 @@ def _cmd_stop():
         sys.exit(0)
 
 
-# ─── sous-commande close ───
-
-def _cmd_close(args):
-    DIR = os.getcwd()
-    i = 0
-    while i < len(args):
-        if args[i] == "--project" and i + 1 < len(args):
-            DIR = args[i + 1]
-            i += 2
-        else:
-            i += 1
-
-    root, vault = vault_locate.resolve(DIR)
-    if not root:
-        print("pas de vault : " + DIR)
-        sys.exit(3)
-
-    sroot = session_log.sessions_root()
-    pattern = os.path.join(sroot, "*", "*.jsonl")
-    matches = glob.glob(pattern)
-    if not matches:
-        print("aucune session")
-        sys.exit(3)
-    import close_scope
-    session = close_scope.session_for_project(DIR)  # the latest one of THIS project (2026-12-24: it was of any project)
-    if not session:
-        print("aucune session")
-        sys.exit(3)
-
-    # etape 1
-    if not read_marked(vault, session):
-        print("REFUS : overview non relue dans cette session : lis " + overview_path(vault) + " avec l'outil Read.")
-        sys.exit(1)
-
-    # etape 2
-    entries = r1_guard.load_entries(session)
-    manque = r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)
-    if manque:
-        print("REFUS : geste sans entrée : " + " | ".join(r1_rules.display_geste(m) for m in manque))
-        sys.exit(1)
-
-    # etape 3
-    rpath = os.path.join(_sealwiki(root), "rattrapage.json")
-    if os.path.exists(rpath):
-        with open(rpath, "r", encoding="utf-8") as f:
-            rdata = json.load(f)
-        ts_min = datetime.datetime.fromisoformat(rdata["ts"])
-        ts_min = (ts_min.astimezone() if ts_min.tzinfo else ts_min).replace(tzinfo=None, second=0, microsecond=0)
-        import close_check
-        compte = sum(1 for minute, text in close_check.log_entries(os.path.join(vault, "log.md"))
-                     if minute >= ts_min and not text.startswith(("cl\u00f4ture", "closing")))
-        if compte < len(rdata["gestes"]):
-            print("REFUS : rattrapage non soldé : " + str(compte) + " entrée(s) sur " + str(len(rdata["gestes"])))
-            sys.exit(1)
-
-    # etape 4
-    when = now()
-    pages = cloture_preuve.seal(root, vault, session, when)
-
-    rattrapage_etat = "soldé" if os.path.exists(rpath) else "aucun"
-    code, message = journal_add.append_locked(  # one writer at a time (2026-12-03)
-        vault,
-        None,
-        "clôture scellée",
-        [
-            ("Etapes", "overview relue ; aucun geste sans entrée ; rattrapage " + rattrapage_etat + " ; empreintes"),
-            ("Pages", "; ".join(p + "=" + pages[p] for p in sorted(pages)) if pages else "aucune"),
-        ]
-    )
-    if code != 0:
-        print(message)
-        sys.exit(1)
-
-    session_log.append(session, {
-        "ts": when,
-        "session": session,
-        "cwd": root,
-        "vault": vault,
-        "event": "close_sealed",
-        "etapes": ["overview", "gestes", "rattrapage", "empreintes"],
-        "pages": pages,
-    })
-
-    if os.path.exists(rpath):
-        os.remove(rpath)
-
-    print("CLÔTURE SCELLÉE : " + str(len(pages)) + " page(s), entrée ajoutée à log.md")
-    sys.exit(0)
-
-
 # ─── --notice ───
 
 def _cmd_notice():
     print("NAME: verrou.py")
     print("READS: <sessions>/overview-lu/<session>.json .sealwiki/rattrapage.json vault/overview.md vault/log.md sessions/*/*.jsonl (start: the project's sessions, to tell a dead one from a living one — lot 52)")
     print("WRITES: <sessions>/overview-lu/<session>.json .sealwiki/rattrapage.json vault/log.md (start: one requests entry per dead session, through requests_record.record — lot 52; close: the closing entry)")
-    print("EXAMPLE: verrou.py start | pre | stop | close [--project DIR] | --notice | --autotest")
+    print("EXAMPLE: verrou.py start | pre | stop | --notice")
 
 
-# ─── --autotest ───
 
-USAGE = "usage: verrou.py start | pre | stop | close [--project DIR] | --notice | --autotest"
+USAGE = "usage: verrou.py start | pre | stop | --notice"
 
 
 # ─── entree principale ───
@@ -485,8 +403,6 @@ def main():
     elif cmd == "stop":
         _cmd_stop()
         sys.exit(0)
-    elif cmd == "close":
-        _cmd_close(args[1:])
     elif cmd == "--notice":
         _cmd_notice()
         sys.exit(0)

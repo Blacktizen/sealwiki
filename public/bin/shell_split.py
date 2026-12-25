@@ -4,20 +4,6 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shell_quotes
 
-NOTICE = """NAME      shell_split.py - cuts a shell command into the simple commands it will really run, subshells and process substitutions included, and reports what it cannot read.
-READS     nothing: pure module; it works on the command text it is given, with shell_quotes.py beside it.
-WRITES    nothing: split_command() returns the segments, the heredoc bodies and an error or None.
-EXAMPLE   python3 shell_split.py --notice
-PITFALLS  2026-09-25 a write hidden in a subshell or behind a comment was never judged: every subshell is cut out and judged on its own.
-          An unreadable command is never free: split_command() returns an error, and the caller refuses.
-"""
-
-USAGE = "usage: shell_split.py --notice | --autotest\n"
-
-H1 = "python3 - <<'EOF'\nprint('<path>')\nEOF\nls"
-DEEP5 = "$($($($($(x)))))"
-DEEP6 = "$($($($($($(x))))))"
-
 
 def clean_segment(seg):
     s = seg.strip()
@@ -88,23 +74,3 @@ def split_segments(text):
     return segments
 
 
-# ----------------------------------------------------------------------
-# Autotest
-# ----------------------------------------------------------------------
-
-
-def _cli():
-    if len(sys.argv) == 1:
-        sys.stdout.write(USAGE)
-        sys.exit(2)
-    elif sys.argv[1] == "--notice":
-        sys.stdout.write(NOTICE)
-        sys.exit(0)
-    else:
-        sys.stdout.write(USAGE)
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    import exit_log
-    exit_log.run(_cli, "shell_split", sys.argv[1:])

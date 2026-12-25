@@ -1,4 +1,3 @@
-import sys
 import re
 import hashlib
 
@@ -61,21 +60,3 @@ def seal_file(path):
     with open(path, "a", encoding="utf-8") as f:
         f.write(suffix)
     return (0, "SEALED " + path + " sha256=" + h)
-
-
-def main():
-    if len(sys.argv) >= 3 and sys.argv[1] == "seal":
-        path = sys.argv[2]
-        code, msg = seal_file(path)
-        if code == 0:
-            print(msg)
-        else:
-            print(msg, file=sys.stderr)
-        sys.exit(code)
-    else:
-        print("usage: history_seal.py seal <log.md> | --autotest", file=sys.stderr)
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    main()

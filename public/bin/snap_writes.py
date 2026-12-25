@@ -627,8 +627,3 @@ def drop_unreturned(cwd, entries):
         return gone
     except Exception:
         return []
-
-
-if __name__ == "__main__":
-    print("usage: snap_writes.py --autotest")
-    sys.exit(2)
