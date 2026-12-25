@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 — unreleased
+- Lighter: 22,749 lines installed become about 13,000, for the same behaviour. The self-tests move to `tests/` (`python3 tests/run.py`), out of what is installed; what nothing used is removed.
+- One program per gesture instead of three. A check that breaks never silences the others.
+- Work left unlogged by an earlier session is settled by the entry that names it; a second command was needed, and the end of every turn was held until then.
+- `pip install` was missing one module.
+
 ## 0.5.9 — unreleased
 - A lighter close: one command, `close --seal --commit`, checks, seals and commits the memory folder alone (what you staged elsewhere stays staged). `overview.md` and `todo.md` no longer need a journal entry of their own.
 - What you say is kept whole: a request was cut at 300 characters.

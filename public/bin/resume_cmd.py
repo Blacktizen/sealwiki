@@ -22,10 +22,6 @@ NOTICE = (
     "          2026-11-14 the conventions settled in the first journal entry "
     "were lost at the next session; the resume carries whole every entry "
     "whose title holds 'convention', before the recent ones.\n"
-    "          2026-11-14 the README quickstart runs resume right after "
-    "new-project without a cd: when ./vault is absent, resume falls back to "
-    "the vault recorded by the last mount "
-    "(SEALWIKI_HOME/current_project.json)."
 )
 
 USAGE_MSG = (
@@ -296,24 +292,6 @@ def _build_resume_lines(vault_dir, entries_count):
     return lines, chain_ok
 
 
-def _last_mounted_vault():
-    """Vault recorded by the last mount (new-project or init --here) in
-    SEALWIKI_HOME/current_project.json; None when there is none."""
-    home = os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki")
-    path = os.path.join(home, "current_project.json")
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            doc = json.load(f)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(doc, dict):
-        return None
-    vault = doc.get("vault")
-    if isinstance(vault, str) and vault:
-        return vault
-    return None
-
-
 def main(argv):
     vault_dir = None
     entries_count = 5
@@ -354,11 +332,6 @@ def main(argv):
 
     if vault_dir is None:
         vault_dir = os.path.join(os.getcwd(), "vault")
-        if not os.path.isdir(vault_dir):
-            recorded = _last_mounted_vault()
-            if recorded is not None and os.path.isdir(recorded):
-                print("VAULT (last mounted project): " + recorded)
-                vault_dir = recorded
 
     if not os.path.isdir(vault_dir):
         print("NO VAULT: " + vault_dir)

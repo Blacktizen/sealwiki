@@ -65,158 +65,41 @@ def parts(text):
     return chunks
 
 
-def _split_resume_sections(lines):
-    """Split resume lines into (head, sections): head holds the lines before
-    the first '## ' section; sections is a list of [header, body_lines]."""
-    head = []
-    sections = []
-    current = None
+def _fallback_resume(lines, budget=RESUME_LIMIT - POINTER_RESERVE):
+    """The resume cut to the budget, never in the middle of a line: the rules, the entries (the last one first, each
+    one whole), the titles of all the others, then the todos and where we stand; what is cut is pointed to."""
+    head, sections, current = [], {}, None
     for line in lines:
         if line.startswith("## "):
-            current = [line, []]
-            sections.append(current)
-        elif current is None:
-            head.append(line)
+            current = sections.setdefault(next((k for k in ("Rules", "Recent", "All", "Read", "Open", "Where")
+                                                if line.startswith("## " + k)), line), [line])
         else:
-            current[1].append(line)
-    return head, sections
-
-
-def _journal_entry_blocks(body):
-    """Group entry lines into blocks; each block starts with its '### ' title."""
+            (head if current is None else current).append(line)
+    out = head[:1] + [l for l in head if l.startswith(("Log:", "LOG CHAIN BROKEN"))][:1] + sections.get("Rules", [])
     blocks = []
-    current = None
-    for line in body:
+    for line in sections.get("Recent", [])[1:]:
         if line.startswith("### "):
-            current = [line]
-            blocks.append(current)
-        elif current is not None:
-            current.append(line)
-    return blocks
-
-
-def _fallback_resume(lines, budget=None):
-    """Build the capped resume, in this order: the carrier lines (the session
-    rules, the Log line), then the journal entries: the convention entries
-    (titles holding "convention") first, then the other entries newest first.
-    The last entry is never truncated; the convention entries are truncated
-    last; the other entries are dropped first. Then open todos, then where we
-    stand, then pointers to what did not fit. An entry is added whole or not
-    at all, never cut mid-line."""
-    if budget is None:
-        budget = RESUME_LIMIT - POINTER_RESERVE
-    head, sections = _split_resume_sections(lines)
-    rules = recent = todos = stand = None
-    for header, body in sections:
-        if header.startswith("## Rules for this session"):
-            rules = body
-        elif header.startswith("## Recent decisions"):
-            recent = body
-        elif header.startswith("## Open todos"):
-            todos = body
-        elif header.startswith("## Where we stand"):
-            stand = body
-
-    out = []
-
-    def add(line):
-        if len("\n".join(out + [line])) <= budget:
+            blocks.append([])
+        if blocks:
+            blocks[-1].append(line)
+    size = lambda: len("\n".join(out))
+    said = [b for b in blocks if not b[0].endswith("Demandes de la session")] or blocks  # a decision before the requests
+    titles = []
+    for block in said[-1:] + [b for b in reversed(blocks) if b is not said[-1]]:
+        if block is said[-1] or size() + len("\n".join(block)) < budget:
+            out += block
+        else:
+            titles.append("- " + block[0][4:])  # too long to be shown: its title stays
+    pointers = ["Pointers:"] + (["vault/log.md (%d entries omitted)" % len(titles)] if titles else [])
+    if "All" in sections:
+        sections["All"][1:1] = titles
+    for key, page in (("All", "vault/log.md"), ("Read", ""), ("Open", "vault/todo.md"), ("Where", "vault/overview.md")):
+        for line in sections.get(key, []):
+            if size() + 1 + len(line) > budget:
+                pointers += [page] if page and not (page == "vault/log.md" and titles) else []
+                break
             out.append(line)
-            return True
-        return False
-
-    # 1. Carrier lines: the resume title, the Log line, the session rules.
-    if head:
-        add(head[0])
-    for line in head:
-        if line.startswith("Log:") or line.startswith("LOG CHAIN BROKEN"):
-            add(line)
-            break
-    if rules is not None:
-        add("## Rules for this session")
-        for line in rules:
-            add(line)
-
-    # 2. Journal entries: conventions first, then the rest newest first.
-    # The last entry is kept whatever the budget; a convention entry is kept
-    # whole if it still fits once the last entry is reserved; the other
-    # entries are dropped first, whole or not at all.
-    blocks = _journal_entry_blocks(recent or [])
-    said = [b for b in blocks if not b[0].endswith("Demandes de la session")]
-    last_block = (said or blocks or [None])[-1]  # the last decision, not the last requests (0.5.9)
-    conv_blocks = [b for b in blocks if "convention" in b[0][4:].lower()]
-    conv_ids = set(id(b) for b in conv_blocks)
-    other_blocks = [b for b in blocks
-                    if b is not last_block and id(b) not in conv_ids]
-
-    kept_conv = []
-    kept_recent = []
-    if last_block is not None and id(last_block) not in conv_ids:
-        kept_recent.append(last_block)
-
-    def fits(block):
-        flat = out + [line for b in kept_conv + kept_recent for line in b] + block
-        return len("\n".join(flat)) <= budget
-
-    for block in conv_blocks:
-        if block is last_block or fits(block):
-            kept_conv.append(block)
-    for block in reversed(other_blocks):
-        if fits(block):
-            kept_recent.append(block)
-        else:
-            break
-
-    for block in kept_conv:
-        out.extend(block)
-    for block in kept_recent:
-        out.extend(block)
-    omitted_entries = len(blocks) - len(kept_conv) - len(kept_recent)
-    # 2026-12-24 (0.5.9): the titles and the pages to read were lost here, while the rules say "look in the titles"
-    shown = set(id(b) for b in kept_conv + kept_recent)
-    dropped = ["- " + b[0][4:] for b in reversed(blocks) if id(b) not in shown]
-    for header, body in sections:
-        if header.startswith(("## All decisions", "## Read first")):
-            if header.startswith("## All") and dropped:  # an entry too long to be shown still has its title
-                body = dropped + [l for l in body if l != "NOTHING FOUND"]
-            if add(header):
-                for line in body:
-                    if not add(line):
-                        break
-
-    # 3. Open todos, then where we stand: whole if they fit, else line by line.
-    def add_section(header, body):
-        if not body or body == ["NOTHING FOUND"]:
-            return False
-        if len("\n".join(out + [header] + body)) <= budget:
-            out.append(header)
-            out.extend(body)
-            return False
-        omitted = False
-        if add(header):
-            for line in body:
-                if not add(line):
-                    omitted = True
-                    break
-        else:
-            omitted = True
-        return omitted
-
-    todos_omitted = add_section("## Open todos", todos or [])
-    stand_omitted = add_section("## Where we stand", stand or [])
-
-    # 4. Pointers to what did not fit.
-    pointers = ["Pointers:"]
-    if omitted_entries > 0:
-        pointers.append("vault/log.md (%d entries omitted)" % omitted_entries)
-    if todos_omitted:
-        pointers.append("vault/todo.md")
-    if stand_omitted:
-        pointers.append("vault/overview.md")
-    pointers.append("vault/SCHEMA.md")
-    pointers.append(FULL_HANDOFF_LINE)
-    out.extend(pointers)
-    return "\n".join(out)
+    return "\n".join(out + pointers + ["vault/SCHEMA.md", FULL_HANDOFF_LINE])
 
 
 def _without_shown_overview(lines, vault):

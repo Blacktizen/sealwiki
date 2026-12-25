@@ -9,7 +9,6 @@ import vault_locate
 import session_log
 import r1_rules
 import r1_guard
-import cloture_preuve
 
 
 def now():
@@ -99,34 +98,12 @@ def catchup(root, vault, current):
     prev = prev_list[0][1]
     entries = r1_guard.load_entries(prev)
 
-    last_gesture_entry = None
-    for entry, genre, commande in r1_rules.executed_calls(entries):
-        is_gesture = (genre == "write") or (genre == "bash" and r1_rules.gesture_in(commande))
-        if is_gesture:
-            last_gesture_entry = entry
-
-    if last_gesture_entry is None:
-        return None
-
-    idx = entries.index(last_gesture_entry)
-    for e in entries[idx + 1:]:
-        if e.get("event") == "close_sealed":
-            return None
-
     gestes = r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)
     # lot 39 : rien ne manque => rien a rattraper, pas de blocage pour rien
     if not gestes:
         return None
 
-    since = None
-    for e in entries:
-        if "ts" in e:
-            since = e["ts"]
-            break
-
-    pages = cloture_preuve.changed_pages(root, vault, since)
-
-    return {"session": current, "prev": prev, "ts": now(), "gestes": gestes, "pages": pages}
+    return {"session": current, "prev": prev, "ts": now(), "gestes": gestes}
 
 
 def catchup_left(rdata):
@@ -215,17 +192,7 @@ def _cmd_start():
         if c:
             lines.append("MODE RATTRAPAGE : la clôture de la session " + c["prev"] + " n'est pas scellée.")
             lines.append("Gestes sans entrée :")
-            if c["gestes"]:
-                for g in c["gestes"]:
-                    lines.append("- " + r1_rules.display_geste(g))
-            else:
-                lines.append("- aucun")
-            lines.append("Pages du vault modifiées depuis la dernière clôture scellée :")
-            if c["pages"]:
-                for p in c["pages"]:
-                    lines.append("- " + p)
-            else:
-                lines.append("- aucune")
+            lines += ["- " + r1_rules.display_geste(g) for g in c["gestes"]]
             jpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_add.py")
             lines.append(
                 "Aucun autre travail tant que ce n'est pas soldé : une entrée par geste avec python3 "

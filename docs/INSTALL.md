@@ -18,7 +18,7 @@ plugin : crochets et contexte injecté au démarrage.
 
 `sealwiki doctor` a huit lignes. Trois concernent l'inscription dans Claude Code :
 
-- **garde-fous** : les six crochets de `hooks.json` sont branchés ;
+- **garde-fous** : les six garde-fous sont branchés dans `hooks.json` ;
 - **plugin installé** : la copie en cache est identique à la source. Après une modification de la source,
   augmenter la version (`.claude-plugin/plugin.json`, `marketplace.json`) puis
   `claude plugin marketplace update sealwiki && claude plugin update sealwiki@sealwiki`, et redémarrer.

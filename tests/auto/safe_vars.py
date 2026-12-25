@@ -16,14 +16,6 @@ NOTICE = (
 USAGE = "usage: safe_vars.py --autotest | --notice\n"
 
 
-def _body_regions(text):
-    """Return the (start, end) spans of the heredoc bodies in text."""
-    regions = shell_vars.heredoc_regions(text)
-    if regions is None:
-        return []
-    return [(a, b) for a, b, _q in regions]
-
-
 def _autotest():
     fixtures = [
         ("S=/tmp/x; cp /tmp/a $S/g", "S=/tmp/x; cp /tmp/a /tmp/x/g"),

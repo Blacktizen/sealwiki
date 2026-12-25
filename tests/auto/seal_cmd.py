@@ -1,7 +1,6 @@
 """Self-tests of public/bin/seal_cmd.py: python3 tests/run.py seal_cmd"""
 import tempfile
 import shutil
-import close_check
 
 
 USAGE_MSG = "usage: seal_cmd.py seal [--project DIR] [--session ID] | verify [--project DIR] | --notice | --autotest"
