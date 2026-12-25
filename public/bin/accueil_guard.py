@@ -172,6 +172,10 @@ def without_memory(cwd, shelves=False):
     """Le dossier à équiper, ou "" s'il n'y a rien à faire."""
     if vault_locate.resolve(cwd)[0]:
         return ""
+    if cwd and not refused_memory(cwd):
+        import local_only
+        if local_only.bring_back(folder_of(cwd)) and vault_locate.resolve(cwd)[0]:  # wiped by git: its copy is back (0.6.0)
+            return ""
     if cwd and broken_link(cwd):  # a sub-folder with its own link, dead: that folder asks, whatever git says above it
         return _mark(cwd)[0]
     folder = folder_of(cwd)

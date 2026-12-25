@@ -28,6 +28,17 @@ def _sealed(vault):
         return True
 
 
+def _main_checkout(folder):
+    """The folder a git worktree was made from, "" when this is not a worktree."""
+    try:
+        with open(os.path.join(folder, ".git"), "r", encoding="utf-8") as handle:
+            own = os.path.join(folder, handle.readline().split(":", 1)[1].strip())
+        with open(os.path.join(own, "commondir"), "r", encoding="utf-8") as handle:
+            return os.path.dirname(os.path.normpath(os.path.join(own, handle.read().strip())))
+    except (OSError, IndexError, ValueError):
+        return ""
+
+
 def vault_of(folder):
     if not folder:
         return ""
@@ -43,6 +54,9 @@ def vault_of(folder):
                             target = os.path.join(folder, target)
                         target = os.path.normpath(target)
                         target = os.path.abspath(target)
+                        main = _main_checkout(folder) if not os.path.exists(target) and not os.path.isabs(os.path.expanduser(stripped)) else ""
+                        if main:  # a worktree: the memory is not in git, it stays beside the first checkout (0.6.0)
+                            target = os.path.normpath(os.path.join(main, stripped))
                         if not os.path.exists(target):  # a renamed project, already seen under its new name
                             import projets_connus
                             target = projets_connus.moved_to(target)

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.0 — unreleased
+- **The memory of a project is personal: it stays on your computer, never in git nor on GitHub.** Git ignores it, the close no longer commits it (`--commit` is accepted and does nothing), and Claude's push is refused when it would carry it. `keep-local` takes out of git a memory that an older version put there. Every close keeps a second copy, brought back if git wipes the folder.
 - Lighter: 22,749 lines installed become about 13,000, for the same behaviour. The self-tests move to `tests/` (`python3 tests/run.py`), out of what is installed; what nothing used is removed.
 - One program per gesture instead of three. A check that breaks never silences the others.
 - Work left unlogged by an earlier session is settled by the entry that names it; a second command was needed, and the end of every turn was held until then.

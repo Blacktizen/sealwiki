@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """write_guard.py - PreToolUse hook: refuses what writes, deletes, moves or disarms sealwiki's own state (its settings,
 the session journals, its code). Reads the hook payload on stdin, prints a refusal or nothing; an error is a refusal.
-A command made only of git and cd is never judged (2026-12-03: git was refused in the source repository)."""
+A command made only of git and cd is never judged (2026-12-03: git was refused in the source repository), except a
+push that would send a project's memory to a server (0.6.0)."""
 import json
 import os
 import re
@@ -26,6 +27,11 @@ def refusal(payload):
     if not isinstance(payload, dict):
         raise ValueError("payload is not an object")
     name, given, cwd = payload.get("tool_name"), payload.get("tool_input", {}), payload.get("cwd", os.getcwd())
+    if name == "Bash" and isinstance(given, dict):
+        import local_only
+        sent = local_only.refusal(given.get("command"), cwd)
+        if sent:
+            return sent
     if name not in JUDGED or (name == "Bash" and isinstance(given, dict) and is_git_only(given.get("command"))):
         return ""
     home = os.environ.get("SEALWIKI_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".sealwiki")

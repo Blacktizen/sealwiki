@@ -72,7 +72,7 @@ At the start of every session, two lines: it is on (and whether an update exists
 Nothing else, unless something is broken: then a third line, `⚠️ to fix: …`, sends you to `/sealwiki:doctor`.
 Messages are in English, or in French on a French system (`SEALWIKI_LANG=en|fr` to choose).
 
-Your vault is plain Markdown you can read, diff and push — see a real one in [`examples/demo/vault`](examples/demo/vault):
+Your vault is plain Markdown you can read — see a real one in [`examples/demo/vault`](examples/demo/vault):
 
 ```
 vault/
@@ -158,11 +158,12 @@ end). Against the answer key: sealwiki, CLAUDE.md and basic-memory 10/10, claude
 - **Decisions are kept:** when you state a decision in the conversation ("we go with SQLite", "from now on…"), the turn does not end until it is in the journal.
 - **An entry settles only what it names:** one vague note cannot clear several gestures at once.
 - **Every session of the project is checked** at the close, not only the last one.
-- **One project, one memory:** nothing else goes in it. What belongs to no project goes to a personal memory of its own, `~/sealwiki-personal` (or `$SEALWIKI_PERSONAL`), which sealwiki never commits.
+- **One project, one memory:** nothing else goes in it. What belongs to no project goes to a personal memory of its own, `~/sealwiki-personal` (or `$SEALWIKI_PERSONAL`).
 - **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` chains the log again without losing an entry and keeps a copy.
 - **Nothing lost at the end:** the seal records the size and fingerprint of the log; if its end disappears later (rollback, old copy, sync), `check`, `close --check` and the start-up resume say so.
 - **Fails closed:** an internal error of a guard refuses rather than lets through.
-- Push the vault's repository to a remote: the pushed history is your off-site copy.
+- **Personal, on your computer only:** the memory never goes into git nor to GitHub. Git ignores it, a push that would carry it is refused, and every close keeps a second copy in `~/.sealwiki/copies`, brought back if git wipes the folder. For an off-site copy, back up that folder to a disk of yours.
+- **A memory an older version put in git?** `sealwiki.py keep-local` takes it out and leaves it whole on the disk. Versions already sent stay in the remote history until you rewrite it.
 
 ## 🌱 Young, and improving with every release
 
@@ -193,7 +194,7 @@ python3 tools/verify_log.py vault/log.md      # OK … chain intact   |   BROKEN
 
 ## ❓ FAQ
 
-**Where is my memory?** In a `vault/` folder of your project: plain Markdown, in your own Git repository.
+**Where is my memory?** In a `vault/` folder of your project: plain Markdown, on your computer only: never in git, never on GitHub. A worktree shares the memory of its project; another computer needs its own copy of the folder.
 
 **What if I forget to close?** Your requests, changes and decisions reach the journal as you go. The close checks that nothing is missing and seals the session: say "close" before leaving, Claude reminds you.
 
@@ -211,7 +212,7 @@ python3 tools/verify_log.py vault/log.md      # OK … chain intact   |   BROKEN
 
 - You want an assistant that silently summarises everything: sealwiki asks for a journal entry instead.
 - A decision only said in conversation is kept when it is phrased as a decision ("we go with…", "from now on…"); a hint between the lines is not.
-- The seal proves the journal was not edited afterwards; it is not signed by a third party. Push the vault to a remote for an off-site copy.
+- The seal proves the journal was not edited afterwards; it is not signed by a third party.
 
 ## 🧰 Commands
 
@@ -221,7 +222,8 @@ In Claude Code: **`/sealwiki:doctor`** (status) and **`/sealwiki:close`** (close
 sealwiki.py doctor              # one OK/FAIL line per component, with the fix
 sealwiki.py check               # is the journal chain intact?
 sealwiki.py close --check       # is the session complete?
-sealwiki.py close --seal --commit # same check, then seal and commit the memory
+sealwiki.py close --seal        # same check, then seal and keep a second copy
+sealwiki.py keep-local          # take out of git a memory that an older version put there
 sealwiki.py repair              # chain the log again after a merge or a crash (a copy is kept)
 sealwiki.py repair --forget     # after you took a note out by hand (a password): it never comes back
 sealwiki.py init --name NAME    # create a vault by hand

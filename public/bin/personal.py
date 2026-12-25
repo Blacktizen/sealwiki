@@ -1,8 +1,7 @@
 """personal.py - the personal memory: one vault of its own, for what belongs to no project (2026-12-24, 0.5.9).
 
 One vault, one project, and nothing else in it. What is said outside any project (health, family, an idea) goes
-here, never into a project, and never into git: the folder holds a .gitignore that ignores everything, and
-close --commit refuses to commit it. It is not listed among the projects a folder can be attached to."""
+here, never into a project, and never into git. It is not listed among the projects a folder can be attached to."""
 import datetime
 import glob
 import os

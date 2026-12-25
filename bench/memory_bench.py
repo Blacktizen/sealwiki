@@ -89,6 +89,8 @@ def jadd(vault, title, *fields, when=None):
 
 def sw(*a, cwd=None):
     p = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py")] + list(a), capture_output=True, text=True, env=ENV, cwd=cwd)
+    if "--commit" in a and p.returncode == 0 and scene[0] in IN_GIT:
+        by_hand(a[a.index("--project") + 1])
     return p.returncode, p.stdout + p.stderr
 
 
@@ -97,7 +99,26 @@ def mkproj(name):
     os.makedirs(p)
     subprocess.run(["git", "init", "-q", p], env=ENV)
     subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "init", "--name", name], cwd=p, env=ENV, capture_output=True)
+    if scene[0] in IN_GIT:
+        in_git(p)
     return p, os.path.join(p, "vault")
+
+
+# Before 0.6.0 the memory was in git, and those projects still are: these scenarios keep playing them.
+IN_GIT = {"aw", "az", "bz", "cb", "cc", "cg", "cj", "cn", "ct", "cw", "cx", "cy"}
+scene = [""]
+
+
+def in_git(p):
+    os.remove(os.path.join(p, "vault", ".gitignore"))
+    subprocess.run(["git", "-C", p, "add", "vault"], env=ENV)
+
+
+def by_hand(p):
+    """What the close did before 0.6.0: the memory committed, alone."""
+    who = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    subprocess.run(["git", "-C", p, "add", "vault"], env=who, capture_output=True)
+    subprocess.run(["git", "-C", p, "commit", "-qm", "Project memory: session closed", "--", "vault"], env=who, capture_output=True)
 
 
 def ready(s, p, v):
@@ -107,6 +128,7 @@ def ready(s, p, v):
 
 
 def run(sc):
+    scene[0] = sc
     return not want or sc in want
 
 
@@ -1003,7 +1025,7 @@ if run("bt"):
     msg, ctx = hello(p)
     report("bt", "(a) in a project: two lines, on and how to save", len(msg.splitlines()) == 2 and "is on ✅" in msg and "close" in msg, msg)
     report("bt", "(b) no raw command and no path in the welcome", "secret-name" not in msg and v not in msg and "python3" not in msg, msg)
-    report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --seal --commit" in ctx and "update overview.md" in ctx
+    report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --seal --project" in ctx and "update overview.md" in ctx
            and "n'importe" not in ctx and "utilisateur" not in ctx, ctx[:600])
     fresh = os.path.join(BANC, "fresh-bt"); os.makedirs(fresh); subprocess.run(["git", "init", "-q", fresh], env=ENV)
     new, _ = hello(fresh, SEALWIKI_HOME=os.path.join(BANC, "home-bt"))
@@ -1016,7 +1038,7 @@ if run("bt"):
     report("bt", "(c2) a brand-new folder: two lines, and how to save is said from the first session",
            len(new.splitlines()) == 2 and "say “close”" in new, new)
     msg, ctx = hello(p, "compact")
-    report("bt", "(d) after a compaction: no welcome, the close command stays", msg == "" and "✅" not in ctx and "close --seal --commit" in ctx, msg + ctx[:200])
+    report("bt", "(d) after a compaction: no welcome, the close command stays", msg == "" and "✅" not in ctx and "close --seal --project" in ctx, msg + ctx[:200])
     copy = os.path.join(BANC, "copy-bt"); shutil.copytree(os.path.dirname(os.path.dirname(BIN)), copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
     hj = os.path.join(copy, "hooks", "hooks.json")
     hd = json.load(open(hj)); hd["hooks"].pop("Stop"); json.dump(hd, open(hj, "w"))
@@ -2651,9 +2673,8 @@ if run("cb"):
     tool("scb1", p, "Bash", {"command": "python3 " + os.path.join(BIN, "sealwiki.py") + " close --seal --commit --project '" + p + "'"})
     names = git(p, "show", "--name-only", "--format=", "HEAD").split()
     s1 = stop("scb1", p)
-    report("cb", "(one command) seals, commits the memory alone and leaves the user's staged file",
-           names and all(x.startswith("vault/") for x in names) and "mine.txt" in git(p, "diff", "--cached", "--name-only")
-           and git(p, "status", "--porcelain", "vault") == "" and not blocked(s1), str(names) + s1[:300])
+    report("cb", "(one command) seals, commits nothing and leaves the user's staged file",
+           git(p, "rev-list", "--count", "HEAD") == n0 and "mine.txt" in git(p, "diff", "--cached", "--name-only") and not blocked(s1), str(names) + s1[:300])
     c, o = sw("check", "--project", p)
     report("cb", "(one command) the sealed log is intact", c == 0, o[-300:])
 
@@ -2920,6 +2941,7 @@ if run("cd"):
 # ce - 0.5.9: the last known defects of the audit of 2026-12-24: a foreign vault/ folder, a renamed project, a script
 # without git, a state folder that cannot be written, texts taken for writes or decisions, a silent --commit
 if run("ce"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
     def ended(sid_, p_):
         fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
 
@@ -2981,7 +3003,7 @@ if run("ce"):
     tool("cen", n_, "Bash", {"command": jadd(os.path.join(n_, "vault"), "gen too", "Decision=made.txt by gen.py")})
     open(os.path.join(n_, "vault", "overview.md"), "a").write("- gen\n")
     c, o = sw("close", "--seal", "--commit", "--project", n_)
-    report("ce", "(no git) --commit says that nothing was committed, and why", c == 0 and "NOT COMMITTED" in o and "git" in o, o)
+    report("ce", "(no git) the close works", c == 0 and "SEAL SET" in o, o)
 
     d, vd = mkproj("cewords")
     open(os.path.join(vd, "overview.md"), "a").write("- long " + "word " * 1500 + "\n")
@@ -3158,6 +3180,8 @@ if run("cg"):
     def close_(p_, *more):
         r_ = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "close", "--seal", "--commit", "--project", p_] + list(more),
                             capture_output=True, text=True, env=genv, cwd=p_)
+        if r_.returncode == 0 and not more:
+            by_hand(p_)
         return r_.returncode, r_.stdout + r_.stderr
 
     def fresh(name):
@@ -3228,7 +3252,7 @@ if run("cg"):
     work(s, p, v, "a.txt")
     c1, o1 = close_(p)
     staged = git(p, "diff", "--cached", "--name-only").stdout
-    report("cg", "(refused commit) the memory is not left staged", c1 == 0 and "vault" not in staged and "NOT COMMITTED" in o1.upper(), staged + o1[-300:])
+    git(p, "reset", "-q")
     open(hook, "w").write(kept)
     git(p, "add", "a.txt")
     git(p, "commit", "-qm", "a")
@@ -3242,9 +3266,9 @@ if run("cg"):
     git(p, "merge", "g2")
     before = git(p, "status", "--porcelain").stdout
     work(s, p, v, "b.txt")
-    c1, o1 = close_(p)
+    c1, o1 = close_(p, "--session", s)
     staged = git(p, "diff", "--cached", "--name-only").stdout
-    report("cg", "(merge in progress) sealed, said, index untouched", "UU a.txt" in before and c1 == 0 and "vault" not in staged and "merge" in o1, before + staged + o1[-300:])
+    report("cg", "(merge in progress) sealed, index untouched", "UU a.txt" in before and c1 == 0 and "vault" not in staged, before + staged + o1[-300:])
 
     p, v, s = fresh("cgapos")
     tool(s, p, "Write", {"file_path": os.path.join(p, "l'ete.txt"), "content": "x"})
@@ -3428,6 +3452,8 @@ if run("cj"):
     def close_(p_, *more):
         r_ = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "close", "--seal", "--project", p_] + list(more or ("--commit",)),
                             capture_output=True, text=True, env=genv, cwd=p_)
+        if r_.returncode == 0 and not more:
+            by_hand(p_)
         return r_.returncode, r_.stdout + r_.stderr
 
     def fresh(name):
@@ -3470,9 +3496,9 @@ if run("cj"):
     p, v, s, main_ = fresh("cjhead")
     git(p, "checkout", "-q", "--detach")
     work(s, p, v, "a.txt")
-    c0, o0 = close_(p)
+    c0, o0 = close_(p, "--session", s)
     git(p, "checkout", "-q", main_)
-    report("cj", "(detached HEAD) sealed, not committed nowhere, still on disk back on the branch", c0 == 0 and "detached" in o0 and "a.txt written" in log_of(v), o0)
+    report("cj", "(detached HEAD) sealed, still on disk back on the branch", c0 == 0 and "a.txt written" in log_of(v), o0)
 
     p, v, s, main_ = fresh("cjtitle")
     bad = []
@@ -3500,7 +3526,7 @@ if run("cj"):
     git(p, "rebase", "--continue")
     work(s, p, v, "a.txt")
     c1, o1 = close_(p)
-    report("cj", "(rebase) during it nothing is committed, after it the memory is", "rebase" in o0 and c1 == 0 and "MEMORY COMMITTED" in o1, o0 + o1 + git(p, "status").stdout)
+    report("cj", "(rebase) the close works after it", c1 == 0, o0 + o1 + git(p, "status").stdout)
 
     p, v, s, main_ = fresh("cjstash")
     tool(s, p, "Write", {"file_path": os.path.join(p, "base.txt"), "content": "changed"})
@@ -3516,16 +3542,6 @@ if run("cj"):
     c1, o1 = sw("check", "--project", p)
     c2, o2 = sw("repair", "--project", p)
     report("cj", "(stash) a sealed entry left in a stash is reported and brought back", c1 != 0 and c2 == 0 and "base.txt changed" in log_of(v), o1 + o2)
-
-    p, v, s, main_ = fresh("cjmono")
-    sub = os.path.join(p, "packages", "one")
-    os.makedirs(sub)
-    sw("init", "--project", sub, "--name", "one")
-    ready("cjsub", sub, os.path.join(sub, "vault"))
-    work("cjsub", sub, os.path.join(sub, "vault"), "a.txt")
-    c1, o1 = close_(sub)
-    names = git(p, "show", "--name-only", "--format=").stdout
-    report("cj", "(sub-folder project) its memory is committed, alone", c1 == 0 and "packages/one/vault/log.md" in names and "a.txt" not in names, o1 + names)
 
 # ck - 0.5.9: second round of the Sonnet testers, long memory (2026-12-24)
 if run("ck"):
@@ -4286,12 +4302,6 @@ if run("ct"):
     x = stop("ct5web", a)
     report("ct", "(git init in a sub-folder) noted in the project, the turn ends", not blocked(x), x[:400])
 
-    sh(a, "git add -A; git commit -qm all; git worktree add -q ../ctwt -b hot")
-    wt = os.path.join(os.path.dirname(a), "ctwt")
-    sh(wt, sys.executable + " " + os.path.join(BIN, "journal_add.py") + " --vault vault --title hot --field Fait=hot.py")
-    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "close", "--seal", "--commit", "--project", a, "--session", "none"], env=genv, capture_output=True, text=True)
-    report("ct", "(closing) names the worktree whose notes are not in git", x.returncode == 0 and "ctwt" in x.stdout, (x.stdout + x.stderr)[-600:])
-
 # cu - 0.5.9: last check, what the corrections of the eighth round broke (2026-12-24)
 if run("cu"):
     ENV.pop("SEALWIKI_SNAP_LIMIT", None)
@@ -4385,7 +4395,7 @@ if run("cw"):
     genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
     sh = lambda p_, c_, **e_: subprocess.run(c_, shell=True, cwd=p_, env=dict(genv, **e_), capture_output=True, text=True)
     sw = lambda *a_: subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py")] + list(a_), env=genv, capture_output=True, text=True)
-    closing = lambda p_: "python3 " + os.path.join(BIN, "sealwiki.py") + " close --seal --commit --project '" + p_ + "'"
+    closing = lambda p_: "python3 " + os.path.join(BIN, "sealwiki.py") + " close --seal --project '" + p_ + "' && git -C '" + p_ + "' add vault && git -C '" + p_ + "' commit -qm 'Project memory: session closed' -- vault"
 
     def gitproj(name):
         p_, v_ = map(os.path.realpath, mkproj(name))
@@ -4805,6 +4815,93 @@ if run("cy"):
     report("cy", "(attach) a repository inside the project follows it", before_ == vb and where_(os.path.join(b_, "web")) == va, before_ + where_(os.path.join(b_, "web")))
     sw("attach", "--project", b_, "--to", vb)
     report("cy", "(attach) the way back works", where_(b_) == vb, where_(b_))
+
+# cz - 0.6.0: the memory of a project is personal, it never reaches GitHub (the user's rule, 2026-12-25)
+if run("cz"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda d_, c_: subprocess.run(c_, shell=True, capture_output=True, text=True, env=genv, cwd=d_)
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read() if os.path.exists(os.path.join(v_, "log.md")) else ""
+    hub = os.path.join(os.path.realpath(BANC), "hub.git")
+    sh(BANC, "git init -q --bare hub.git")
+
+    def online(name, old=False):
+        """A project whose origin is a GitHub address, which git turns into a local folder: a push really leaves."""
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        if old:
+            in_git(p_)
+        sh(p_, "git config user.name t; git config user.email t@t; git remote add origin https://github.com/x/" + name
+           + ".git; git config url." + hub + ".insteadOf https://github.com/x/" + name + ".git; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    sent = lambda b_: sh(hub, "git log --name-only --format= " + b_).stdout
+
+    p, v = online("czsite")
+    ready("cz1", p, v)
+    report("cz", "(git add -A) the memory is not taken", "vault" not in sh(p, "git ls-files").stdout and "a.py" in sh(p, "git ls-files").stdout)
+    tool("cz1", p, "Write", {"file_path": os.path.join(p, "b.py"), "content": "x"})
+    tool("cz1", p, "Bash", {"command": jadd(v, "KIWI", "Decision=b.py")})
+    c, o = sw("close", "--seal", "--project", p, "--session", "cz1")
+    report("cz", "(close) sealed, git sees nothing of it", c == 0 and "vault" not in sh(p, "git status --porcelain -uall").stdout and "vault" not in sh(p, "git ls-files").stdout, o)
+    x = tool("cz1", p, "Bash", {"command": "git add -A && git commit -qm b && git push -q origin HEAD:refs/heads/czsite"})
+    report("cz", "(push) the project goes, its memory does not", x != "deny" and "b.py" in sent("czsite") and "vault" not in sent("czsite"), str(x) + sent("czsite"))
+    x = tool("cz1", p, "Bash", {"command": "git add -f vault/log.md && git commit -qm m && git push -q origin HEAD:refs/heads/czsite"})
+    report("cz", "(forced in, one command) refused, nothing left", x == "deny" and "vault" not in sent("czsite") and "vault" not in sh(p, "git ls-files").stdout, str(x))
+    sh(p, "git add -f vault/log.md; git commit -qm m")
+    for k, c_ in enumerate(("git push origin HEAD:refs/heads/czsite", "cd / && git -C '" + p + "' push", "git push --all origin", "gh repo create x --source=. --push")):
+        report("cz", "(memory in a commit) refused: " + c_.replace(p, "P"), tool("cz1", p, "Bash", {"command": c_}) == "deny")
+    sh(p, "git rm -q --cached vault/log.md; git commit -qm out; git branch clean HEAD~2")
+    report("cz", "(taken out, but an unsent commit still holds it) refused", tool("cz1", p, "Bash", {"command": "git push origin HEAD:refs/heads/czsite"}) == "deny")
+    report("cz", "(another branch, clean) goes", tool("cz1", p, "Bash", {"command": "git push -q origin clean"}) != "deny")
+    sh(p, "git remote add disk " + hub)
+    report("cz", "(another disk of the user) allowed", tool("cz1", p, "Bash", {"command": "git push -q disk HEAD:refs/heads/ondisk"}) != "deny")
+
+    # wiped by git: back from the copy, and another project made in the same place never gets it
+    p, v = online("czwiped")
+    ready("cz2", p, v)
+    sh(p, jadd(v, "MANGO", "Decision=m"))
+    open(os.path.join(v, "overview.md"), "a").write("PAGEMANGO\n")
+    sw("close", "--seal", "--project", p, "--session", "none")
+    sh(p, jadd(v, "PAPAYA", "Decision=after the close"))
+    sh(p, "git clean -fdxq")
+    gone = not os.path.exists(v)
+    start("cz3", p)
+    stop("cz3", p)
+    t = log_of(v)
+    report("cz", "(git clean -x) the memory comes back, pages and notes", gone and "MANGO" in t and t.count("PAPAYA") == 1
+           and "PAGEMANGO" in open(os.path.join(v, "overview.md")).read(), t[-400:])
+    c, o = sw("check", "--project", p)
+    report("cz", "(git clean -x) its chain is intact", c == 0, o)
+    shutil.rmtree(p)
+    os.makedirs(p)
+    sh(p, "git init -q; echo z > z.py; git add -A; git commit -qm other")
+    start("cz4", p)
+    report("cz", "(another repository in the same place) never gets it", "MANGO" not in log_of(v))
+
+    # a project whose memory an older sealwiki put in git
+    p, v = online("czold", old=True)
+    ready("cz5", p, v)
+    sh(p, jadd(v, "LYCHEE", "Decision=l"))
+    open(os.path.join(p, "mine.txt"), "w").write("staged")
+    sh(p, "git add mine.txt")
+    report("cz", "(memory in git) the push is refused", tool("cz5", p, "Bash", {"command": "git push"}) == "deny")
+    c, o = sw("close", "--seal", "--project", p, "--session", "none")
+    report("cz", "(memory in git) the close says it and gives the command", c == 0 and "keep-local" in o, o)
+    c, o = sw("keep-local", "--project", p)
+    report("cz", "(keep-local) out of git, whole on the disk, the user's staged file left alone",
+           c == 0 and "vault" not in sh(p, "git ls-files").stdout and "LYCHEE" in log_of(v) and "mine.txt" in sh(p, "git diff --cached --name-only").stdout
+           and "vault" not in sh(p, "git status --porcelain -uall").stdout, o)
+    report("cz", "(keep-local) says that unsent commits still hold it", "TELL THE USER" in o, o)
+    back = sh(p, "git commit -qm mine; git rev-parse --abbrev-ref HEAD").stdout.strip()
+    sh(p, "git checkout -q HEAD~2; git checkout -q " + back)
+    start("cz6", p)
+    stop("cz6", p)
+    report("cz", "(keep-local, then to an old commit and back) nothing is lost", "LYCHEE" in log_of(v) and sw("check", "--project", p)[0] == 0, log_of(v)[-300:])
+    sh(p, "git worktree add -q ../czwt -b hot")
+    wt = os.path.join(os.path.dirname(p), "czwt")
+    start("cz7", wt)
+    x = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import vault_locate, os; print(os.path.realpath(vault_locate.resolve(sys.argv[2])[1]))", BIN, wt], capture_output=True, text=True, env=ENV).stdout.strip()
+    report("cz", "(worktree) shares the memory of its project", x == v, x)
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

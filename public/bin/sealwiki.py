@@ -20,7 +20,7 @@ HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 VERSION = "0.6.0"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
-CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules", "attach")
+CORE_NAMES = ("doctor", "init", "check", "repair", "close", "keep-local", "seal-history", "version", "modules", "attach")
 
 NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
               "C'est un nouveau projet : sa mémoire se crée toute seule avant le premier fichier écrit, ne pose aucune question et fais sa demande. "
@@ -32,7 +32,7 @@ NO_PROJECT_SANS = ("sealwiki : le dossier %s n'a pas encore de m\u00e9moire de p
                    "Aucun projet connu : cr\u00e9e la m\u00e9moire sans rien demander : "
                    "python3 %s --root %s --name %s, puis fais sa demande. Ensuite, après chaque fichier écrit ou commit, "
                    "note-le d'une entrée de journal (journal_add.py, --vault <dossier>/vault) avant de répondre.")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | attach [--project DIR] --to NAME_OR_MEMORY | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--commit] [--project DIR] [--session ID] | version | modules | --notice"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | attach [--project DIR] --to NAME_OR_MEMORY | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints six VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture, garde-fous.\n"
@@ -395,8 +395,8 @@ def _ligne_version():
     return "➡️ 🦭 sealwiki " + VERSION + " branché ✅ à jour"
 ORDRE = "Commence ta première réponse à l'utilisateur par ces deux lignes, mot pour mot :"
 SIMPLE = ("Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau "
-          "ni de nombre de fichiers, sauf s'il le demande. Si le projet est sous git, la mémoire (vault/) "
-          "se commite à la clôture, sans lui poser la question. S'il veut rattacher ce dossier à un autre projet, une seule commande, "
+          "ni de nombre de fichiers, sauf s'il le demande. La mémoire (vault/) est personnelle : "
+          "elle reste sur cet ordinateur, jamais dans git ni sur GitHub. S'il veut rattacher ce dossier à un autre projet, une seule commande, "
           "jamais à la main : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " attach --project <ce dossier> --to <nom du projet>.")
 # Réservé à /sealwiki:doctor : les gestes anciens (la garde les réclame à Claude), un projet jamais clos
 # (la 2e ligne dit déjà comment clore), la copie de développement et l'installation : si ce crochet
@@ -504,8 +504,8 @@ def _doctor_hook():
                 bandeau.append(_a_reparer(noms))
             context = (SIMPLE + "\nQuand l'utilisateur demande de clore ou d'enregistrer la session, dans n'importe quelle langue "
                        "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, "
-                       "la suite) et todo.md, en un seul geste (inutile de relire une page déjà montrée plus haut, ni d'écrire une entrée pour ces deux pages), puis UNE commande, qui contrôle, scelle et commite la mémoire : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py"))
-                       + " close --seal --commit --project " + shlex.quote(root) + ". Si elle nomme un manque, écris l'entrée demandée et relance-la.")
+                       "la suite) et todo.md, en un seul geste (inutile de relire une page déjà montrée plus haut, ni d'écrire une entrée pour ces deux pages), puis UNE commande, qui contrôle, scelle et garde une copie de la mémoire : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py"))
+                       + " close --seal --project " + shlex.quote(root) + ". Si elle nomme un manque, écris l'entrée demandée et relance-la.")
         if not _can_keep():  # 2026-12-24 (0.5.9): "on" while nothing could be kept was a lie
             bandeau[0] = "🔴 sealwiki ne peut rien enregistrer : le dossier " + _home() + " n'est pas inscriptible"
         out = {}
@@ -647,6 +647,11 @@ def main(argv=None):
         code, lines = init_cmd.init(project, name)
         print("\n".join(lines))
         return code
+    if argv and argv[0] == "keep-local" and (len(argv) == 1 or len(argv) == 3 and argv[1] == "--project"):
+        import local_only
+        code, lines = local_only.keep_local(argv[2] if len(argv) == 3 else os.getcwd())
+        print("\n".join(lines))
+        return code
     if argv and argv[0] == "attach":
         import attach_cmd
         return attach_cmd.main(argv[1:])
@@ -690,8 +695,7 @@ def main(argv=None):
         rest = argv[2:]
         project = os.path.abspath(os.getcwd())
         session = None
-        commit = "--commit" in rest  # 2026-12-24 (0.5.9): check, seal and commit the memory in one command
-        rest = [a for a in rest if a != "--commit"]
+        rest = [a for a in rest if a != "--commit"]  # accepted, and without effect: the memory never goes into git (0.6.0)
         i = 0
         while i < len(rest):
             if rest[i] == "--project" and i + 1 < len(rest):
@@ -704,8 +708,9 @@ def main(argv=None):
                 sys.stderr.write(USAGE_MSG + "\n")
                 return 2
         code, lines = seal_cmd.seal(project, session)
-        if commit and code == 0:
-            lines = lines + seal_cmd.commit_memory(project) + seal_cmd.unsaved_worktrees(project)
+        if code == 0:
+            import local_only
+            lines = lines + local_only.after_close(project)
         print("\n".join(lines))
         return code
     if argv and argv[0] == "doctor":

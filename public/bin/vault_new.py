@@ -59,6 +59,8 @@ def create(root, name, today):
             os.makedirs(parent, exist_ok=True)
         with open(full_path, "w", encoding="utf-8") as f:
             f.write(content)
+    import local_only
+    local_only.hide(vault)  # the memory never goes into git (0.6.0)
     return sorted(files.keys())
 
 

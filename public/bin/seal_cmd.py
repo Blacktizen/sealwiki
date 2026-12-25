@@ -288,69 +288,6 @@ def reseal_manifest(project, entries_before):
         return
 
 
-def unsaved_worktrees(project):
-    """One line per other worktree of the same repository whose memory holds notes git does not have yet: removing that
-    worktree would lose them (2026-12-24, 0.5.9)."""
-    root, _vault = vault_locate.resolve(os.path.abspath(project))
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    run = lambda *args: subprocess.run(["git"] + list(args), capture_output=True, text=True, env=env, timeout=10).stdout
-    out = []
-    try:
-        for line in run("-C", root, "worktree", "list", "--porcelain").splitlines() if root else ():
-            tree = line[len("worktree "):] if line.startswith("worktree ") else ""
-            if not tree or os.path.realpath(tree) == os.path.realpath(root) or not os.path.isfile(os.path.join(tree, "vault", "log.md")):
-                continue
-            if run("-C", tree, "status", "--porcelain", "--", "vault").strip():
-                out.append("MÉMOIRE NON COMMITÉE : " + tree + " (worktree) -> close --seal --commit --project " + shlex.quote(tree))
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return out
-
-
-def commit_memory(project):
-    """After the seal, commit the memory folder and nothing else (2026-12-24, 0.5.9). One line of report, never an
-    error: the seal is already set. Only when the memory lives inside the project's own git repository; what the
-    user staged elsewhere stays staged."""
-    root, vault = vault_locate.resolve(os.path.abspath(project))
-    import personal
-    if not root or not vault:
-        return []
-    if personal.is_personal(vault):
-        return ["Mémoire personnelle : jamais mise dans git"]
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith(("GIT_AUTHOR", "GIT_COMMITTER"))}
-
-    def git(*args):
-        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, env=env, timeout=60)
-
-    try:
-        top = git("rev-parse", "--show-toplevel")
-        real = os.path.realpath(vault)
-        over = os.path.realpath(top.stdout.strip()) if top.returncode == 0 else ""
-        # a project in a sub-folder of a repository is committed there, except in a repository of the whole home folder
-        if not over or over == os.path.realpath(os.path.expanduser("~")) or not real.startswith(os.path.realpath(root) + os.sep):
-            return ["MÉMOIRE NON COMMITÉE : elle n'est pas dans un dépôt git du projet ; elle est bien enregistrée sur le disque"]
-        if git("check-ignore", "-q", "--", real).returncode == 0:
-            return ["MÉMOIRE NON COMMITÉE : git l'ignore (.gitignore) ; elle est bien enregistrée sur le disque"]
-        for state in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply"):  # REBASE_HEAD outlives the rebase
-            if os.path.exists(os.path.join(root, git("rev-parse", "--git-path", state).stdout.strip())):
-                return ["MÉMOIRE NON COMMITÉE : une fusion (git merge, rebase) est en cours ; elle est bien enregistrée sur le disque"]
-        if git("symbolic-ref", "-q", "HEAD").returncode != 0:
-            return ["MÉMOIRE NON COMMITÉE : git n'est sur aucune branche (HEAD détachée) ; elle est bien enregistrée sur le disque"]
-        staged = git("diff", "--cached", "--quiet", "--", real).returncode != 0
-        done = git("add", "--", real)
-        if done.returncode == 0 and git("diff", "--cached", "--quiet", "--", real).returncode == 0:
-            return []
-        if done.returncode == 0:
-            done = git("commit", "-q", "-m", "Project memory: session closed", "--", real)
-        if done.returncode == 0:
-            return ["MÉMOIRE COMMITÉE"]
-        if not staged:  # never left for the user's next commit
-            git("reset", "-q", "--", real)
-        return ["MÉMOIRE NON COMMITÉE : " + " ".join((done.stderr or done.stdout).split())[:200]]
-    except (OSError, subprocess.SubprocessError) as error:
-        return ["MÉMOIRE NON COMMITÉE : " + str(error)[:200]]
-
-
 def verify_manifest(project):
     """Compare each raw file listed in the manifest with its recorded sha, then the journal.
     Return (code, lines).
