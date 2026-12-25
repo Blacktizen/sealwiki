@@ -85,7 +85,8 @@ def _fallback_resume(lines, budget=RESUME_LIMIT - POINTER_RESERVE):
     size = lambda: len("\n".join(out))
     said = [b for b in blocks if not b[0].endswith("Demandes de la session")] or blocks  # a decision before the requests
     titles = []
-    for block in said[-1:] + [b for b in reversed(blocks) if b is not said[-1]]:
+    # the last entry, then the conventions of the project, then the newest first
+    for block in said[-1:] + sorted((b for b in reversed(blocks) if b is not said[-1]), key=lambda b: "convention" not in b[0].lower()):
         if block is said[-1] or size() + len("\n".join(block)) < budget:
             out += block
         else:

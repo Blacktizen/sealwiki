@@ -151,6 +151,7 @@ def run_autotest():
                and "Never edit an old log entry" in context5
                and "LastDecision" in context5
                and "Conventions demo" in context5
+               and "Kata: <slug>" in context5  # whole, not its title only
                and "vault/log.md" in context5
                and FULL_HANDOFF_LINE in context5
                and len(context5) < RESUME_LIMIT + PARTS * 20)
@@ -158,6 +159,14 @@ def run_autotest():
                         "entry present, log pointer for omitted entries, "
                         "under %d across the parts" % (RESUME_LIMIT + PARTS * 20), ok5,
                         "len=%d" % len(context5)))
+
+        # Test 5b: little room -> the last entry and the convention entry whole, the long ones by their title.
+        lines = ["# t", "Log: ok", "## Recent decisions", "### Conventions demo", "Decision: KEEPKATA"]
+        for n in range(4):
+            lines += ["### long %d" % n, "Decision: " + "x " * 400]
+        cut = _fallback_resume(lines + ["### Last", "Decision: LASTONE"], 1000)
+        ok5b = "KEEPKATA" in cut and "LASTONE" in cut and "x x" in cut
+        results.append(("5b the conventions come before the newest long entries", ok5b, cut[-300:]))
 
         # Test 6: big vault fixture -> parts 1 and 2 non empty, each under
         # 10000 characters, the five witnesses present in the concatenation.

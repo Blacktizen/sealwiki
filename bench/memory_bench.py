@@ -1679,6 +1679,32 @@ if run("bc"):
                             "reason": "exit", "transcript_path": ""}, p2)
         s5 = start("sbc5", p2)
         report("bc", "(c) and the next session is not told again", "RATTRAPAGE" not in s5.upper(), s5[:300])
+        # (d) two files left, one noted; the new session writes a file of its own: the other one still waits
+        p3, v3 = mkproj("catchtwo")
+        ready("sbc6", p3, v3)
+        for name in ("d1.txt", "d2.txt"):
+            tool("sbc6", p3, "Write", {"file_path": os.path.join(p3, name), "content": "b\n"})
+        stop("sbc6", p3)
+        fire("SessionEnd", {"session_id": "sbc6", "cwd": p3, "hook_event_name": "SessionEnd", "reason": "exit", "transcript_path": ""}, p3)
+        start("sbc7", p3)
+        catch = lambda: subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "stop"], capture_output=True, text=True, env=ENV, cwd=p3,
+                                       input=json.dumps({"session_id": "sbc7", "cwd": p3, "hook_event_name": "Stop", "stop_hook_active": False})).stdout
+        tool("sbc7", p3, "Write", {"file_path": os.path.join(p3, "d3.txt"), "content": "b\n"})
+        x = catch()
+        report("bc", "(d) a file of the new session does not hide the two of the old one", "d1.txt" in x and "d2.txt" in x and "d3.txt" not in x, x[:300])
+        tool("sbc7", p3, "Bash", {"command": jadd(v3, "d1.txt repris", "Decision=d1.txt et d3.txt")})
+        x = catch()
+        report("bc", "(d) one of two noted: the other one still waits, alone", "d2.txt" in x and "d1.txt" not in x, x[:300])
+        tool("sbc7", p3, "Bash", {"command": jadd(v3, "d2.txt repris", "Decision=d2.txt")})
+        x = catch()
+        report("bc", "(d) both noted: free", x.strip() == "", x[:300])
+        # (e) a dead session with a decision said and nothing done holds nobody
+        p4, v4 = mkproj("catchsaid")
+        ready("sbc8", p4, v4)
+        prompt("sbc8", p4, "On garde sqlite pour toujours, c'est décidé.")
+        fire("SessionEnd", {"session_id": "sbc8", "cwd": p4, "hook_event_name": "SessionEnd", "reason": "exit", "transcript_path": ""}, p4)
+        s9 = start("sbc9", p4)
+        report("bc", "(e) only a decision said: its request is kept, no RATTRAPAGE", "RATTRAPAGE" not in s9.upper() and "sqlite" in open(os.path.join(v4, "log.md")).read(), s9[:300])
     finally:
         if old_lang is None:
             ENV.pop("SEALWIKI_LANG", None)

@@ -98,6 +98,9 @@ def catchup(root, vault, current):
     prev = prev_list[0][1]
     entries = r1_guard.load_entries(prev)
 
+    if not any(genre == "write" or r1_rules.gesture_in(command) for _, genre, command in r1_rules.executed_calls(entries)):
+        return None  # only talk: its requests are kept, nobody is held for it
+
     gestes = r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)
     # lot 39 : rien ne manque => rien a rattraper, pas de blocage pour rien
     if not gestes:
@@ -107,11 +110,16 @@ def catchup(root, vault, current):
 
 
 def catchup_left(rdata):
-    """What the catch-up still waits for: the gestures of the session before that no entry names, the entries of this
-    session counted (0.6.0; before, a second closing command was the only way out)."""
-    entries = r1_guard.load_entries(rdata.get("prev") or "") + r1_guard.load_entries(rdata["session"])
-    waiting = {str(g) for g in r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)}
-    return [g for g in rdata.get("gestes") or [] if str(g) in waiting]
+    """What the catch-up still waits for: the gestures of the session before that no entry names, the notes of this
+    session counted, not its own gestures (0.6.0; before, a second closing command was the only way out)."""
+    before = r1_guard.load_entries(rdata.get("prev") or "")
+    mine = r1_guard.load_entries(rdata["session"])
+    notes = {e.get("id") for e in mine if e.get("event") == "tool_before"
+             and re.search(r"journal[-_](add|ajout)", str(e.get("tool")) + str(e.get("input")))}
+    missing = lambda entries: r1_rules.missing_log(entries, r1_guard.exempt, landed=r1_guard.entry_landed)
+    old = {path for item in missing(before) for path in getattr(item, "paths", ())}
+    return [item for item in missing(before + [e for e in mine if e.get("id") in notes])
+            if not getattr(item, "paths", ()) or old & set(item.paths)]
 
 
 def targets_vault(payload, vault):
