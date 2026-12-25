@@ -64,7 +64,14 @@ def copy(root, vault):
     ident = projets_connus.memory_id(vault)
     if not ident:
         return ""
-    place = os.path.join(_copies(), ident[:20])
+    place, held = os.path.join(_copies(), ident[:20]), tracked(vault)
+    try:
+        with open(os.path.join(place, "place.json"), "r", encoding="utf-8") as handle:
+            before = json.load(handle)
+        if held and before.get("in_git") is False and before.get("vault") == os.path.realpath(vault):
+            return place  # an old commit is checked out and shows an old memory: the good copy stays as it is
+    except (OSError, ValueError, AttributeError):
+        pass
     try:
         for here, folders, files in os.walk(vault):
             folders[:] = [f for f in folders if f != ".git"]
@@ -80,7 +87,7 @@ def copy(root, vault):
                 shutil.copy2(one, two + ".new")
                 os.replace(two + ".new", two)
         with open(os.path.join(place, "place.json"), "w", encoding="utf-8") as handle:
-            json.dump({"root": os.path.realpath(root), "vault": os.path.realpath(vault), "birth": _birth(root)}, handle)
+            json.dump({"root": os.path.realpath(root), "vault": os.path.realpath(vault), "birth": _birth(root), "in_git": held}, handle)
     except OSError:
         return ""
     return place
@@ -159,9 +166,18 @@ def _memories(top):
     return sorted(out)
 
 
-def _unsent(top, rels, what):
-    """The commits about to leave that write in a memory."""
-    return (git(top, "log", "--format=%h", "--diff-filter=AMR", "-m", *(what + ["--not", "--remotes", "--"] + rels)) or "").split()
+def _unsent(top, rels, what, remote):
+    """The commits about to leave that write in a memory: those this remote does not have, whatever another one has."""
+    known = ["--not", "--remotes=" + remote] if remote else []
+    return (git(top, "log", "--format=%h", "--diff-filter=AMR", "-m", *(what + known + ["--"] + rels)) or "").split()
+
+
+def _remote(top, given, urls):
+    """The name of the remote a push goes to, "" for a bare address."""
+    if given:
+        return given[0] if given[0] in [name for name, _url in urls] else ""
+    branch = git(top, "symbolic-ref", "--short", "-q", "HEAD") or ""
+    return git(top, "config", "branch." + branch + ".pushRemote") or git(top, "config", "remote.pushDefault") or git(top, "config", "branch." + branch + ".remote") or "origin"
 
 
 def refusal(command, cwd):
@@ -182,7 +198,8 @@ def refusal(command, cwd):
         urls = [(l.split()[0], l.split()[1]) for l in (git(top, "remote", "-v") or "").split("\n") if len(l.split()) > 1]
         urls += [(l.split(" ", 1)[0][len("remote."):].rsplit(".", 1)[0], l.split(" ", 1)[1])
                  for l in (git(top, "config", "--get-regexp", r"^remote\..*\.(push)?url$") or "").split("\n") if " " in l]
-        named = [url for name, url in urls if not given or name == given[0]]
+        to = _remote(top, given, urls) if words[0] == "push" else ""
+        named = [url for name, url in urls if name == to]
         if words[0] == "push" and not named and given:
             named = given[:1] if re.search(r"[/:]", given[0]) else []
         if words[0] == "push" and named and all(map(_is_local, named)):
@@ -193,7 +210,7 @@ def refusal(command, cwd):
         what = ["--branches", "--tags"] if words[0] == "gh" or {"--all", "--mirror"} & set(words) else [
             r for r in (w.lstrip("+").split(":")[0] for w in given[1:]) if r and git(top, "rev-parse", "-q", "--verify", r + "^{commit}")] or ["HEAD"]
         held = git(top, "ls-files", "--", *rels)
-        if held or top in forced or _unsent(top, rels, what):
+        if held or top in forced or _unsent(top, rels, what, to):
             return ("sealwiki : envoi refusé, la mémoire du projet partirait avec (" + ", ".join(rels) + "). Elle est personnelle et ne quitte jamais cet ordinateur. "
                     + ("Pour la sortir de git sans rien perdre : " + _command(top) if held or top in forced else
                        "Des commits pas encore envoyés la contiennent : regroupe-les en un seul sans elle (git reset --soft <branche distante>, puis git commit), après accord de l'utilisateur."))
@@ -249,9 +266,10 @@ def keep_local(project):
     if git(top, "rm", "-r", "-q", "--cached", "-f", "--", rel) is None:
         return 4, ["REFUS : git n'a pas pu sortir la mémoire du prochain commit ; elle est intacte sur le disque"]
     hide(vault)
+    copy(root, vault)  # from now on this copy is the good one, whatever old commit is looked at
     out = ["FAIT : la mémoire est sortie de git, elle reste sur le disque (" + vault + ")"]
     if git(top, "log", "-n", "1", "--format=%h", "--remotes", "--", rel):
         out.append("À DIRE À L'UTILISATEUR : les anciennes versions déjà envoyées la contiennent encore ; seule une réécriture de l'historique les efface.")
-    elif _unsent(top, [rel], ["HEAD"]):
+    elif _unsent(top, [rel], ["HEAD"], ""):
         out.append("À DIRE À L'UTILISATEUR : d'anciens commits, jamais envoyés, la contiennent encore ; un envoi sera refusé tant qu'ils ne sont pas regroupés sans elle.")
     return 0, out

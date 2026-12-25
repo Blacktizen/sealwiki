@@ -89,7 +89,10 @@ def closed_here(folder):
         return False
     if lines[0].lower() in ("none", "aucune"):
         return True
-    return not os.path.exists(os.path.join(folder, os.path.expanduser(lines[0])))
+    word = os.path.normpath(os.path.expanduser(lines[0]))
+    if not os.path.isabs(word) and not word.startswith("..") and os.path.exists(os.path.join(folder, ".git")):
+        return False  # a clone: the memory stayed on the computer it was made on, this copy starts its own (0.6.0)
+    return not os.path.exists(os.path.join(folder, word))
 
 
 def resolve(folder):

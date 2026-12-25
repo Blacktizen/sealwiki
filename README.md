@@ -162,7 +162,7 @@ end). Against the answer key: sealwiki, CLAUDE.md and basic-memory 10/10, claude
 - **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` chains the log again without losing an entry and keeps a copy.
 - **Nothing lost at the end:** the seal records the size and fingerprint of the log; if its end disappears later (rollback, old copy, sync), `check`, `close --check` and the start-up resume say so.
 - **Fails closed:** an internal error of a guard refuses rather than lets through.
-- **Personal, on your computer only:** the memory never goes into git nor to GitHub. Git ignores it, a push that would carry it is refused, and every close keeps a second copy in `~/.sealwiki/copies`, brought back if git wipes the folder. For an off-site copy, back up that folder to a disk of yours.
+- **Personal, on your computer only:** the memory never goes into git nor to GitHub. Git ignores it, a push by Claude that would carry it is refused (one you type yourself is not seen), and every close keeps a second copy in `~/.sealwiki/copies`, brought back if git wipes the folder. For an off-site copy, back up that folder to a disk of yours.
 - **A memory an older version put in git?** `sealwiki.py keep-local` takes it out and leaves it whole on the disk. Versions already sent stay in the remote history until you rewrite it.
 
 ## 🌱 Young, and improving with every release

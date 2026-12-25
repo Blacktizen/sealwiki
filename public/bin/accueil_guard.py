@@ -154,7 +154,7 @@ def broken_link(folder):
     """The memory a .memoire points to when it is not there any more, else ""."""
     place, word = _mark(folder)
     target = os.path.normpath(os.path.join(place, os.path.expanduser(word))) if word and word.lower() not in AUCUNE else ""
-    return target if target and not os.path.exists(target) else ""
+    return target if target and not os.path.exists(target) and vault_locate.closed_here(place) else ""
 
 
 def refused_memory(folder):
