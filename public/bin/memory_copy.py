@@ -305,7 +305,7 @@ def _one(top, gitdir, rel, full):
         in_git = bool(held or state.get("in_git") and not out)
         if in_git and not held:
             for page, base in new.items():
-                if page != ".gitignore":
+                if page not in (".gitignore", ".ignore"):
                     away.setdefault(page, base)
         gone.update({r: now for r in missing})
         for page in [r for r, t in gone.items() if os.path.exists(os.path.join(vault, r)) or now - t > GRACE]:

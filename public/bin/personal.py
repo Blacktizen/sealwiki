@@ -32,11 +32,14 @@ def is_personal(folder):
 
 def ensure():
     """Create the personal memory if needed; return its vault."""
-    if not exists():
+    import local_only
+    if exists():
+        local_only.hide(root())
+        local_only.hide(vault())
+    else:
         import vault_new
         os.makedirs(root(), exist_ok=True)
-        with open(os.path.join(root(), ".gitignore"), "w", encoding="utf-8") as handle:
-            handle.write("# personal memory: never in git\n*\n")
+        local_only.hide(root())
         vault_new.create(root(), "personal", datetime.date.today().isoformat())
         vault_new.keep_state_out_of_git(root())
     return vault()

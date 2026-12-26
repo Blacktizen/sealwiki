@@ -10,7 +10,10 @@ import shlex
 import subprocess
 
 BIN = os.path.dirname(os.path.abspath(__file__))
-IGNORE = "# the memory of this project stays on this computer: never in git\n*\n"
+# "[!/]*" and not "*": git ignores everything the same way, but the grep and ripgrep of the assistant, which obey "*",
+# would find nothing in the memory; .ignore says it to ripgrep, git does not read it
+ALL = "[!/]*"
+IGNORE = "# the memory of this project stays on this computer: never in git\n" + ALL + "\n"
 
 
 def git(folder, *args, index=""):
@@ -30,18 +33,21 @@ def tracked(vault):
 
 
 def hide(vault):
-    """Git never sees this memory. One that git already holds is left as it is: keep-local is the user's choice."""
-    path = os.path.join(vault, ".gitignore")
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            text = handle.read()
-    except OSError:
-        text = ""
-    if "*" in text.splitlines() or tracked(vault):
+    """Git never sees this memory, but a search does. One that git already holds is left as it is: keep-local is the
+    user's choice."""
+    path, seen = os.path.join(vault, ".gitignore"), os.path.join(vault, ".ignore")
+    text = _text(path)
+    lines = text.splitlines()
+    if ALL in lines and os.path.exists(seen) or ALL not in lines and tracked(vault):
         return
     try:
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write((text.rstrip("\n") + "\n" if text else "") + IGNORE)
+        if ALL not in lines:
+            kept = "\n".join(l for l in lines if l != "*" and l + "\n" not in IGNORE)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write((kept.rstrip("\n") + "\n" if kept.strip() else "") + IGNORE)
+        if not os.path.exists(seen):
+            with open(seen, "w", encoding="utf-8") as handle:
+                handle.write("!*\n")
     except OSError:
         pass
 

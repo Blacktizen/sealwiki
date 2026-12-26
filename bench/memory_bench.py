@@ -5235,6 +5235,19 @@ if run("da"):
     ask("def", p)
     report("da", "(a turn ends in the middle of a git clean) all is back", "RACEPAGE" in page(v, "02-decisions/blue.md") and page(v, "log.md") != "", str(os.path.exists(v)))
 
+    # git does not see the memory, a search does (ripgrep and the grep of Claude Code obey "*" in a .gitignore)
+    p, v = online("dagrep")
+    ready("dem", p, v)
+    sh(p, jadd(v, "GREPMANGO", "Decision=x"))
+    lines_ = page(v, ".gitignore").splitlines()
+    report("da", "(search) git sees nothing of the memory, and nothing hides it from a search", "vault" not in sh(p, "git status --porcelain -uall").stdout and "*" not in lines_ and "!*" in page(v, ".ignore")
+           and (not shutil.which("rg") or "GREPMANGO" in sh(p, "rg GREPMANGO .").stdout), str(lines_))
+    open(os.path.join(v, ".gitignore"), "w").write("# the memory of this project stays on this computer: never in git\n*\n")
+    os.remove(os.path.join(v, ".ignore"))
+    sh(p, "rm -rf .git/sealwiki .git/hooks/pre-push")
+    start("den", p)
+    report("da", "(search) a memory hidden the old way is searchable again", "*" not in page(v, ".gitignore").splitlines() and "!*" in page(v, ".ignore") and "vault" not in sh(p, "git status --porcelain -uall").stdout, page(v, ".gitignore"))
+
     # half for the project, half personal
     mine_ = os.path.join(ENV["HOME"], "sealwiki-personal", "vault")
     talk = lambda s_, d_, t_: subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": s_, "cwd": d_, "hook_event_name": "UserPromptSubmit", "prompt": t_}), capture_output=True, text=True, env=ENV)
