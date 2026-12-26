@@ -1925,6 +1925,14 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     if not write_paths:
                         pending = [item for item in pending if item[0] != "write"]
                         pending_since = pending_since if pending else None
+                if any(item[0] == "said" for item in pending):  # a personal decision, said in a project (0.6.0)
+                    import personal
+                    mine = os.path.realpath(personal.vault())
+                    if mine in {os.path.realpath(v) for v in log_vaults(command, entry.get("cwd", ""))} \
+                            and landed(command, dict(entry, cwd=personal.root()), pending_since):
+                        named = entry_named(entry, command)
+                        pending = [item for item in pending if item[0] != "said" or not settles_decision(item[1], named)]
+                        pending_since = pending_since if pending else None
                 away = [item for item in pending if other_vault(item, entry)]
                 if away:  # "git -C ../beta commit": the note of that commit is in the memory of beta (2026-12-24, 0.5.9)
                     import entry_scope

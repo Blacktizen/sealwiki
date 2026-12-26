@@ -5177,6 +5177,26 @@ if run("da"):
         stop("dec", p)
         report("da", "(old project) pages intact after: " + c_, page(v, "overview.md").count("MINE") == 1 and page(v, "todo.md").count("MINE") == 1, page(v, "todo.md")[-200:])
 
+    tool("dec", p, "Bash", {"command": c_})
+    stop("dec", p)
+    ask("dec", p)
+    p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort0"), os.path.join(os.path.dirname(p), "daabort0", "vault")))
+    for turn_ in (2, 3):
+        tool("dec", p, "Bash", {"command": "git merge feat -m m || git merge --abort"})
+        stop("dec", p)
+    report("da", "(old project) the same merge given up three times in an hour: pages intact", page(v, "overview.md").count("MINE") == 1 and page(v, "todo.md").count("MINE") == 1)
+
+    # an older copy of the memory is not the memory
+    p, v = online("danested", old=True)
+    sh(p, "mkdir -p .claude/worktrees; echo .claude/ >> .git/info/exclude; git worktree add -q .claude/worktrees/hot -b hotin; mkdir docs; cp -R vault docs/bak; rm -f docs/bak/.gitignore; git add docs; git commit -qm bak")
+    ready("del", p, v)
+    sw("keep-local", "--project", p)
+    sh(p, jadd(v, "AFTERNEST", "Decision=x"))
+    stop("del", p)
+    tool("del", p, "Bash", {"command": "git clean -fdxq"})
+    ask("del", p)
+    report("da", "(an older copy in a nested worktree and in a backup, then git clean) the memory is back", "AFTERNEST" in page(v, "log.md"), sh(p, "ls .git/sealwiki/removed").stdout)
+
     # hooks set by a file git includes, or for one worktree only
     for n_, c_ in (("dainc", "printf '[core]\\nhooksPath = ~/teamhooks\\n' > ~/work.cfg; git config --global include.path '~/work.cfg'"), ("dawtc", "git config --global --unset include.path; git config extensions.worktreeConfig true; git config --worktree core.hooksPath ~/teamhooks")):
         p, v = online(n_)
@@ -5245,11 +5265,11 @@ if run("da"):
     # something personal said inside a project
     p, v = online("daperso")
     ready("deh", p, v)
-    subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "UserPromptSubmit", "prompt": "Personal: my doctor is now Dr PERVENCHEX, note it"}), capture_output=True, text=True, env=ENV)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "UserPromptSubmit", "prompt": "Personal: we decide that my doctor is now Dr PERVENCHEX"}), capture_output=True, text=True, env=ENV)
     mine_ = os.path.join(ENV["HOME"], "sealwiki-personal", "vault")
     c_ = jadd(mine_, "Doctor", "Decision=Dr PERVENCHEX")
     tool("deh", p, "Bash", {"command": c_})
-    x = stop("deh", p)
+    report("da", "(something personal said inside a project) noted there, it is not asked again", not blocked(stop("deh", p)))
     sw("close", "--seal", "--project", p, "--session", "none")
     subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "SessionEnd"}), capture_output=True, text=True, env=ENV)
     report("da", "(something personal said inside a project) it goes to the personal memory only", "PERVENCHEX" in page(mine_, "log.md") and "PERVENCHEX" not in page(v, "log.md"), page(v, "log.md")[-500:])

@@ -685,6 +685,8 @@ def main(argv=None):
         if "--forget" in argv and code == 0:
             import memory_copy  # what was taken out on purpose leaves the copies too
             memory_copy.refresh(*_locate(project)[:2])
+            for path in memory_copy.old_copies(_locate(project)[1]):
+                print("An older copy may still hold it, TELL THE USER, who may delete it: " + path)
         return code
     if len(argv) == 2 and argv[0] == "seal-history":
         import history_seal

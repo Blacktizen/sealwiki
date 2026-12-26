@@ -15,6 +15,7 @@ import urllib.parse
 import local_only
 
 SKIP = {".vault.lock", ".git"}
+REWRITE = {"merge", "cherry-pick", "rebase", "revert", "reset", "checkout", "switch", "restore", "stash", "pull", "am", "bisect", "clean"}  # git commands that rewrite files
 GRACE = 600  # seconds a page that disappeared may still belong to a git clean that is not over
 
 
@@ -183,12 +184,17 @@ def _titles(folder):
 
 
 def _elsewhere(top, vault, kept):
-    """True when the same memory is at another place of the repository: it was moved."""
+    """True when the same memory, whole, is at another place of the repository: it was moved. An older copy (another
+    checkout, a backup) is not it, nor one that git holds."""
     import projets_connus
     mine = projets_connus.memory_id(kept)
     for here, folders, names in os.walk(top) if mine else ():
+        if here != top and os.path.exists(os.path.join(here, ".git")):  # a worktree or another repository
+            folders[:] = []
+            continue
         folders[:] = [f for f in folders if f not in (".git", "node_modules", ".sealwiki")] if here[len(top):].count(os.sep) < 5 else []
-        if "log.md" in names and here != vault and projets_connus.memory_id(here) == mine:
+        if "log.md" in names and here != vault and projets_connus.memory_id(here) == mine \
+                and _titles(kept) <= _titles(here) and not local_only.git(top, "ls-files", "--", here):
             return True
     return False
 
@@ -227,8 +233,16 @@ def _one(top, gitdir, rel, full):
             index = os.stat(os.path.join(gitdir, "index")).st_mtime_ns
         except OSError:
             index = 0
-        away, again, gone = dict(state.get("away") or {}), dict(state.get("again") or {}), dict(state.get("gone") or {})
-        again = {k: t for k, t in again.items() if now - t < 3600}
+        try:  # written by a merge, a cherry-pick or a reset, also when they are given up; never by add, commit or status
+            reset = os.stat(os.path.join(gitdir, "ORIG_HEAD")).st_mtime_ns
+        except OSError:
+            reset = 0
+        try:  # a merge given up twice leaves no trace at all: the commands of the assistant are noted as they go
+            ran = os.stat(os.path.join(gitdir, "sealwiki-ran")).st_mtime_ns
+        except OSError:
+            ran = 0
+        away, again, gone = [dict(state[k]) if isinstance(state.get(k), dict) else {} for k in ("away", "again", "gone")]
+        again = {k: t for k, t in again.items() if now - t < 86400}
         put = lambda source, pages: [_put(os.path.join(source, r), os.path.join(vault, r)) for r in pages]
         aside = lambda pages: [_put(os.path.join(kept, r), os.path.join(before, r)) for r in pages if os.path.isfile(os.path.join(kept, r))]
         if held:
@@ -248,7 +262,7 @@ def _one(top, gitdir, rel, full):
             away = {}
         elif copied:
             lines = _since(gitdir, state.get("moves", 0)) if moves != state.get("moves") else []
-            moved = bool(state.get("old") or _went_through(top, rel, lines))
+            moved = bool(state.get("old") or reset != state.get("reset", reset) or ran != state.get("ran", 0) or _went_through(top, rel, lines))
             if _whole(vault, kept):
                 shared = "" if here else _shared(top, rel, kept)
                 if shared or not here and not moved and _elsewhere(top, vault, kept):
@@ -293,7 +307,7 @@ def _one(top, gitdir, rel, full):
             path = os.path.join(before, page)  # removed by the user, and git never had it: it leaves for good
             if not os.path.exists(os.path.join(vault, page)) and os.path.isfile(path) and not local_only.git(top, "log", "--all", "-n", "1", "--format=%h", "--", os.path.join(vault, page)):
                 os.remove(path)
-        fresh = {"in_git": in_git, "moves": moves, "index": index, "raw": raw, "away": away, "again": again, "gone": gone, "top": top}
+        fresh = {"in_git": in_git, "moves": moves, "index": index, "reset": reset, "ran": ran, "raw": raw, "away": away, "again": again, "gone": gone, "top": top}
         if fresh != state:
             _keep(place, "state.json", fresh)
         if not os.path.exists(sign):
@@ -425,6 +439,18 @@ def refresh(root, vault):
         in_home(root, vault)
 
 
+def old_copies(vault):
+    """The copies kept aside when this memory was once removed."""
+    import projets_connus
+    out = []
+    for _top, gitdir in local_only.checkouts(vault)[:1]:
+        store = os.path.join(local_only._common(gitdir), "sealwiki", "removed")
+        for name in sorted(os.listdir(store)) if os.path.isdir(store) else ():
+            if projets_connus.memory_id(os.path.join(store, name, "vault")) == projets_connus.memory_id(vault):
+                out.append(os.path.join(store, name))
+    return out
+
+
 def erased(folder):
     """True when a copy exists here for a memory that is not on the disk any more (cheap: no program is run)."""
     for top, gitdir in local_only.checkouts(folder):
@@ -444,6 +470,11 @@ def at_event(payload):
     if name and not (name == "Bash" and isinstance(given, dict) and "git" in str(given.get("command"))) and not erased(cwd):
         return
     sync(cwd)
+    if name == "Bash" and payload.get("hook_event_name") == "PreToolUse":
+        for folder in {where for where, words in local_only._calls(str(given.get("command")), cwd) if words[0] in REWRITE}:
+            for _top, gitdir in local_only.checkouts(folder)[:1]:
+                with open(os.path.join(gitdir, "sealwiki-ran"), "w") as handle:
+                    handle.write("")
     local_only.arm(cwd, light=True)  # Husky may have just been installed
 
 
