@@ -1,15 +1,18 @@
 # Changelog
 
-## 0.6.0 — unreleased
+## 0.6.0 — 2026-12-26
 - **The memory of a project is personal: it stays on your computer, never in git nor on GitHub.** Git ignores it, the close no longer commits it (`--commit` is accepted and does nothing), and git itself refuses a push that would carry it (a `pre-push` hook; yours keep running). `keep-local` takes out of git a memory that an older version put there.
 - **What git erases comes back.** A copy, refreshed at each turn and before each git command, is kept inside `.git` and put back after a `git clean -x`, a switch to an old branch, a merge or a pull. Every close makes another one in `~/.sealwiki/copies`.
+- A message half for the project and half personal is shared between the two memories. In doubt it stays in the project, and what leaves it leaves a trace there.
+- Git ignores the memory, but a search (grep, ripgrep) finds it.
+- Known limit: after `keep-local`, git may refuse to leave a branch made before it (“local changes would be overwritten”). `git checkout -f main` goes back, and the memory returns whole; commit your own code changes first.
 - The `pre-commit` hook that checked the seal is gone: the memory is no longer committed. The hooks your project had are given back their place.
 - Lighter: 22,749 lines installed become about 13,000, for the same behaviour. The self-tests move to `tests/` (`python3 tests/run.py`), out of what is installed; what nothing used is removed.
 - One program per gesture instead of three. A check that breaks never silences the others.
 - Work left unlogged by an earlier session is settled by the entry that names it; a second command was needed, and the end of every turn was held until then.
 - `pip install` was missing one module.
 
-## 0.5.9 — unreleased
+## 0.5.9 — never released alone, part of 0.6.0
 - A lighter close: one command, `close --seal --commit`, checks, seals and commits the memory folder alone (what you staged elsewhere stays staged). `overview.md` and `todo.md` no longer need a journal entry of their own.
 - What you say is kept whole: a request was cut at 300 characters.
 - A personal memory, `~/sealwiki-personal`, for what belongs to no project (health, family, ideas): shown only in the home folder, never committed, never offered as a project. A session opened outside any project files each request where its own turn worked.
@@ -59,7 +62,7 @@
 - Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
 - At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.
 
-## 0.5.8 — unreleased
+## 0.5.8 — never released alone, part of 0.6.0
 - An entry counts however its vault path is written: `--vault ~/…`, `$HOME/…` or a variable holding `~/…` was looked for in a folder that does not exist, so an entry really written settled nothing and the close kept refusing.
 - A command that only reads and waits (`sleep`, `gh pr checks`, `gh run list`…, `while`/`until`/`if`/`case` around readers) is no longer asked for.
 - In exchange, what a loop condition, a `case` branch or a `$( )` runs is now judged too: `until ./deploy.sh; do sleep 5; done` is work.
