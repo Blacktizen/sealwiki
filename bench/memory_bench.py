@@ -5272,6 +5272,34 @@ if run("da"):
         t = page(v, "log.md")
         report("da", "(message for the project and personal, %d) each part in its memory" % k_, x == b_ and (not w_ or w_ in t) and (not m_ or m_ not in t and m_ in page(mine_, "log.md")), str(x) + t[-500:])
 
+    # what stays in the project, what leaves it
+    sys.path.insert(0, BIN)
+    import personal
+    dent_, stay_, away_ = "dentist appointment on Thursday", "checkout", "dentist"
+    for t_, n_, w_, m_ in (
+            ("Add the Stripe checkout page, remember my dentist appointment on Thursday", dent_, stay_, away_),
+            ("Remember my dentist appointment on Thursday, and add the Stripe checkout page", dent_, stay_, away_),
+            ("Remember my dentist appointment on Thursday, add the Stripe checkout page", dent_, stay_, away_),
+            ("Add the Stripe checkout page - remember my dentist appointment on Thursday", dent_, stay_, away_),
+            ("Add the Stripe checkout page (remember my dentist appointment on Thursday)", dent_, stay_, away_),
+            ("Finish the checkout page today because my dentist appointment is on Thursday", dent_, stay_, away_),
+            ("Add the checkout page of the client shop. Remember my dentist on Thursday", "dentist Thursday, said while working on the checkout page of the client shop", stay_, away_),
+            ("Decidimos usar Postgres para la tienda y recuerda mi cita con el dentista el jueves", "cita con el dentista el jueves", "Postgres", "dentista"),
+            ("On decide de prendre Postgres pour la boutique, note aussi mon rendez vous chez le dentiste jeudi", "rendez-vous chez le dentiste jeudi", "Postgres", "dentiste"),
+            ("The budget for the site is 3000 euros. My rent budget is 900 euros, note it", "rent budget 900 euros", "3000", "rent"),
+            ("The dentist wants the appointment page in green. Also remember my dentist appointment on Thursday", dent_, "green", "Thursday"),
+            ("Add a page about hotels in Rome. Remember my trip to Rome in May, hotels are booked", "trip to Rome in May, hotels booked", "Add a page", "my trip"),
+            ("The client Paul wants a wedding page. Remember the wedding of my brother Paul", "wedding of brother Paul", "wants", "brother"),
+            ("Le client veut un bouton vert. Et mon dentiste est le docteur Vauquelin, rendez-vous vendredi matin", "dentiste docteur Vauquelin, rendez-vous vendredi matin", "bouton vert", "rendez-vous"),
+            ("Fix the login. Personal: my wife is pregnant", "Sa femme est enceinte", "login", "pregnant"),
+            ("For today:\n- fix the checkout\n- remember my dentist appointment\ndef total(cart):\n    return sum(cart)", dent_, "For today:\n- fix the checkout\n", away_),
+            ("def total(cart):\n    return sum(cart)\nRemember my dentist appointment", dent_, "def total(cart):\n    return sum(cart)", away_)):
+        here_, own_ = personal.share(t_, n_)
+        report("da", "(kept in the project) " + t_[:60].replace("\n", " "), w_ in here_ and w_ not in own_ and m_ in own_ and m_ not in here_, repr((here_, own_)))
+    clock_ = time.time()
+    personal.share("a" + " " * 200000 + "b, my dentist. " * 20000, dent_)
+    report("da", "(kept in the project) a very long message is read at once", time.time() - clock_ < 2, str(time.time() - clock_))
+
     # a page brought back on purpose
     p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort0"), os.path.join(os.path.dirname(p), "daabort0", "vault")))
     tool("dec", p, "Bash", {"command": "git restore --source=feat vault/overview.md"})

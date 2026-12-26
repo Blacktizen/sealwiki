@@ -46,41 +46,57 @@ def ensure():
 
 
 # words that say nothing of the subject, days included: "Friday" is in a release date and in a dentist appointment
-EMPTY = set("""also and this that with from have will been they them then than your mine ours about into just please note noted remember remind
- save keep decide decided decision decisions decides choose chose chosen going want need unrelated project personal personally thing things nothing
- passage rien voir avec pour dans cette cela sont sera etre avoir mais donc aussi alors comme notre votre leur leurs maintenant note noter
- notez retiens rappelle souviens decide decidons decidee choisi choisis choisit choix projet perso personnel personnelle chose autre sujet
- today tomorrow monday tuesday wednesday thursday friday saturday sunday week month year morning evening afternoon
- aujourd demain lundi mardi mercredi jeudi vendredi samedi dimanche semaine mois annee matin soir midi heure heures""".split())
-MARK = re.compile(r"(?i)\b(personal(ly)?|perso(nnel(le)?(ment)?)?|unrelated|nothing to do with|rien [àa] voir|sans rapport)\b")
-CUT = re.compile(r"(?i)(?<=[.!?;\n])\s+|\n+|,?\s+(?=(?:and|et|also|but|mais|sinon|au passage|by the way|btw)\s)|\s+(?=(?:personal|perso)\b)")
+EMPTY = set("""the and for are was has had his her its not but you our out now get got can also this that with from have will been they them
+ then than your mine ours about into just please note noted remember remind save keep since because going want need must should there here
+ decide decided decision decisions decides choose chose chosen unrelated project personal personally thing things nothing way
+ today tomorrow monday tuesday wednesday thursday friday saturday sunday day week month year morning evening afternoon next
+ les des une est pas que qui mon mes ses aux par sur ton tes vos nos toi moi lui elle ils passage rien voir avec pour dans cette cela sont sera
+ etre avoir mais donc aussi alors comme notre votre leur leurs chez vous nous maintenant noter notez retiens rappelle souviens parce
+ decidons decidee choisi choisis choisit choix projet perso personnel personnelle chose autre sujet
+ aujourd hui demain lundi mardi mercredi jeudi vendredi samedi dimanche jour semaine mois annee matin soir midi heure heures prochain
+ los las una uno por con para recuerda anota apunta decidimos decidido tambien esta este porque proyecto
+ lunes martes miercoles jueves viernes sabado domingo dia hoy manana mes ano""".split())
+# the user speaks of themselves, or asks to remember
+SELF = re.compile(r"(?i)\b(my|me|i|mon|ma|mes|moi|je|j|mi|mis|yo|remember|remind|rappelle|souviens|retiens|recuerda|personal(ly)?|perso(nnel(le)?(ment)?)?"
+                  r"|unrelated|nothing to do with|rien [àa] voir|sans rapport)\b")
+SAID = re.compile(r"(?i)\W*(?:(?:and|also|et|aussi|y)\W+)?(?:personal(?:ly)?|perso|personnel)\s?:")  # "Personal: ..."
+END = re.compile(r"[.!?;](?=\s)|\n")
+CUT = re.compile(r"(?i)[.!?;,](?=\s)|[\n()—–]|\s(?=-\s)|\s(?=(?:and|et|y|also|but|mais|pero|because|sinon|au passage|by the way|btw)\s)|\s(?=(?:personal|perso)\s?:)")
 
 
 def _words(text):
     plain = "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))
-    return {w for w in re.findall(r"[^\W_]{4,}", plain) if w not in EMPTY}
+    return {w for w in re.findall(r"[^\W_]{3,}|\d+", plain) if w not in EMPTY}
 
 
 def share(text, note):
-    """(what of this text is for the project, what is personal), knowing what was noted in the personal memory. Judged
-    piece by piece; in doubt it is for the project: nothing said there may leave it on a guess."""
-    noted, own, project, marked = _words(note), [], [], False
-    for piece in [p for p in CUT.split(text) if p and p.strip()]:
+    """(what of this text is for the project, what is personal), knowing what was noted in the personal memory. A piece
+    leaves the project only when the user speaks of themselves in it and most of its words are in that note, or when they
+    say "personal: ...". In doubt it stays: nothing said in the project may leave it on a guess."""
+    noted, cuts = _words(note), [0] + [m.end() for m in CUT.finditer(text)] + [len(text)]
+    pieces = [text[i:j] for i, j in zip(cuts, cuts[1:]) if j > i]
+    mine, follows = [], False
+    for piece in pieces:
         words = _words(piece)
-        both = len(words & noted)
-        mine = both >= 2 or both and both * 2 >= len(words)
-        if mine or marked and not words or MARK.search(piece) and (both or not words):
-            own.append(piece)
-        elif not words and not project and not own:
-            own.append(piece)  # "By the way," before the first real words
-        else:
-            project.append(piece)
-        marked = bool(MARK.search(piece)) or marked and not re.search(r"[.!?;]\s*$", piece)
-    if not any(_words(p) & noted for p in own):
-        return text, ""  # nothing here is what was noted
-    if not any(_words(p) for p in project):
+        spoken = SELF.search(piece) and len(words & noted) * 3 >= len(words) * 2
+        goes_on = follows and words <= noted  # ", at the hospital": same sentence, and every word of it was noted
+        mine.append(True if SAID.match(piece) else None if not words else bool(spoken or goes_on))
+        follows = (mine[-1] or mine[-1] is None and follows) and not END.search(piece + " ")
+    if True not in mine:
+        return text, ""
+    before = None  # a piece that says nothing by itself goes with the one it ends, else with the one it opens
+    for i, piece in enumerate(pieces):
+        if mine[i] is None and before is not None and END.search(piece + " "):
+            mine[i] = before
+        before = mine[i] if mine[i] is not None else before
+    after = None
+    for i in range(len(pieces) - 1, -1, -1):
+        after = mine[i] = after if mine[i] is None else mine[i]
+    last = [m for m in mine if m is not None][-1]
+    mine = [last if m is None else m for m in mine]
+    if False not in mine:
         return "", text
-    return " ".join(p.strip() for p in project), " ".join(p.strip() for p in own)
+    return tuple("".join(p for p, m in zip(pieces, mine) if m is who).strip() for who in (False, True))
 
 
 def temporary(cwd):

@@ -476,6 +476,11 @@ def at_event(payload):
     if name and not (name == "Bash" and isinstance(given, dict) and "git" in str(given.get("command"))) and not erased(cwd):
         return
     sync(cwd)
+    for _top, gitdir in local_only.checkouts(cwd)[:1]:
+        try:  # said for one command only: left behind, it would hide a later loss
+            os.remove(os.path.join(gitdir, "sealwiki-meant"))
+        except OSError:
+            pass
     if name == "Bash" and payload.get("hook_event_name") == "PreToolUse":
         for folder, words in local_only._calls(str(given.get("command")), cwd):
             for _top, gitdir in local_only.checkouts(folder)[:1] if words[0] in REWRITE else ():
