@@ -5339,6 +5339,17 @@ if run("da"):
     stop("deleave2", p)
     report("da", "(branch made before keep-local) git lets one leave it, the notes are back", sh(p, "git branch --show-current").stdout.strip() == main_ and "LEAVEKIWI" in page(v, "log.md"), main_ + "|" + dirty_ + "|" + sh(p, "git branch").stdout)
 
+    ready("deleave3", p, v)
+    tool("deleave3", p, "Bash", {"command": "git checkout -q feat"})
+    ready("deleave3", p, v)
+    x = tool("deleave3", p, "Bash", {"command": jadd(v, "OLDMANGO", "Decision=noted on the old branch")})
+    y = "OLDMANGO" in page(v, "log.md")
+    stop("deleave3", p)
+    tool("deleave3", p, "Bash", {"command": "git checkout -q " + main_})
+    stop("deleave3", p)
+    t = page(v, "log.md")
+    report("da", "(note taken on a branch made before keep-local) git lets one leave it, the note follows", y and sh(p, "git branch --show-current").stdout.strip() == main_ and "OLDMANGO" in t and "LEAVEKIWI" in t, str((x, y)) + sh(p, "git status --short; git branch").stdout)
+
     # what stays in the project, what leaves it
     sys.path.insert(0, BIN)
     import personal

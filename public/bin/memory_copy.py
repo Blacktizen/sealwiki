@@ -481,6 +481,21 @@ def erased(folder):
     return False
 
 
+def _leave(vault):
+    """Before git leaves a branch made before keep-local: the notes added to its log since the last commit would hold it
+    back. Each has its double outside the project and comes back on the next branch; without all the doubles, or with
+    anything else changed in that log, nothing is touched."""
+    import chain_rules
+    import note_keep
+    base = local_only.git(vault, "show", "HEAD:./log.md")
+    now = _read(os.path.join(vault, "log.md")).decode("utf-8", "replace")
+    if not base or not now.startswith(base) or now.strip() == base:
+        return
+    before, known = {e["body"] for e in chain_rules.entries(base + "\n")}, {n["body"] for n in note_keep.load(vault)}
+    if all(e["body"] in before | known for e in chain_rules.entries(now)):
+        local_only.git(vault, "checkout", "HEAD", "--", "log.md")
+
+
 def at_event(payload):
     """Before the checks of an event: each request, each git command, each end of turn."""
     cwd = payload.get("cwd") or ""
@@ -505,6 +520,11 @@ def at_event(payload):
                     continue
                 with open(os.path.join(gitdir, "sealwiki-ran"), "w") as handle:
                     handle.write("")
+                if words[0] in ("checkout", "switch") and "--" not in words:
+                    import vault_locate
+                    vault = vault_locate.resolve(folder)[1]
+                    if vault and old_shown(vault):
+                        _leave(vault)
     local_only.arm(cwd, light=True)  # Husky may have just been installed
 
 
