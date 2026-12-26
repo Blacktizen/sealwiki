@@ -29,6 +29,7 @@ HOME = os.path.join(BANC, "home")
 os.makedirs(HOME)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("SEALWIKI", "GIT_", "CLAUDE_"))}
 ENV.update(HOME=HOME, SEALWIKI_HOME=os.path.join(HOME, ".sealwiki"), SEALWIKI_LANG="en", SEALWIKI_LATEST="", PYTHONDONTWRITEBYTECODE="1",
+           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="main",  # the same git everywhere
            GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 results = []
 
@@ -63,7 +64,7 @@ def tool(session, cwd, name, inp):
         return "deny"
     resp = {}
     if name == "Bash":
-        r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        r = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=cwd)
         resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
     elif name == "Write" or name.startswith("mcp__") and "path" in inp:
         f = inp.get("file_path") or inp.get("path")
@@ -573,7 +574,7 @@ if run("aa"):
             return "deny", base
         resp = {}
         if name == "Bash":
-            r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=env, cwd=cwd)
+            r = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=env, cwd=cwd)
             resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
         elif name == "Read":
             resp = {"content": open(inp["file_path"]).read() if os.path.exists(inp["file_path"]) else ""}
@@ -611,7 +612,7 @@ if run("aa"):
     report("aa", "(b) the before-snapshot really existed before being erased", os.path.isfile(snap), snap)
     if os.path.isfile(snap):
         os.remove(snap)
-    r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+    r = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=p)
     fire0("PostToolUse", dict(base, hook_event_name="PostToolUse",
                               tool_response={"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}), p, ENV)
     s = stop0("saa2", p)
@@ -930,7 +931,7 @@ if run("al"):
         pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
         if '"deny"' in pre:
             return "deny", {"stdout": pre, "exit": -1}
-        q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        q = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=cwd)
         resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
         fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd)
         return "ok", resp
@@ -1236,7 +1237,7 @@ if run("ar"):
         pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
         if '"deny"' in pre:
             return "deny", {"stdout": pre, "exit": -1}
-        q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        q = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=cwd)
         resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
         fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd)
         return "ok", resp
@@ -1321,7 +1322,7 @@ if run("as"):
         pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
         if '"deny"' in pre:
             return "deny", {"stdout": pre, "exit": -1}
-        r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        r = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=cwd)
         resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
         fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp, cwd=after), after)
         return "ok", resp
