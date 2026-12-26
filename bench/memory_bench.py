@@ -9,6 +9,20 @@ import datetime, glob, json, os, shutil, subprocess, sys, tempfile, time
 args = [a for a in sys.argv[1:]]
 root = os.path.abspath(args.pop(0)) if args and os.path.isdir(args[0]) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 want = set(args)
+if not want:  # each scenario in its own process and its own home, several at once: none leans on what another left
+    from concurrent.futures import ThreadPoolExecutor
+    names = re.findall(r'(?m)^if run\("(\w+)"\):', open(os.path.abspath(__file__), encoding="utf-8").read())
+    with ThreadPoolExecutor(min(8, (os.cpu_count() or 2) + 1)) as pool:
+        done = list(pool.map(lambda name: subprocess.run([sys.executable, os.path.abspath(__file__), root, name], capture_output=True, text=True), names))
+    good = bad = 0
+    for name, one in zip(names, done):
+        lines = one.stdout.splitlines()
+        passed, failed = sum(l.startswith("PASS ") for l in lines), sum(l.startswith("FAIL ") for l in lines)
+        broken = one.returncode != 0 and not failed or not passed + failed
+        good, bad = good + passed, bad + failed + broken
+        print("\n".join(lines[:-1]) + ("\nFAIL " + name + " · the scenario broke off :: " + (one.stdout + one.stderr)[-1500:] if broken else ""))
+    print("ALL PASS (%d)" % good if not bad else "FAIL (%d/%d)" % (good, good + bad))
+    sys.exit(1 if bad else 0)
 BIN = os.path.join(root, "public", "bin")
 BANC = tempfile.mkdtemp(prefix="sealwiki-memory-bench-")
 HOME = os.path.join(BANC, "home")
