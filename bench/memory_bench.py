@@ -5272,6 +5272,41 @@ if run("da"):
         t = page(v, "log.md")
         report("da", "(message for the project and personal, %d) each part in its memory" % k_, x == b_ and (not w_ or w_ in t) and (not m_ or m_ not in t and m_ in page(mine_, "log.md")), str(x) + t[-500:])
 
+    # the lines of a message, and the notes made with the MCP tool
+    for k_, t_ in enumerate(("Perso : dentiste jeudi\nPasse le panier en Postgres", "Perso : dentiste jeudi\n\nPasse le panier en Postgres", "Personal: dentiste jeudi then passe le panier en Postgres")):
+        p, v = online("daline%d" % k_)
+        ready("deline%d" % k_, p, v)
+        talk("deline%d" % k_, p, t_)
+        tool("deline%d" % k_, p, "Bash", {"command": jadd(mine_, "Note", "Decision=dentiste jeudi")})
+        stop("deline%d" % k_, p)
+        sw("close", "--seal", "--project", p, "--session", "deline%d" % k_)
+        t = page(v, "log.md")
+        report("da", "(line after line, %d) the request stays in the project, the rest leaves a trace" % k_, "en Postgres" in t and "dentiste" not in t and "[demande personnelle" in t, t[-400:])
+    p, v = online("damcp")
+    ready("demcp", p, v)
+    talk("demcp", p, "Remember my cardiologist appointment on Thursday")
+    given_ = {"vault": mine_, "title": "Cardiologist", "fields": {"Decision": "cardiologist appointment on Thursday"}}
+    for event_, more_ in (("PreToolUse", {}), ("PostToolUse", {"tool_response": {"content": "APPENDED entry 1 to log.md"}})):
+        subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps(dict({"session_id": "demcp", "cwd": p, "hook_event_name": event_, "tool_name": "mcp__plugin_sealwiki_sealwiki__journal_add", "tool_input": given_}, **more_)), capture_output=True, text=True, env=ENV)
+    sh(p, jadd(mine_, "Cardiologist", "Decision=cardiologist appointment on Thursday"))  # what the MCP server does
+    stop("demcp", p)
+    sw("close", "--seal", "--project", p, "--session", "demcp")
+    report("da", "(MCP note) a personal request leaves the project", "cardiologist" not in page(v, "log.md") and "[demande personnelle" in page(v, "log.md") and "cardiologist appointment" in page(mine_, "log.md"), page(v, "log.md")[-400:])
+
+    # one old page brought back does not switch the copy off
+    for k_, c_ in enumerate(("git checkout feat -- vault/overview.md", "git add -f vault/overview.md", "git checkout feat -- vault/overview.md && git commit -qm page")):
+        p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort%d" % k_), os.path.join(os.path.dirname(p), "daabort%d" % k_, "vault")))
+        if not os.path.isdir(v):
+            break
+        sw("keep-local", "--project", p)
+        ready("deback%d" % k_, p, v)
+        tool("deback%d" % k_, p, "Bash", {"command": c_})
+        note_ = "BACKPAPAYA%d" % k_
+        tool("deback%d" % k_, p, "Bash", {"command": jadd(v, note_, "Decision=x")})
+        tool("deback%d" % k_, p, "Bash", {"command": "git clean -fdxq"})
+        stop("deback%d" % k_, p)
+        report("da", "(old page brought back, %d) the memory still comes back after a clean" % k_, note_ in page(v, "log.md"), str(sorted(os.listdir(v))) + sh(p, "git log --oneline -3; git branch").stdout)
+
     # what stays in the project, what leaves it
     sys.path.insert(0, BIN)
     import personal

@@ -62,6 +62,15 @@ def _clean(text):
     return " ".join("".join(" " if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in text).split())
 
 
+# left in the project when something goes to the personal memory: nothing leaves without a trace
+TRACE = "[demande personnelle : gardée dans la mémoire personnelle]"
+
+
+def _lines(text):
+    """The same, line by line: a new line ends what was said on the one before."""
+    return "\n".join(_clean(line) for line in text.splitlines())
+
+
 def _is_request(text):
     """True when a prompt text is a request of the user (non-empty, no harness marker)."""
     stripped = text.strip()
@@ -128,7 +137,7 @@ def _touched(obj, seen, projects):
         if " " in root and root in raw:
             named.add(vault)
     named.discard("")
-    if "journal_add" in raw:
+    if "journal_add" in raw or "journal_add" in str(obj.get("tool")):
         import r1_rules
         command = fields.get("command") if isinstance(fields, dict) else None
         if isinstance(command, str):
@@ -203,16 +212,15 @@ def owned_requests(session):
         seq, body, cwd = obj.get("seq"), obj.get("text"), obj.get("cwd")
         if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(body, str) or not _is_request(body):
             continue
-        turns.append((seq, _clean(body)) + where(obj))
+        turns.append((seq, _lines(body)) + where(obj))
         SAID[(session, seq)] = str(obj.get("ts") or "")[:16].replace("T", " ")
     out = []
     for rank, (seq, body, place, wrote, named, nowhere) in enumerate(turns):
         if place and place != mine and notes.get(rank):  # said in a project, and partly noted in the personal memory
             here, own = personal.share(body, notes[rank])
             if own:
-                out.append((seq, own, {mine}))
-                if here:
-                    out.append((seq, here, {place}))
+                out.append((seq, _clean(own), {mine}))
+                out.append((seq, _clean(here + " " + TRACE), {place}))
                 continue
         if place:
             owners = {place}
@@ -226,7 +234,7 @@ def owned_requests(session):
             owners = named
         else:
             owners = set() if nowhere else {mine}
-        out.append((seq, body, owners))
+        out.append((seq, _clean(body), owners))
     return out
 
 

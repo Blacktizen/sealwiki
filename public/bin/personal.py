@@ -61,7 +61,7 @@ SELF = re.compile(r"(?i)\b(my|me|i|mon|ma|mes|moi|je|j|mi|mis|yo|remember|remind
                   r"|unrelated|nothing to do with|rien [àa] voir|sans rapport)\b")
 SAID = re.compile(r"(?i)\W*(?:(?:and|also|et|aussi|y)\W+)?(?:personal(?:ly)?|perso|personnel)\s?:")  # "Personal: ..."
 END = re.compile(r"[.!?;](?=\s)|\n")
-CUT = re.compile(r"(?i)[.!?;,](?=\s)|[\n()—–]|\s(?=-\s)|\s(?=(?:and|et|y|also|but|mais|pero|because|sinon|au passage|by the way|btw)\s)|\s(?=(?:personal|perso)\s?:)")
+CUT = re.compile(r"(?i)[.!?;,](?=\s)|[\n()—–]|\s(?=-\s)|\s(?=(?:and|et|y|also|but|mais|pero|because|then|puis|ensuite|luego|sinon|au passage|by the way|btw)\s)|\s(?=(?:personal|perso)\s?:)")
 
 
 def _words(text):

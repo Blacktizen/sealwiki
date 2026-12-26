@@ -221,6 +221,8 @@ def _one(top, gitdir, rel, full):
             return False
         now, state = time.time(), _state(os.path.join(place, "state.json"))
         held = bool(local_only.git(top, "ls-files", "--", rel))
+        if held and state.get("in_git") is False and not local_only.git(top, "ls-tree", "--name-only", "HEAD", "--", rel + "/log.md"):
+            held = False  # a page or two brought back from an old commit, or added by hand: this copy is still the good one
         if held and state.get("in_git") is False:  # an old commit is shown, with its old memory: the good copy waits
             if not state.get("old"):
                 _keep(place, "state.json", dict(state, old=True))
