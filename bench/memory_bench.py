@@ -3389,7 +3389,7 @@ if run("ci"):
 
     forget()
     shelf = os.path.join(HOME, "PROJETS")
-    os.makedirs(shelf)
+    os.makedirs(shelf, exist_ok=True)
     start("ci7", shelf)
     tool("ci7", shelf, "Bash", {"command": "sh -c 'mkdir -p clientB && echo x > clientB/i.html'"})
     stop("ci7", shelf)
@@ -5306,6 +5306,23 @@ if run("da"):
         tool("deback%d" % k_, p, "Bash", {"command": "git clean -fdxq"})
         stop("deback%d" % k_, p)
         report("da", "(old page brought back, %d) the memory still comes back after a clean" % k_, note_ in page(v, "log.md"), str(sorted(os.listdir(v))) + sh(p, "git log --oneline -3; git branch").stdout)
+
+    # a branch made before keep-local: git lets one leave it, and nothing is lost
+    p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort1"), os.path.join(os.path.dirname(p), "daabort1", "vault")))
+    sh(p, "git reset -q")
+    main_ = sh(p, "git branch --show-current").stdout.strip()
+    ready("deleave", p, v)
+    tool("deleave", p, "Bash", {"command": jadd(v, "LEAVEKIWI", "Decision=x")})
+    stop("deleave", p)
+    tool("deleave", p, "Bash", {"command": "git checkout -q feat"})
+    talk("deleave", p, "What does this branch do?")
+    stop("deleave", p)
+    start("deleave2", p)
+    stop("deleave2", p)
+    dirty_ = sh(p, "git status --porcelain -- vault").stdout
+    tool("deleave2", p, "Bash", {"command": "git checkout -q " + main_})
+    stop("deleave2", p)
+    report("da", "(branch made before keep-local) git lets one leave it, the notes are back", sh(p, "git branch --show-current").stdout.strip() == main_ and "LEAVEKIWI" in page(v, "log.md"), main_ + "|" + dirty_ + "|" + sh(p, "git branch").stdout)
 
     # what stays in the project, what leaves it
     sys.path.insert(0, BIN)

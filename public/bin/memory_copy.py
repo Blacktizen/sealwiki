@@ -146,6 +146,18 @@ def _store(gitdir):
     return os.path.join(gitdir, "sealwiki", "memory") if common == gitdir else os.path.join(common, "sealwiki", "memory-of", os.path.basename(gitdir))
 
 
+def old_shown(vault):
+    """True on a branch made before keep-local: git shows the memory of then. Nothing is written in it by itself, or git
+    would refuse to leave the branch; the good one waits in its copy."""
+    try:
+        for top, gitdir in local_only.checkouts(vault)[:1]:
+            rel = os.path.relpath(os.path.realpath(vault), os.path.realpath(top))
+            return bool(_state(os.path.join(_store(gitdir), urllib.parse.quote(rel, safe=""), "state.json")).get("old"))
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def _keep(place, name, value):
     with open(os.path.join(place, name + ".new"), "w", encoding="utf-8") as handle:
         json.dump(value, handle, ensure_ascii=False)

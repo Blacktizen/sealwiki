@@ -273,6 +273,9 @@ def restore(vault):
     if not vault or not os.path.isfile(_path(vault)) or not os.path.isfile(os.path.join(vault, "log.md")):
         return 0
     import journal_add
+    import memory_copy
+    if memory_copy.old_shown(vault):
+        return 0
     try:
         lock = journal_add.vault_lock(vault)
     except OSError:

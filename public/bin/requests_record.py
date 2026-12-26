@@ -337,10 +337,11 @@ def catch_up(cwd, session):
         FAILED.clear()
         root, vault = vault_locate.resolve(cwd)
         if root:
+            import memory_copy
             import note_keep
             note_keep.restore(vault)
             dead = [name for _mtime, name, alive in verrou.sessions_of(root, session) if not alive]
-            if dead:
+            if dead and not memory_copy.old_shown(vault):  # else at the first start back on a branch of today
                 record(root, dead)
         for name in personal.left_behind(session):
             try:
