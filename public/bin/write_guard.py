@@ -31,7 +31,8 @@ def refusal(payload):
         import local_only
         sent = local_only.refusal(given.get("command"), cwd)
         if sent:
-            return sent
+            import i18n
+            return i18n.tr(sent)
     if name not in JUDGED or (name == "Bash" and isinstance(given, dict) and is_git_only(given.get("command"))):
         return ""
     home = os.environ.get("SEALWIKI_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".sealwiki")

@@ -52,6 +52,8 @@ def vault_lock(vault):
 
 def append_locked(vault, *args, **kwargs):
     """append() with one writer at a time per vault: two concurrent appends forked the chain (2026-12-03)."""
+    import memory_copy
+    memory_copy.sync(vault)  # a git command just before, in the same call, may have erased it (0.6.0)
     lock = vault_lock(vault)
     try:
         import note_keep

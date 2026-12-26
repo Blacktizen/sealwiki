@@ -3084,8 +3084,7 @@ if run("cf"):
     os.rename(odd, moved)
     c = git(moved, "commit", "--allow-empty", "-qm", "two")
     report("cf", "(git hook) a renamed project still commits", c.returncode == 0, c.stderr)
-    hook = open(os.path.join(moved, ".sealwiki", "hooks", "pre-commit")).read()
-    open(os.path.join(moved, ".sealwiki", "hooks", "pre-commit"), "w").write(hook.replace("sealwiki.py", "gone.py"))
+    os.remove(os.path.join(moved, ".git", "sealwiki", "push_hook.py"))
     c = git(moved, "commit", "--allow-empty", "-qm", "three")
     report("cf", "(git hook) sealwiki removed or updated never blocks a commit", c.returncode == 0, c.stderr)
     log_ = os.path.join(moved, "vault", "log.md")
@@ -3246,14 +3245,14 @@ if run("cg"):
     report("cg", "(branch) a raw file deleted on its own branch is still reported", c1 != 0 and "measure.txt" in o1, o1[-300:])
 
     p, v, s = fresh("cgindex")
-    hook = os.path.join(p, ".sealwiki", "hooks", "pre-commit")
-    kept = open(hook).read()
+    hook = os.path.join(p, ".git", "hooks", "pre-commit")
     open(hook, "w").write("#!/bin/sh\necho no; exit 1\n")
+    os.chmod(hook, 0o755)
     work(s, p, v, "a.txt")
     c1, o1 = close_(p)
     staged = git(p, "diff", "--cached", "--name-only").stdout
     git(p, "reset", "-q")
-    open(hook, "w").write(kept)
+    os.remove(hook)
     git(p, "add", "a.txt")
     git(p, "commit", "-qm", "a")
     m_ = git(p, "branch", "--show-current").stdout.strip()
@@ -3289,7 +3288,7 @@ if run("cg"):
     os.makedirs(sub)
     c1, o1 = sw("init", "--project", sub, "--name", "one")
     report("cg", "(sub-folder) init never nests a git repository", c1 == 0 and not os.path.exists(os.path.join(sub, ".git")) and
-           git(p, "config", "core.hooksPath").stdout.strip() == ".sealwiki/hooks", o1)
+           not git(p, "config", "core.hooksPath").stdout.strip() and os.access(os.path.join(p, ".git", "hooks", "pre-push"), os.X_OK), o1)
 
     p, v, s = fresh("cgtmp")
     d = tempfile.mkdtemp()
@@ -4070,7 +4069,7 @@ if run("cq"):
     git(a, "add", "side.py")
     git(a, "commit", "-qm", "side")
     git(a, "checkout", "-q", main_)
-    hook_ = os.path.join(a, ".sealwiki", "hooks", "post-merge")
+    hook_ = os.path.join(a, ".git", "hooks", "post-merge")
     open(hook_, "w").write("#!/bin/sh\necho x > hookfile.txt\n")
     os.chmod(hook_, 0o755)
     ready("cq5", a, va)
@@ -4846,15 +4845,21 @@ if run("cz"):
     x = tool("cz1", p, "Bash", {"command": "git add -A && git commit -qm b && git push -q origin HEAD:refs/heads/czsite"})
     report("cz", "(push) the project goes, its memory does not", x != "deny" and "b.py" in sent("czsite") and "vault" not in sent("czsite"), str(x) + sent("czsite"))
     x = tool("cz1", p, "Bash", {"command": "git add -f vault/log.md && git commit -qm m && git push -q origin HEAD:refs/heads/czsite"})
-    report("cz", "(forced in, one command) refused, nothing left", x == "deny" and "vault" not in sent("czsite") and "vault" not in sh(p, "git ls-files").stdout, str(x))
-    sh(p, "git add -f vault/log.md; git commit -qm m")
+    report("cz", "(forced in, one command) nothing left", "vault" not in sent("czsite") and "vault" in sh(p, "git ls-files").stdout, str(x))
     for k, c_ in enumerate(("git push origin HEAD:refs/heads/czsite", "cd / && git -C '" + p + "' push", "git push --all origin", "gh repo create x --source=. --push")):
-        report("cz", "(memory in a commit) refused: " + c_.replace(p, "P"), tool("cz1", p, "Bash", {"command": c_}) == "deny")
+        if c_.startswith("gh"):  # gh makes the repository, then runs git push
+            c_ = "git push origin HEAD"
+        tool("cz1", p, "Bash", {"command": c_})
+        report("cz", "(memory in a commit) does not leave: " + c_.replace(p, "P"), "vault" not in sent("--all"))
     sh(p, "git rm -q --cached vault/log.md; git commit -qm out; git branch clean HEAD~2")
-    report("cz", "(taken out, but an unsent commit still holds it) refused", tool("cz1", p, "Bash", {"command": "git push origin HEAD:refs/heads/czsite"}) == "deny")
-    report("cz", "(another branch, clean) goes", tool("cz1", p, "Bash", {"command": "git push -q origin clean"}) != "deny")
+    tool("cz1", p, "Bash", {"command": "git push origin HEAD:refs/heads/czsite"})
+    report("cz", "(taken out, but an unsent commit still holds it) does not leave", "vault" not in sent("--all"))
+    tool("cz1", p, "Bash", {"command": "git push -q origin clean"})
+    report("cz", "(another branch, clean) goes", "a.py" in sent("clean"))
     sh(p, "git remote add disk " + hub)
-    report("cz", "(another disk of the user) allowed", tool("cz1", p, "Bash", {"command": "git push -q disk HEAD:refs/heads/ondisk"}) != "deny")
+    tool("cz1", p, "Bash", {"command": "git push -q disk HEAD:refs/heads/ondisk"})
+    report("cz", "(another disk of the user) allowed", "vault" in sent("ondisk"))
+    sh(p, "git push -q disk :refs/heads/ondisk")
 
     # wiped by git: back from the copy, and another project made in the same place never gets it
     p, v = online("czwiped")
@@ -4884,7 +4889,8 @@ if run("cz"):
     sh(p, jadd(v, "LYCHEE", "Decision=l"))
     open(os.path.join(p, "mine.txt"), "w").write("staged")
     sh(p, "git add mine.txt")
-    report("cz", "(memory in git) the push is refused", tool("cz5", p, "Bash", {"command": "git push"}) == "deny")
+    tool("cz5", p, "Bash", {"command": "git push origin HEAD:refs/heads/czold"})
+    report("cz", "(memory in git) the push is refused", "a.py" not in sent("czold"))
     c, o = sw("close", "--seal", "--project", p, "--session", "none")
     report("cz", "(memory in git) the close says it and gives the command", c == 0 and "keep-local" in o, o)
     c, o = sw("keep-local", "--project", p)
@@ -4899,12 +4905,18 @@ if run("cz"):
     report("cz", "(keep-local, then to an old commit and back) nothing is lost", "LYCHEE" in log_of(v) and sw("check", "--project", p)[0] == 0, log_of(v)[-300:])
     sh(BANC, "git init -q --bare disk.git")
     sh(p, "git remote add disk " + os.path.join(os.path.realpath(BANC), "disk.git") + "; git push -q disk HEAD:refs/heads/all; git fetch -q disk")
-    report("cz", "(its old commits already on another disk) the push to GitHub is still refused",
-           tool("cz6", p, "Bash", {"command": "git push origin HEAD:refs/heads/czold"}) == "deny" and "vault" not in sent("czold"))
-    sh(p, "git push -q origin HEAD:refs/heads/private; git fetch -q origin; git remote add pub https://github.com/x/public.git")
-    report("cz", "(already in a private repository) the push there goes, to a new public one it is refused",
-           tool("cz6", p, "Bash", {"command": "git push origin HEAD:refs/heads/private"}) != "deny" and tool("cz6", p, "Bash", {"command": "git push pub HEAD"}) == "deny"
-           and tool("cz6", p, "Bash", {"command": "git push https://github.com/x/public.git HEAD"}) == "deny")
+    tool("cz6", p, "Bash", {"command": "git push origin HEAD:refs/heads/czold"})
+    report("cz", "(its old commits already on another disk) the push to GitHub is still refused", "a.py" not in sent("czold"))
+    sh(BANC, "git init -q --bare public.git")
+    pub = os.path.join(os.path.realpath(BANC), "public.git")
+    sh(p, "git push -q --no-verify origin HEAD:refs/heads/private; git fetch -q origin; git remote add pub https://github.com/x/public.git; git config url." + pub + ".insteadOf https://github.com/x/public.git; echo n > new.py; git add new.py; git commit -qm new")
+    for c_ in ("git push pub HEAD", "git push https://github.com/x/public.git HEAD", "git push --repo=https://github.com/x/public.git", "git remote set-url origin https://github.com/x/public.git && git push origin HEAD"):
+        tool("cz6", p, "Bash", {"command": c_})
+        report("cz", "(already in a private repository) never to a new one: " + c_, not sh(pub, "git for-each-ref").stdout)
+    sh(p, "git remote set-url origin https://github.com/x/czold.git")
+    tool("cz6", p, "Bash", {"command": "git push origin HEAD:refs/heads/private 2>&1 | tail -3"})
+    report("cz", "(already in a private repository) the work goes there", "new.py" in sent("private"))
+    sh(p, "git reset -q --hard HEAD~1")
     open(os.path.join(v, "overview.md"), "a").write("PAGELYCHEE\n")
     sw("close", "--seal", "--project", p, "--session", "none")
     sh(p, "git checkout -q HEAD~2")
@@ -4929,6 +4941,157 @@ if run("cz"):
     start("cz7", wt)
     x = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import vault_locate, os; print(os.path.realpath(vault_locate.resolve(sys.argv[2])[1]))", BIN, wt], capture_output=True, text=True, env=ENV).stdout.strip()
     report("cz", "(worktree) shares the memory of its project", x == v, x)
+
+# da - 0.6.0: git itself refuses the push, and a fresh copy of the memory survives git (a fresh reviewer, 2026-12-26)
+if run("da"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda d_, c_: subprocess.run(["bash", "-c", c_], capture_output=True, text=True, env=genv, cwd=d_)
+    page = lambda v_, n_: open(os.path.join(v_, n_), encoding="utf-8").read() if os.path.exists(os.path.join(v_, n_)) else ""
+    top_ = os.path.realpath(BANC)
+
+    def online(name, old=False):
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        if old:
+            in_git(p_)
+        sh(BANC, "git init -q --bare da-" + name + ".git")
+        sh(p_, "git config user.name t; git config user.email t@t; git remote add origin https://github.com/x/" + name + ".git; git config url."
+           + top_ + "/da-" + name + ".git.insteadOf https://github.com/x/" + name + ".git; git checkout -q -b main; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    left = lambda name: "log.md" in sh(os.path.join(top_, "da-" + name + ".git"), "git log --all --name-only --format=").stdout
+    refs_ = lambda name: sh(os.path.join(top_, "da-" + name + ".git"), "git for-each-ref --format='%(refname:short)'").stdout.split()
+
+    p, v = online("dapush")
+    ready("da1", p, v)
+    sh(p, "git push -q origin main; git checkout -q -b old; git add -f vault; git commit -qm old; git tag held; git checkout -qf main")
+    for c_ in ("git push origin old", "git push --tags", "git push --all origin", "git push origin 'refs/heads/*:refs/heads/*'", "git merge -q old -m m && git push origin main",
+               "git push", "if git push origin main; then echo; fi", "bash -c 'git push origin main'", "eval 'git push origin main'", "P='" + p + "'; cd /; cd \"$P\" && git push origin main",
+               "cd / && git --git-dir='" + p + "/.git' --work-tree='" + p + "' push origin main", "git -c alias.x=push x origin main", "git \\\n push origin main",
+               "git push --mirror origin", "git subtree push --prefix=vault origin mem"):
+        tool("da1", p, "Bash", {"command": c_})
+        report("da", "(push) the memory stays: " + c_.replace(p, "P").replace("\n", " "), not left("dapush"), str(refs_("dapush")))
+    report("da", "(push) going around the hook is refused", tool("da1", p, "Bash", {"command": "git push --no-verify origin main"}) == "deny" and tool("da1", p, "Bash", {"command": "git -c core.hooksPath=/x push origin main"}) == "deny")
+    report("da", "(gist) a page of the memory is refused", tool("da1", p, "Bash", {"command": "gh gist create vault/log.md"}) == "deny")
+    sh(p, "git push origin old")
+    report("da", "(push typed by the user) refused too", not left("dapush"))
+    sh(p, "git reset -q --hard origin/main")
+    for c_ in ("mkdir -p dist; echo 1 > dist/a.js; echo dist > .gitignore; git add -f dist/a.js && git commit -qm d && git push origin main 2>&1 | tail -3", "git push origin --delete nothing; git commit -q --allow-empty -m 'git push later' && git push -o x origin main; git push origin main"):
+        tool("da1", p, "Bash", {"command": c_})
+        report("da", "(ordinary work) goes: " + c_[-40:], sh(p, "git rev-parse main").stdout == sh(os.path.join(top_, "da-dapush.git"), "git rev-parse main").stdout)
+
+    # the hooks of the project go on
+    p, v = online("dahook")
+    os.makedirs(os.path.join(p, "myhooks"))
+    for n_ in ("pre-push", "pre-commit"):
+        open(os.path.join(p, "myhooks", n_), "w").write("#!/bin/sh\ncat >> $HOME/ran-" + n_ + " </dev/stdin\necho ran >> $HOME/ran-" + n_ + "\n")
+        os.chmod(os.path.join(p, "myhooks", n_), 0o755)
+    for k, where in enumerate(("git config core.hooksPath myhooks", "git config --unset core.hooksPath; cp myhooks/pre-* .git/hooks/")):
+        sh(p, where)
+        start("da2", p)
+        start("da3", p)
+        for n_ in ("pre-push", "pre-commit"):
+            if os.path.exists(os.path.join(ENV["HOME"], "ran-" + n_)):
+                os.remove(os.path.join(ENV["HOME"], "ran-" + n_))
+        sh(p, "echo " + str(k) + " > c.py; git add c.py; git commit -qm c </dev/null; git push -q origin main")
+        t_ = [page(ENV["HOME"], "ran-" + n_) for n_ in ("pre-push", "pre-commit")]
+        report("da", "(his own hooks, " + where[:34] + ") still run once, with what git gives them", all(x_.count("ran") == 1 for x_ in t_) and "refs/heads/main" in t_[0], str(t_))
+        sh(p, "git add -f vault; git commit -qm bad </dev/null; git push -q origin main")
+        report("da", "(his own hooks, " + where[:34] + ") the memory stays", not left("dahook"))
+        sh(p, "git reset -q --soft HEAD~1; git rm -rq --cached vault")
+
+    p, v = online("daoldhook")  # made by 0.5.9: hooks in .sealwiki/hooks, those of the project chained there
+    os.makedirs(os.path.join(p, ".husky"))
+    os.makedirs(os.path.join(p, ".sealwiki", "hooks"), exist_ok=True)
+    open(os.path.join(p, ".husky", "pre-commit"), "w").write("#!/bin/sh\necho ran >> $HOME/ran-husky\n")
+    open(os.path.join(p, ".sealwiki", "hooks", "pre-commit"), "w").write("#!/bin/sh\nif [ -f /gone ]; then exit 1; fi\nexec " + p + '/.husky/pre-commit "$@"\n')
+    for f_ in (".husky/pre-commit", ".sealwiki/hooks/pre-commit"):
+        os.chmod(os.path.join(p, f_), 0o755)
+    sh(p, "git config core.hooksPath .sealwiki/hooks")
+    start("dah", p)
+    sh(p, "rm -rf .sealwiki/hooks; echo 1 > h.py; git add h.py; git commit -qm h; git add -f vault; git commit -qm bad; git push -q origin main")
+    report("da", "(hooks set by an older sealwiki) those of the project run, the memory stays", page(ENV["HOME"], "ran-husky").count("ran") == 2 and not left("daoldhook"), page(ENV["HOME"], "ran-husky") + sh(p, "git config core.hooksPath").stdout)
+
+    # what git takes comes back
+    def wiped(label, name, before, after, cmds, words, old=False, closed=True):
+        """before: prepares the repository. Then a note, pages, maybe a close; then git."""
+        p_, v_ = online(name, old)
+        ready("dw" + name, p_, v_)
+        sh(p_, before)
+        if old:
+            sw("keep-local", "--project", p_)
+        sh(p_, jadd(v_, "MANGO", "Decision=m"))
+        if closed:
+            sw("close", "--seal", "--project", p_, "--session", "none")
+        sh(p_, jadd(v_, "PAPAYA", "Decision=p"))
+        open(os.path.join(v_, "overview.md"), "a").write("PAGEONE\n")
+        open(os.path.join(v_, "02-decisions", "blue.md"), "w").write("PAGETWO\n")
+        stop("dw" + name, p_)
+        for c_ in cmds:
+            tool("dw" + name, p_, "Bash", {"command": c_})
+        q_ = after(p_) if after else p_
+        w_ = os.path.join(q_, "vault")
+        start("dx" + name, q_)
+        t_ = page(w_, "log.md") + page(w_, "overview.md") + page(w_, "02-decisions/blue.md")
+        report("da", "(" + label + ") nothing is lost", all(t_.count(x_) >= 1 for x_ in ("MANGO", "PAPAYA", "PAGEONE", "PAGETWO") + words) and sw("check", "--project", q_)[0] == 0, t_[-600:])
+        return p_, v_
+
+    wiped("never closed, git clean -x", "dw1", "true", None, ["git clean -fdxq"], (), closed=False)
+    wiped("history rewritten, git clean -x", "dw2", "true", None, ["git commit -q --amend -m other; git clean -fdxq"], ())
+
+    def moved(p_):
+        os.rename(p_, p_ + "new")
+        start("dm", p_ + "new")
+        sh(p_ + "new", "git clean -fdxq")
+        return p_ + "new"
+    wiped("project renamed, then git clean -x", "dw3", "true", moved, [], ())
+    wiped("to a branch that holds an old memory and back, one command", "dw4", "git branch feat", None, ["git checkout -q feat && git checkout -q main"], (), old=True)
+    wiped("the same in two commands", "dw5", "git branch feat", None, ["git checkout -q feat", "git checkout -q main"], (), old=True)
+    wiped("merge of a branch that changed the memory", "dw6", "git checkout -q -b feat; echo OLDPAGE >> vault/overview.md; git commit -qam page; git checkout -q main", None,
+          ["git merge feat -m m", "git rm -rq --cached vault; git commit -qm merged"], (), old=True)
+
+    p, v = online("dapull", old=True)
+    sh(p, "git push -q --no-verify origin main")
+    q = os.path.join(os.path.dirname(p), "dapulltwo")
+    sh(p, "git clone -q " + top_ + "/da-dapull.git " + q)
+    ready("da5", q, os.path.join(q, "vault"))
+    open(os.path.join(q, "vault", "todo.md"), "a").write("NOTPUSHED\n")
+    sh(q, "git update-index --assume-unchanged vault/todo.md; git update-index --no-assume-unchanged vault/todo.md; git stash -q; git stash apply -q")
+    sw("keep-local", "--project", p)
+    sh(p, "git push -q origin main")
+    sh(q, "git stash -q")
+    tool("da5", q, "Bash", {"command": "git pull -q"})
+    start("da6", q)
+    report("da", "(pull of a commit that took the memory out of git) the memory of the other clone stays", "KIWI" in page(os.path.join(q, "vault"), "log.md") or page(os.path.join(q, "vault"), "log.md") == page(v, "log.md"), page(os.path.join(q, "vault"), "log.md")[-300:])
+
+    # two copies of one folder, each with its own memory
+    p, v = online("datwin")
+    ready("da7", p, v)
+    q = p + "copy"
+    subprocess.run(["cp", "-R", p, q])
+    for d_, w_ in ((p, "ONLYFIRST"), (q, "ONLYSECOND")):
+        sh(d_, jadd(os.path.join(d_, "vault"), w_, "Decision=x"))
+        sw("close", "--seal", "--project", d_, "--session", "none")
+    sh(p, "git clean -fdxq")
+    start("da8", p)
+    t = page(v, "log.md")
+    report("da", "(folder copied) each finds its own memory", "ONLYFIRST" in t and "ONLYSECOND" not in t, t[-300:])
+
+    p, v = online("dawt")
+    ready("da9", p, v)
+    sh(p, "git worktree add -q ../dawttree -b hot")
+    wt = os.path.join(os.path.dirname(p), "dawttree")
+    start("daa", wt)
+    sh(p, "git clean -fdxq")
+    x = tool("daa", wt, "Bash", {"command": "echo x > q.py"})
+    report("da", "(main checkout wiped) its worktree finds the memory", x != "deny" and os.path.exists(os.path.join(v, "log.md")), str(x))
+    os.remove(os.path.join(v, "01-context", ".keep"))
+    open(os.path.join(v, "02-decisions", "secret.md"), "w").write("SECRET\n")
+    sh(p, jadd(v, "note", "Decision=x"))
+    os.remove(os.path.join(v, "02-decisions", "secret.md"))
+    sh(p, jadd(v, "note2", "Decision=x"))
+    start("dab", p)
+    report("da", "(page removed on purpose) it stays removed, also from the copy", "SECRET" not in sh(p, "cat vault/02-decisions/* .git/sealwiki/memory/vault/vault/02-decisions/*").stdout)
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

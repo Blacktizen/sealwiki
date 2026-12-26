@@ -71,18 +71,11 @@ def init(project, name):
     with open(os.path.join(project, ".memoire"), "w", encoding="utf-8") as handle:
         handle.write(os.path.relpath(vault, project) + "\n")
     _ensure_gitignore(project)  # .sealwiki/ (hooks chaines, manques) reste hors de git (lot 5)
-    if above:  # a sub-folder of a repository: no nested repository, and that repository keeps its own hooks (0.5.9)
-        return (0, ["INIT FAIT : " + vault + " (" + name + ")"])
-    import hooks_chain  # existing git hooks are chained, git errors reported (2026-12-03)
-    # 2026-12-24 (0.5.9): the folder name is never written in the hook (a "$" in it was executed, a renamed project
-    # refused every commit), and a plugin updated or removed never blocks the user's commits
-    own = shlex.quote(os.path.join(BIN, "sealwiki.py"))
-    own = ("if [ -f " + own + " ]; then python3 " + own + " check --project \"$(git rev-parse --show-toplevel)\"; code=$?; "
-           "[ $code -eq 0 ] || [ $code -eq 3 ] || exit $code; fi")  # 3: this branch holds no memory, nothing to check
-    code, lines = hooks_chain.install(project, own, env)
-    if code != 0:
-        return (code, lines)
-    return (0, ["INIT FAIT : " + vault + " (" + name + ")"] + lines)
+    import local_only
+    for top, _gitdir in local_only.checkouts(project)[:1]:
+        local_only.ignore(top, "/" + os.path.relpath(os.path.join(os.path.realpath(project), ".memoire"), top))
+    wrong = local_only.arm(vault)
+    return (4, ["ÉCHEC : " + wrong]) if wrong else (0, ["INIT FAIT : " + vault + " (" + name + ")"])
 
 
 def check(project):

@@ -77,6 +77,11 @@ def merge(answers):
 
 def main(names):
     text = sys.stdin.read()
+    try:
+        import memory_copy
+        memory_copy.at_event(json.loads(text))  # what git erased is back before anything reads the memory
+    except Exception as error:
+        sys.stderr.write("memory_copy DOWN: " + str(error) + "\n")
     answers, plain, failed = [], [], 0
     for name in names:
         out, err, code = play(name, text)

@@ -7,11 +7,11 @@ USAGE_MSG = "usage: init_cmd.py init [--project DIR] [--name NAME] | check [--pr
 
 
 NOTICE = (
-    "NAME      init_cmd.py - sealwiki init mounts a vault, a .memoire pointer and a pre-commit hook in a project; sealwiki check verifies the seal chain of its log.md.\n"
+    "NAME      init_cmd.py - sealwiki init mounts a vault, a .memoire pointer and a pre-push hook in a project; sealwiki check verifies the seal chain of its log.md.\n"
     "READS     --project (default: current folder), --name (default: folder name), <project>/vault, <project>/.memoire.\n"
-    "WRITES    git init if needed, <project>/vault, <project>/.memoire, <project>/.sealwiki/hooks/pre-commit (0755), git core.hooksPath. Exit 0 done, 2 usage, 3 refused or no journal, 4 broken chain, 5 subject with several active entries.\n"
+    "WRITES    git init if needed, <project>/vault, <project>/.memoire, <project>/.git/hooks/pre-push (0755). Exit 0 done, 2 usage, 3 refused or no journal, 4 broken chain, 5 subject with several active entries.\n"
     "EXAMPLE   python3 sealwiki.py init --project ~/projects/demo --name demo\n"
-    "PITFALLS  2026-12-03 a hand-edited log.md broke a chain unnoticed; the pre-commit hook installed by init runs sealwiki check before every commit.\n"
+    "PITFALLS  2026-12-03 a hand-edited log.md broke a chain unnoticed; sealwiki check names the broken entry.\n"
 )
 
 
@@ -38,7 +38,7 @@ def _run_autotest():
         proj = os.path.join(tmp, "PROJ")
         os.makedirs(proj)
         log_path = os.path.join(proj, "vault", "log.md")
-        hook_path = os.path.join(proj, ".sealwiki", "hooks", "pre-commit")
+        hook_path = os.path.join(proj, ".git", "hooks", "pre-push")
 
         # 1: init in a fresh folder: code 0, log.md, .memoire, hooksPath, executable hook.
         r = run(me, ["init", "--project", proj, "--name", "demo"])
@@ -51,8 +51,8 @@ def _run_autotest():
         cfg = subprocess.run(["git", "-C", proj, "config", "core.hooksPath"],
                              capture_output=True, text=True, env=env, cwd=tmp)
         ok1 = (r.returncode == 0 and os.path.isfile(log_path) and memoire == "vault\n"
-               and cfg.stdout.strip() == ".sealwiki/hooks" and os.access(hook_path, os.X_OK))
-        report(1, ok1, "code 0, log.md, .memoire=vault, hooksPath=.sealwiki/hooks, pre-commit exécutable",
+               and cfg.stdout.strip() == "" and os.access(hook_path, os.X_OK))
+        report(1, ok1, "code 0, log.md, .memoire=vault, hooksPath vide, pre-push exécutable",
                "code " + str(r.returncode) + " log=" + str(os.path.isfile(log_path))
                + " memoire=" + repr(memoire) + " hooksPath=" + repr(cfg.stdout.strip())
                + " exec=" + str(os.access(hook_path, os.X_OK)))

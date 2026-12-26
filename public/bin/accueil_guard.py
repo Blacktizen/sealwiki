@@ -173,8 +173,8 @@ def without_memory(cwd, shelves=False):
     if vault_locate.resolve(cwd)[0]:
         return ""
     if cwd and not refused_memory(cwd):
-        import local_only
-        if local_only.bring_back(folder_of(cwd)) and vault_locate.resolve(cwd)[0]:  # wiped by git: its copy is back (0.6.0)
+        import memory_copy
+        if memory_copy.sync(cwd) and vault_locate.resolve(cwd)[0]:  # wiped by git: its copy is back (0.6.0)
             return ""
     if cwd and broken_link(cwd):  # a sub-folder with its own link, dead: that folder asks, whatever git says above it
         return _mark(cwd)[0]
@@ -423,6 +423,11 @@ def attach_inner(tool, tool_input, cwd):
 def at_start(cwd):
     """Au démarrage, avant tout accueil : rattache un worktree d'un projet connu. Ne lève jamais."""
     try:
+        if cwd:
+            import local_only
+            import memory_copy
+            memory_copy.sync(cwd)
+            local_only.arm(cwd, light=True)
         folder = without_memory(cwd)
         if folder:
             attach_same_repo(folder, attachable())

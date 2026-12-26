@@ -61,6 +61,7 @@ def create(root, name, today):
             f.write(content)
     import local_only
     local_only.hide(vault)  # the memory never goes into git (0.6.0)
+    local_only.arm(vault)
     return sorted(files.keys())
 
 

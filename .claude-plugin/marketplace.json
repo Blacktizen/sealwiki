@@ -11,7 +11,7 @@
     {
       "name": "sealwiki",
       "source": "./",
-      "description": "Keeps your project's decision log while you work: every change and stated decision in a sealed Markdown journal, in your own Git repository.",
+      "description": "Keeps your project's decision log while you work: every change and stated decision in a sealed Markdown journal, on your computer only.",
       "version": "0.6.0",
       "license": "MIT"
     }

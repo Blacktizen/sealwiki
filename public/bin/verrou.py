@@ -159,6 +159,9 @@ def _cmd_start():
         cwd = payload.get("cwd", "")
         session_id = payload.get("session_id", "")
         import accueil_guard
+        import local_only
+        local_only.arm(cwd)
+        local_only.arm_known()
         accueil_guard.at_start(cwd)  # les crochets du démarrage tournent ensemble : chacun s'en assure
         root, vault = vault_locate.resolve(cwd)
         if not root:
