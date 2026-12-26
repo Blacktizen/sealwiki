@@ -5326,6 +5326,7 @@ if run("da"):
             ("Add a page about hotels in Rome. Remember my trip to Rome in May, hotels are booked", "trip to Rome in May, hotels booked", "Add a page", "my trip"),
             ("The client Paul wants a wedding page. Remember the wedding of my brother Paul", "wedding of brother Paul", "wants", "brother"),
             ("Le client veut un bouton vert. Et mon dentiste est le docteur Vauquelin, rendez-vous vendredi matin", "dentiste docteur Vauquelin, rendez-vous vendredi matin", "bouton vert", "rendez-vous"),
+            ("OK, do it. Remember my dentist appointment on Thursday", dent_, "OK, do it.", away_),
             ("Fix the login. Personal: my wife is pregnant", "Sa femme est enceinte", "login", "pregnant"),
             ("For today:\n- fix the checkout\n- remember my dentist appointment\ndef total(cart):\n    return sum(cart)", dent_, "For today:\n- fix the checkout\n", away_),
             ("def total(cart):\n    return sum(cart)\nRemember my dentist appointment", dent_, "def total(cart):\n    return sum(cart)", away_)):

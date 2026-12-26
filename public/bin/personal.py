@@ -84,10 +84,10 @@ def share(text, note):
         follows = (mine[-1] or mine[-1] is None and follows) and not END.search(piece + " ")
     if True not in mine:
         return text, ""
-    before = None  # a piece that says nothing by itself goes with the one it ends, else with the one it opens
+    before = None  # a piece that says nothing by itself goes with the one it ends, or with the one it opens
     for i, piece in enumerate(pieces):
-        if mine[i] is None and before is not None and END.search(piece + " "):
-            mine[i] = before
+        if mine[i] is None and END.search(piece + " "):
+            mine[i] = before or False  # "OK, do it." first: for the project
         before = mine[i] if mine[i] is not None else before
     after = None
     for i in range(len(pieces) - 1, -1, -1):
