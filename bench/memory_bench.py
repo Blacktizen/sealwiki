@@ -5235,6 +5235,36 @@ if run("da"):
     ask("def", p)
     report("da", "(a turn ends in the middle of a git clean) all is back", "RACEPAGE" in page(v, "02-decisions/blue.md") and page(v, "log.md") != "", str(os.path.exists(v)))
 
+    # half for the project, half personal
+    mine_ = os.path.join(ENV["HOME"], "sealwiki-personal", "vault")
+    talk = lambda s_, d_, t_: subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": s_, "cwd": d_, "hook_event_name": "UserPromptSubmit", "prompt": t_}), capture_output=True, text=True, env=ENV)
+    for k_, (t_, n_, w_, m_, b_) in enumerate((
+            ("The client prefers blue buttons on the checkout. Also my dentist is on Thursday, remember it", "dentist on Thursday", "blue buttons", "dentist", False),
+            ("We decide to ship the release on Friday. Also remember my dentist on Friday", "dentist on Friday", "ship the release", "dentist", True),
+            ("On décide de livrer la version vendredi. Et note mon dentiste vendredi matin", "dentiste vendredi matin", "livrer la version", "dentiste", True),
+            ("We decide to ship the release on Friday", "dentist on Friday", "ship the release", "", True),
+            ("We decide to use Postgres for the shop, and personal: I decided to go to Rome in May", "go to Rome in May", "use Postgres", "Rome", True),
+            ("The client wants the page in green and my dentist is now Dr Vauquelin", "dentist Dr Vauquelin", "in green", "Vauquelin", False),
+            ("Au passage, rien à voir : on a décidé que notre dentiste sera le docteur Vauquelin", "Le dentiste sera le docteur Vauquelin", "", "Vauquelin", False))):
+        p, v = online("dahalf%d" % k_)
+        s_ = "dehalf%d" % k_
+        ready(s_, p, v)
+        talk(s_, p, t_)
+        tool(s_, p, "Bash", {"command": jadd(mine_, "Note", "Decision=" + n_)})
+        x = blocked(stop(s_, p))
+        if x:  # the decision of the project is still asked for, although the other one was noted
+            tool(s_, p, "Bash", {"command": jadd(v, "Said", "Decision=" + w_.split()[-1])})
+            x = not blocked(stop(s_, p))
+        sw("close", "--seal", "--project", p, "--session", s_)
+        t = page(v, "log.md")
+        report("da", "(message for the project and personal, %d) each part in its memory" % k_, x == b_ and (not w_ or w_ in t) and (not m_ or m_ not in t and m_ in page(mine_, "log.md")), str(x) + t[-500:])
+
+    # a page brought back on purpose
+    p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort0"), os.path.join(os.path.dirname(p), "daabort0", "vault")))
+    tool("dec", p, "Bash", {"command": "git restore --source=feat vault/overview.md"})
+    stop("dec", p)
+    report("da", "(old project) a page restored by name stays as asked", "MINE" not in page(v, "overview.md") and "OLD" in page(v, "overview.md"), page(v, "overview.md")[-200:])
+
     # a worktree made while the memory was in git, then the memory leaves git
     p, v = online("daoldwt", old=True)
     sh(p, "git worktree add -q ../daoldwttree -b hotwt")

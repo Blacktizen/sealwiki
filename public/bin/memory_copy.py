@@ -266,7 +266,7 @@ def _one(top, gitdir, rel, full):
             if _whole(vault, kept):
                 shared = "" if here else _shared(top, rel, kept)
                 if shared or not here and not moved and _elsewhere(top, vault, kept):
-                    _put_away(gitdir, place, vault, told=bool(shared) and bool(_titles(kept) - _titles(shared)))
+                    _put_away(gitdir, place, vault, told=not shared or bool(_titles(kept) - _titles(shared)))
                     return False
                 if not here and not moved and os.path.exists(sign):
                     if "" in again:
@@ -278,7 +278,13 @@ def _one(top, gitdir, rel, full):
                 put(kept, [r for r in _files(kept) if not os.path.exists(os.path.join(vault, r))] + [r for r in _suspects(top, vault, kept, ()) if moved or r == "log.md"])
                 back = True
             elif moved or lines or index != state.get("index"):
-                pages = _suspects(top, vault, kept, () if full else ("raw",))
+                try:  # pages the assistant asked git to bring back to another version
+                    with open(os.path.join(gitdir, "sealwiki-meant"), "r", encoding="utf-8") as handle:
+                        meant = set(handle.read().split("\n"))
+                    os.remove(os.path.join(gitdir, "sealwiki-meant"))
+                except OSError:
+                    meant = set()
+                pages = [r for r in _suspects(top, vault, kept, () if full else ("raw",)) if r == "log.md" or os.path.join(vault, r) not in meant]
                 commits = bool(lines) and all("\tcommit" in line for line in lines)
                 mine = pages if moved else [r for r in pages if r not in again and not commits]
                 put(kept, mine)
@@ -471,8 +477,13 @@ def at_event(payload):
         return
     sync(cwd)
     if name == "Bash" and payload.get("hook_event_name") == "PreToolUse":
-        for folder in {where for where, words in local_only._calls(str(given.get("command")), cwd) if words[0] in REWRITE}:
-            for _top, gitdir in local_only.checkouts(folder)[:1]:
+        for folder, words in local_only._calls(str(given.get("command")), cwd):
+            for _top, gitdir in local_only.checkouts(folder)[:1] if words[0] in REWRITE else ():
+                files = [os.path.realpath(os.path.join(folder, w)) for w in words[1:] if words[0] in ("restore", "checkout") and w.endswith(".md")]
+                if files:
+                    with open(os.path.join(gitdir, "sealwiki-meant"), "a", encoding="utf-8") as handle:
+                        handle.write("\n".join(files) + "\n")
+                    continue
                 with open(os.path.join(gitdir, "sealwiki-ran"), "w") as handle:
                     handle.write("")
     local_only.arm(cwd, light=True)  # Husky may have just been installed

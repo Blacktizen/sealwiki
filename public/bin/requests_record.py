@@ -85,6 +85,17 @@ def _vault_at(path, seen):
     return seen[path]
 
 
+def _noted(obj):
+    """The text of a note: title and fields."""
+    import r1_rules
+    try:
+        fields = json.loads(obj.get("input") or "")
+        command = fields.get("command") if isinstance(fields, dict) else ""
+    except ValueError:
+        command = ""
+    return r1_rules.entry_named(obj, command or "") or ""
+
+
 def _touched(obj, seen, projects):
     """(vaults a call writes to, vaults it names)."""
     raw = obj.get("input")
@@ -149,6 +160,7 @@ def owned_requests(session):
     import personal
     import projets_connus
     projects = [(p["root"], os.path.realpath(p["vault"])) for p in projets_connus.known() if p.get("vault")]
+    notes = {}  # place of a turn in the list -> what it noted in the personal memory
     mine, seen, turns = os.path.realpath(personal.vault()), {}, []
     lives = _lives(session)
 
@@ -183,6 +195,8 @@ def owned_requests(session):
         if obj.get("event") != "prompt":
             if turns and (turns[-1][2] == "" or os.path.basename(personal.root()) in str(obj.get("input"))):
                 wrote, named = _touched(obj, seen, projects)
+                if mine in wrote:
+                    notes[len(turns) - 1] = notes.get(len(turns) - 1, "") + " " + _noted(obj)
                 turns[-1][3].update(wrote)
                 turns[-1][4].update(named)
             continue
@@ -192,9 +206,16 @@ def owned_requests(session):
         turns.append((seq, _clean(body)) + where(obj))
         SAID[(session, seq)] = str(obj.get("ts") or "")[:16].replace("T", " ")
     out = []
-    for seq, body, place, wrote, named, nowhere in turns:
-        if place:  # said in a project, but noted in the personal memory only: it is personal
-            owners = {mine} if wrote == {mine} else {place}
+    for rank, (seq, body, place, wrote, named, nowhere) in enumerate(turns):
+        if place and place != mine and notes.get(rank):  # said in a project, and partly noted in the personal memory
+            here, own = personal.share(body, notes[rank])
+            if own:
+                out.append((seq, own, {mine}))
+                if here:
+                    out.append((seq, here, {place}))
+                continue
+        if place:
+            owners = {place}
         elif mine in wrote:
             owners = {mine}
         elif len(wrote) == 1:

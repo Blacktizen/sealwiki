@@ -190,7 +190,7 @@ TABLE = {
     " » créé ; s'il fait partie d'un autre projet, dites « rattache-le à » et son nom. »": "” created; if it is part of another project, say “attach it to” and its name.”",
     "S'il le demande : python3 ": "If they ask for it: python3 ",
     " --to <nom du projet>": " --to <project name>",
-    "S'il dit une chose personnelle, sans rapport avec ce projet, ne la note pas ici mais dans sa mémoire à lui : ": "If they say something personal, unrelated to this project, do not note it here but in their own memory: ",
+    "S'il dit une chose personnelle, sans rapport avec ce projet, ne la note pas ici mais dans sa mémoire à lui (et ici ce qui, dans le même message, est pour le projet) : ": "If they say something personal, unrelated to this project, do not note it here but in their own memory (and here what, in the same message, is for the project): ",
     "La mémoire du projet avait disparu, elle a été remise : ": "The project memory had disappeared, it was put back: ",
     ". Dis-le à l'utilisateur ; si c'était voulu, il suffit de recommencer : ce ne sera pas remis une seconde fois.": ". Tell the user; if it was on purpose, just do it again: it will not be put back a second time.",
     "Des pages de la mémoire avaient disparu ou étaient revenues à une ancienne version après une commande git, elles ont été remises : ": "Pages of the memory had disappeared or gone back to an old version after a git command, they were put back: ",

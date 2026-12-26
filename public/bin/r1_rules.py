@@ -1931,7 +1931,7 @@ def missing_log(entries, exempt=None, landed=None, named_minutes=None):
                     if mine in {os.path.realpath(v) for v in log_vaults(command, entry.get("cwd", ""))} \
                             and landed(command, dict(entry, cwd=personal.root()), pending_since):
                         named = entry_named(entry, command)
-                        pending = [item for item in pending if item[0] != "said" or not settles_decision(item[1], named)]
+                        pending = [item for item in pending if item[0] != "said" or said_decision(personal.share(item[1], named)[0])]
                         pending_since = pending_since if pending else None
                 away = [item for item in pending if other_vault(item, entry)]
                 if away:  # "git -C ../beta commit": the note of that commit is in the memory of beta (2026-12-24, 0.5.9)

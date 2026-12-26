@@ -398,7 +398,7 @@ import personal
 SIMPLE = ("Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau "
           "ni de nombre de fichiers, sauf s'il le demande. La mémoire (vault/) est personnelle : "
           "elle reste sur cet ordinateur, jamais dans git ni sur GitHub. "
-          "S'il dit une chose personnelle, sans rapport avec ce projet, ne la note pas ici mais dans sa mémoire à lui : python3 "
+          "S'il dit une chose personnelle, sans rapport avec ce projet, ne la note pas ici mais dans sa mémoire à lui (et ici ce qui, dans le même message, est pour le projet) : python3 "
           + shlex.quote(os.path.join(BIN, "journal_add.py")) + " --vault " + shlex.quote(personal.vault()) + " --title T --field Decision=D. "
           "S'il veut rattacher ce dossier à un autre projet, une seule commande, "
           "jamais à la main : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " attach --project <ce dossier> --to <nom du projet>.")
@@ -687,6 +687,7 @@ def main(argv=None):
             memory_copy.refresh(*_locate(project)[:2])
             for path in memory_copy.old_copies(_locate(project)[1]):
                 print("An older copy may still hold it, TELL THE USER, who may delete it: " + path)
+            print("What was typed is also in the session journals of this computer: " + os.path.join(os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki"), "sessions"))
         return code
     if len(argv) == 2 and argv[0] == "seal-history":
         import history_seal
