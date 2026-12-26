@@ -9,11 +9,13 @@ import json
 import os
 import shutil
 import subprocess
+import time
 import urllib.parse
 
 import local_only
 
 SKIP = {".vault.lock", ".git"}
+GRACE = 600  # seconds a page that disappeared may still belong to a git clean that is not over
 
 
 def _files(folder, but=()):
@@ -41,17 +43,27 @@ def _same(a, b):
     return a.st_size == b.st_size and a.st_mtime_ns // 1000 == b.st_mtime_ns // 1000
 
 
-def _mirror(source, target, but=()):
-    """target becomes the same as source. Return the files copied."""
+def _mirror(source, target, but=(), aside=""):
+    """target becomes the same as source. aside: where a page that is no longer in source goes, instead of being
+    erased. Return ({file copied: hash of what it replaces}, [files gone])."""
     os.makedirs(target, exist_ok=True)
-    mine, theirs, new = _files(source, but), _files(target, but), []
+    mine, theirs, new = _files(source, but), _files(target, but), {}
     for rel, stat in mine.items():
         if rel not in theirs or not _same(stat, theirs[rel]):
+            new[rel] = "" if rel.startswith("raw" + os.sep) else _hash(os.path.join(target, rel))
             _put(os.path.join(source, rel), os.path.join(target, rel))
-            new.append(rel)
-    for rel in set(theirs) - set(mine):
+    gone = [r for r in theirs if r not in mine]
+    for rel in gone:
+        if aside:
+            _put(os.path.join(target, rel), os.path.join(aside, rel))
         os.remove(os.path.join(target, rel))
-    return new
+    return new, gone
+
+
+def _hash(path):
+    import hashlib
+    data = _read(path)
+    return hashlib.sha256(data).hexdigest() if data else ""
 
 
 def _read(path):
@@ -75,37 +87,41 @@ def _in_git(top, folder, rels):
     return [r for r, line in zip(rels, kept) if not line.endswith("missing")] if len(shas) == len(kept) == len(rels) else []
 
 
-def _went_through(top, gitdir, rel, since):
-    """True when git went, since the last copy, through a commit that holds the memory: only then can it have changed
-    or removed its files."""
+def _since(gitdir, size):
+    """The lines git added to the history of HEAD since it had this size."""
     try:
         with open(os.path.join(gitdir, "logs", "HEAD"), "r", encoding="utf-8", errors="replace") as handle:
             text = handle.read()
     except OSError:
-        return False
-    seen = {w for line in (text[since:] if since <= len(text) else text).splitlines()[-200:] for w in line.split()[:2] if w.strip("0")}
+        return []
+    return (text[size:] if size <= len(text) else text).splitlines()
+
+
+def _went_through(top, rel, lines):
+    """True when git went through a commit that holds the memory: only then can it have changed or removed its files."""
+    seen = sorted({w for line in lines for w in line.split()[:2] if w.strip("0")})
     if not seen:
         return False
-    merged = [l.split()[1:] for l in (local_only.git(top, "rev-list", "--no-walk", "--parents", "--merges", *sorted(seen)) or "").splitlines()]
-    return any(local_only.git(top, "rev-parse", "-q", "--verify", sha + ":" + rel + "/log.md") for sha in seen.union(*merged))
+    merged = [l.split()[1:] for l in (local_only.git(top, "rev-list", "--no-walk", "--parents", "--merges", *seen[:2000]) or "").splitlines()]
+    asked = "".join(sha + ":" + rel + "/log.md\n" for sha in set(seen).union(*merged))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    answer = subprocess.run(["git", "-C", top, "cat-file", "--batch-check"], input=asked, capture_output=True, text=True, env=env, timeout=30).stdout
+    return any(" blob " in line for line in answer.splitlines())
 
 
-def _restore(top, vault, kept, moved, but):
-    """Put back what git took. moved: git went through a commit that holds the memory. Return True when something came back."""
+def _suspects(top, vault, kept, but):
+    """The pages git may have removed, or replaced by a version it holds."""
     now, had = _files(vault, but), _files(kept, but)
-    whole = _whole(vault, kept)
-    gone = [r for r in had if r not in now]
-    if not whole and not moved:
-        return False
-    if not whole:  # a page removed on purpose stays removed, unless git ever held it
-        gone = [r for r in gone if local_only.git(top, "log", "--all", "-n", "1", "--format=%h", "--", os.path.join(vault, r))]
+    gone = [r for r in had if r not in now and local_only.git(top, "log", "--all", "-n", "1", "--format=%h", "--", os.path.join(vault, r))]
     changed = [r for r in had if r in now and not _same(had[r], now[r]) and _read(os.path.join(vault, r)) != _read(os.path.join(kept, r))]
     old = set(_in_git(top, vault, changed)) if changed else set()
-    if "log.md" in changed and _read(os.path.join(vault, "log.md")).count(b"\n<!-- chain ") < _read(os.path.join(kept, "log.md")).count(b"\n<!-- chain "):
+    if "log.md" in changed and _entries(vault) < _entries(kept):
         old.add("log.md")  # notes only grow; those written meanwhile are put back by note_keep
-    for rel in gone + sorted(old):
-        _put(os.path.join(kept, rel), os.path.join(vault, rel))
-    return bool(gone or old)
+    return gone + sorted(old)
+
+
+def _entries(folder):
+    return _read(os.path.join(folder, "log.md")).count(b"\n<!-- chain ")
 
 
 def _whole(vault, kept):
@@ -137,22 +153,55 @@ def _keep(place, name, value):
 
 def _raw_stamp(vault):
     """Changes when a file enters or leaves raw/, whose files never change: they are not looked at one by one each time."""
-    raw, out = os.path.join(vault, "raw"), []
-    try:
-        out = [os.stat(raw).st_mtime_ns] + sorted(e.stat().st_mtime_ns for e in os.scandir(raw) if e.is_dir(follow_symlinks=False))
-    except OSError:
-        pass
-    return out
+    out = []
+    for here, _folders, _names in os.walk(os.path.join(vault, "raw")):
+        try:
+            out.append(os.stat(here).st_mtime_ns)
+        except OSError:
+            pass
+    return sorted(out)
+
+
+def _sign(top, vault, name):
+    """A file git clean takes with the memory. It is beside it: a clean started from a sub-folder takes both."""
+    beside = os.path.dirname(vault)
+    return os.path.join(beside if (beside + os.sep).startswith(top + os.sep) else top, ".sealwiki", "here-" + name)
+
+
+def _shared(top, rel, kept):
+    """For a worktree: the memory of the main folder, when it is the same one. The worktree uses it, not one of its own."""
+    import projets_connus
+    for main, _dir in local_only.checkouts(top)[1:]:
+        vault = os.path.join(main, rel)
+        if projets_connus.memory_id(kept) and projets_connus.memory_id(vault) == projets_connus.memory_id(kept):
+            return vault
+    return ""
+
+
+def _titles(folder):
+    return {line for line in _read(os.path.join(folder, "log.md")).splitlines() if line.startswith(b"## [")}
+
+
+def _elsewhere(top, vault, kept):
+    """True when the same memory is at another place of the repository: it was moved."""
+    import projets_connus
+    mine = projets_connus.memory_id(kept)
+    for here, folders, names in os.walk(top) if mine else ():
+        folders[:] = [f for f in folders if f not in (".git", "node_modules", ".sealwiki")] if here[len(top):].count(os.sep) < 5 else []
+        if "log.md" in names and here != vault and projets_connus.memory_id(here) == mine:
+            return True
+    return False
 
 
 def _one(top, gitdir, rel, full):
-    """Bring one memory and its copy together. Return True when git had taken something from it."""
+    """Bring one memory and its copy together. Return True when git had taken something from it. What git did is not
+    always known: in doubt the memory is put back and it is said; nothing is ever thrown away on a guess."""
     vault = os.path.normpath(os.path.join(top, rel))
     name = urllib.parse.quote(rel, safe="")
-    place, sign = os.path.join(_store(gitdir), name), os.path.join(top, ".sealwiki", "here-" + name)
-    kept, back = os.path.join(place, "vault"), False
-    here, copied = os.path.isfile(os.path.join(vault, "log.md")), os.path.isfile(os.path.join(kept, "log.md"))
-    if not here and not copied:
+    place, sign = os.path.join(_store(gitdir), name), _sign(top, vault, name)
+    kept, before, back = os.path.join(place, "vault"), os.path.join(place, "before"), False
+    there = lambda: (os.path.isfile(os.path.join(vault, "log.md")), os.path.isfile(os.path.join(kept, "log.md")))
+    if there() == (False, False):
         return False
     os.makedirs(place, exist_ok=True)
     with open(os.path.join(place, "lock"), "w") as lock:
@@ -161,10 +210,10 @@ def _one(top, gitdir, rel, full):
             fcntl.flock(lock, fcntl.LOCK_EX)
         except (ImportError, OSError):
             pass
-        here, copied = os.path.isfile(os.path.join(vault, "log.md")), os.path.isfile(os.path.join(kept, "log.md"))
+        here, copied = there()
         if not here and not copied:  # another program just put it away
             return False
-        state = _state(os.path.join(place, "state.json"))
+        now, state = time.time(), _state(os.path.join(place, "state.json"))
         held = bool(local_only.git(top, "ls-files", "--", rel))
         if held and state.get("in_git") is False:  # an old commit is shown, with its old memory: the good copy waits
             if not state.get("old"):
@@ -174,61 +223,135 @@ def _one(top, gitdir, rel, full):
             moves = os.path.getsize(os.path.join(gitdir, "logs", "HEAD"))
         except OSError:
             moves = 0
-        away = state.get("away", [])
+        try:
+            index = os.stat(os.path.join(gitdir, "index")).st_mtime_ns
+        except OSError:
+            index = 0
+        away, again, gone = dict(state.get("away") or {}), dict(state.get("again") or {}), dict(state.get("gone") or {})
+        again = {k: t for k, t in again.items() if now - t < 3600}
+        put = lambda source, pages: [_put(os.path.join(source, r), os.path.join(vault, r)) for r in pages]
+        aside = lambda pages: [_put(os.path.join(kept, r), os.path.join(before, r)) for r in pages if os.path.isfile(os.path.join(kept, r))]
         if held:
-            for page in away:  # written on a branch without the memory, then replaced by git on the way back
-                mine, theirs = _read(os.path.join(kept, page)), _read(os.path.join(vault, page))
-                if mine and mine != theirs and (page != "log.md" or mine.startswith(theirs)):
-                    _put(os.path.join(kept, page), os.path.join(vault, page))
+            lost = []
+            for page, base in away.items():  # written on a branch without the memory, then replaced by git on the way back
+                mine, theirs = os.path.join(kept, page), os.path.join(vault, page)
+                if not os.path.isfile(mine) or _read(mine) == _read(theirs):
+                    continue
+                if _read(mine).startswith(_read(theirs)) if page == "log.md" else _hash(theirs) == base:
+                    put(kept, [page])
                     back = True
-            away = []
+                elif page != "log.md":  # this branch has a newer version, or its own: both are kept
+                    lost.append(page)
+            if lost:
+                aside(lost)
+                _say(gitdir, OTHER + ", ".join(lost) + COPY + before + END)
+            away = {}
         elif copied:
-            moved = state.get("old") or moves != state.get("moves") and _went_through(top, gitdir, rel, state.get("moves", 0))
-            whole = _whole(vault, kept)
-            if whole and not here and not moved and os.path.exists(sign):
-                _put_away(gitdir, place, vault)  # git clean takes this sign too: somebody removed or moved the memory
-                return False
-            back = _restore(top, vault, kept, moved, () if whole or full else ("raw",))
+            lines = _since(gitdir, state.get("moves", 0)) if moves != state.get("moves") else []
+            moved = bool(state.get("old") or _went_through(top, rel, lines))
+            if _whole(vault, kept):
+                shared = "" if here else _shared(top, rel, kept)
+                if shared or not here and not moved and _elsewhere(top, vault, kept):
+                    _put_away(gitdir, place, vault, told=bool(shared) and bool(_titles(kept) - _titles(shared)))
+                    return False
+                if not here and not moved and os.path.exists(sign):
+                    if "" in again:
+                        _put_away(gitdir, place, vault)
+                        return False
+                    again[""] = now
+                    _say(gitdir, WHOLE + vault + AGAIN)
+                put(before, [r for r, t in gone.items() if now - t < GRACE and os.path.isfile(os.path.join(before, r))])  # taken by the same clean
+                put(kept, [r for r in _files(kept) if not os.path.exists(os.path.join(vault, r))] + [r for r in _suspects(top, vault, kept, ()) if moved or r == "log.md"])
+                back = True
+            elif moved or lines or index != state.get("index"):
+                pages = _suspects(top, vault, kept, () if full else ("raw",))
+                commits = bool(lines) and all("\tcommit" in line for line in lines)
+                mine = pages if moved else [r for r in pages if r not in again and not commits]
+                put(kept, mine)
+                back = bool(mine)
+                if mine and not moved:
+                    again.update({r: now for r in mine})
+                    _say(gitdir, PAGES + ", ".join(mine) + AGAIN)
+                rest = [r for r in pages if r not in mine]
+                if rest:
+                    aside(rest)
+                    _say(gitdir, LEFT + ", ".join(rest) + COPY + before + END)
         if not held:
             local_only.hide(vault)
         # taken out of git for good, or never in it: from now on a version git shows is an old one
-        gone = state.get("in_git") and local_only.git(top, "log", "-n", "1", "--format=%h", "--diff-filter=D", "HEAD", "--", os.path.join(rel, "log.md"))
+        out = state.get("in_git") and local_only.git(top, "log", "-n", "1", "--format=%h", "--diff-filter=D", "HEAD", "--", os.path.join(rel, "log.md"))
         raw = _raw_stamp(vault)
-        new = _mirror(vault, kept, () if full or raw != state.get("raw") else ("raw",))
-        in_git = bool(held or state.get("in_git") and not gone)
+        new, missing = _mirror(vault, kept, () if full or raw != state.get("raw") else ("raw",), before)
+        in_git = bool(held or state.get("in_git") and not out)
         if in_git and not held:
-            away = sorted(set(away) | set(new) - {".gitignore"})
-        fresh = {"in_git": in_git, "moves": moves, "raw": raw, "away": away, "top": top}
+            for page, base in new.items():
+                if page != ".gitignore":
+                    away.setdefault(page, base)
+        gone.update({r: now for r in missing})
+        for page in [r for r, t in gone.items() if os.path.exists(os.path.join(vault, r)) or now - t > GRACE]:
+            del gone[page]
+            path = os.path.join(before, page)  # removed by the user, and git never had it: it leaves for good
+            if not os.path.exists(os.path.join(vault, page)) and os.path.isfile(path) and not local_only.git(top, "log", "--all", "-n", "1", "--format=%h", "--", os.path.join(vault, page)):
+                os.remove(path)
+        fresh = {"in_git": in_git, "moves": moves, "index": index, "raw": raw, "away": away, "again": again, "gone": gone, "top": top}
         if fresh != state:
             _keep(place, "state.json", fresh)
         if not os.path.exists(sign):
             os.makedirs(os.path.dirname(sign), exist_ok=True)
-            if not os.path.exists(os.path.join(top, ".sealwiki", ".gitignore")):
-                with open(os.path.join(top, ".sealwiki", ".gitignore"), "w", encoding="utf-8") as handle:
+            if not os.path.exists(os.path.join(os.path.dirname(sign), ".gitignore")):
+                with open(os.path.join(os.path.dirname(sign), ".gitignore"), "w", encoding="utf-8") as handle:
                     handle.write("*\n")
             open(sign, "w").close()
     return back
 
 
-def _put_away(gitdir, place, vault):
-    """The memory was removed or moved on purpose: it is not put back, its copy is kept aside, and the user is told."""
-    import time
+COPY = ". Une copie est gardée ici : "
+AGAIN = ". Dis-le à l'utilisateur ; si c'était voulu, il suffit de recommencer : ce ne sera pas remis une seconde fois."
+END = " ; dis-le à l'utilisateur, et remets-la seulement s'il le veut."
+AWAY = "La mémoire du projet n'est plus à sa place (supprimée ou déplacée exprès) : "
+WHOLE = "La mémoire du projet avait disparu, elle a été remise : "
+PAGES = "Des pages de la mémoire avaient disparu ou étaient revenues à une ancienne version après une commande git, elles ont été remises : "
+LEFT = "Des pages de la mémoire ont disparu ou sont revenues à une ancienne version, sans doute exprès : "
+OTHER = "Des pages de la mémoire modifiées sur une autre branche ont ici une autre version, laissée en place : "
+
+
+def _say(gitdir, text):
+    """Told once, at the next request."""
+    folder = os.path.join(local_only._common(gitdir), "sealwiki")
+    said = _state(os.path.join(folder, "say.json")).get("say") or []
+    if text not in said:
+        _keep(folder, "say.json", {"say": said + [text]})
+
+
+def _put_away(gitdir, place, vault, told=True):
+    """The memory was removed or moved on purpose: it is not put back and its copy is kept aside. told: False
+    when the same memory, whole, is at another place."""
     aside = os.path.join(local_only._common(gitdir), "sealwiki", "removed", time.strftime("%Y-%m-%d-%H%M%S") + "-" + os.path.basename(place))
     os.makedirs(os.path.dirname(aside), exist_ok=True)
     os.replace(place, aside)
-    _keep(os.path.dirname(aside), "say.json", {"vault": vault, "copy": os.path.join(aside, "vault")})
+    if told:
+        _say(gitdir, AWAY + vault + COPY + os.path.join(aside, "vault") + END)
 
 
 def to_say(folder):
-    """Said once: a memory that is not there any more, and where its copy is."""
+    """What sync() has to tell, once."""
     for _top, gitdir in local_only.checkouts(folder)[:1]:
-        path = os.path.join(local_only._common(gitdir), "sealwiki", "removed", "say.json")
-        found = _state(path)
+        path = os.path.join(local_only._common(gitdir), "sealwiki", "say.json")
+        found = _state(path).get("say")
         if found:
             os.remove(path)
-            return ("La mémoire du projet n'est plus à sa place (supprimée ou déplacée exprès) : " + found["vault"] + ". Une copie est gardée ici : "
-                    + found["copy"] + " ; dis-le à l'utilisateur, et remets-la seulement s'il le veut.")
+            return "\n".join(found)
     return ""
+
+
+def _lives_at(common, name):
+    """The folder of a worktree now ("" when it was removed): git notes it when the worktree is moved."""
+    try:
+        with open(os.path.join(common, "worktrees", name, "gitdir"), "r", encoding="utf-8") as handle:
+            path = os.path.dirname(handle.read().strip())
+        return path if os.path.isdir(path) else ""
+    except OSError:
+        return ""
 
 
 def _adopt(folder):
@@ -236,7 +359,8 @@ def _adopt(folder):
     import projets_connus
     import vault_locate
     for top, gitdir in local_only.checkouts(folder)[:1]:
-        store = os.path.join(local_only._common(gitdir), "sealwiki", "memory-of")
+        common = local_only._common(gitdir)
+        store = os.path.join(common, "sealwiki", "memory-of")
         for name in os.listdir(store) if os.path.isdir(store) else ():
             for rel in os.listdir(os.path.join(store, name)):
                 place = os.path.join(store, name, rel)
@@ -244,11 +368,18 @@ def _adopt(folder):
                 vault = os.path.join(top, urllib.parse.unquote(rel))
                 if not state.get("top") or os.path.exists(state["top"]) or state.get("in_git") or os.path.exists(vault) or vault_locate.resolve(folder)[1]:
                     continue
+                old = os.path.normpath(os.path.join(state["top"], urllib.parse.unquote(rel)))
+                lives = _lives_at(common, name)
+                if lives:  # git worktree move: the memory went with it
+                    if os.path.isfile(os.path.join(lives, urllib.parse.unquote(rel), "log.md")):
+                        projets_connus.moved(old, os.path.join(lives, urllib.parse.unquote(rel)))
+                    continue
                 shutil.copytree(os.path.join(place, "vault"), vault)
                 link = os.path.join(top, ".memoire")
                 if vault_locate.closed_here(top) and os.path.isfile(link):
                     os.remove(link)
                 projets_connus.record(top, vault)
+                projets_connus.moved(old, vault)  # the other worktrees find it
                 shutil.rmtree(place)
                 return True
     return False
@@ -289,6 +420,7 @@ def refresh(root, vault):
         kept = os.path.join(_store(gitdir), urllib.parse.quote(os.path.relpath(where, top), safe=""), "vault")
         if os.path.isdir(kept):
             _mirror(vault, kept)
+            shutil.rmtree(os.path.join(os.path.dirname(kept), "before"), ignore_errors=True)
     if os.path.isdir(_home_place(vault)):
         in_home(root, vault)
 

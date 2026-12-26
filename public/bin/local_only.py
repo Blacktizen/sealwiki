@@ -105,8 +105,8 @@ if [ -n "$refs" ]; then printf '%s\\n' "$refs" | "$next" "$@"; else "$next" "$@"
 """
 KEPT = 'next="$base/hooks/pre-push.before-sealwiki"'
 # the folder the project gave its hooks, read when they run: Husky, or the user, may change it at any time
-THEIRS = """dir="$(git config --type=path --file "$base/config" core.hooksPath || git config --type=path --global core.hooksPath || git config --type=path --system core.hooksPath)"
-case "$dir" in ""|*/sealwiki/hooks) dir="$base/hooks";; esac
+THEIRS = """dir="$(git config --type=path --get-all core.hooksPath | grep -v '/sealwiki/hooks$' | tail -n 1)"
+[ -n "$dir" ] || dir="$base/hooks"
 next="$dir/$(basename "$0")\""""
 PASS = '#!/bin/sh\n# sealwiki: the hook of the project, unchanged\nbase="$(git rev-parse --git-common-dir)"\n' + THEIRS + '\n[ -x "$next" ] || exit 0\nexec "$next" "$@"\n'
 NAMES = ("applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit "
@@ -155,8 +155,9 @@ def arm(folder, light=False):
     note = os.path.join(common, "sealwiki", "push_hook.json")
     try:
         code = _text(os.path.join(BIN, "push_hook.py"))
-        settings = _text(os.path.join(common, "config"))
-        if light and ("hookspath" not in settings.lower() or "sealwiki/config" in settings) and _text(os.path.join(common, "sealwiki", "push_hook.py")) == code and os.path.exists(note):
+        ours, plain = os.path.join(common, "sealwiki", "hooks"), os.path.join(common, "hooks", "pre-push")
+        used = git(top, "config", "--get", "core.hooksPath")  # what git obeys, wherever it is written
+        if light and (used == ours and os.path.exists(os.path.join(ours, "pre-push")) if used else MARK in _text(plain) + _text(plain + ".legacy")) and _text(os.path.join(common, "sealwiki", "push_hook.py")) == code and os.path.exists(note):
             return ""
         import i18n
         import projets_connus
@@ -178,22 +179,27 @@ def arm(folder, light=False):
         config = os.path.join(common, "config")
         if git(top, "config", "--file", config, "--get", "core.hooksPath") == ".sealwiki/hooks":
             _leave_old_place(top)
-        asked = [git(top, "config", *where, "--get", "core.hooksPath") for where in (("--file", config), ("--global",), ("--system",))]
+        asked = [p for p in (git(top, "config", "--get-all", "core.hooksPath") or "").split("\n") if p and not p.endswith("/sealwiki/hooks")]
         included = "sealwiki/config" in (git(top, "config", "--file", config, "--get-all", "include.path") or "").split("\n")
-        if any(asked) or os.path.isdir(os.path.join(top, ".husky")) or re.search(r'husky|core\.hooksPath', _text(os.path.join(top, "package.json"))):
+        if asked or re.search(r'husky|core\.hooksPath', _text(os.path.join(top, "package.json"))):
             # the project has its hooks elsewhere (Husky, a folder shared by every repository): ours stand in front of
             # them, by a setting read after its own, which a new `npm install` does not undo
-            ours = os.path.join(common, "sealwiki", "hooks")
             for name in NAMES:
                 _write(os.path.join(ours, name), PASS, 0o755)
             _write(os.path.join(ours, "pre-push"), HOOK.replace("NEXT", THEIRS), 0o755)
             git(top, "config", "--file", os.path.join(common, "sealwiki", "config"), "core.hooksPath", ours)
             if not included and git(top, "config", "--file", config, "--add", "include.path", "sealwiki/config") is None:
                 return "git config include.path"
+            if git(top, "config", "--get", "core.hooksPath") != ours:  # the settings of a worktree are read after ours
+                own = os.path.join(found[0][1], "config.worktree")
+                if os.path.exists(own):
+                    git(top, "config", "--file", own, "--add", "include.path", os.path.join(common, "sealwiki", "config"))
+                if git(top, "config", "--get", "core.hooksPath") != ours:
+                    return "core.hooksPath"
             return ""
         if included:
             git(top, "config", "--file", config, "--unset-all", "include.path", "^sealwiki/config$")
-        hook = os.path.join(common, "hooks", "pre-push")
+        hook = plain
         if MARK in _text(hook + ".legacy") and MARK not in _text(hook):
             _write(hook + ".legacy", HOOK.replace("NEXT", KEPT), 0o755)  # pre-commit put itself in front and calls ours
             return ""
@@ -268,7 +274,8 @@ def refusal(command, cwd):
         wrong = arm(folder)
         if wrong and _carries(checkouts(folder)[0][0]):
             return UNSURE + wrong
-    hidden = "journal_add" not in command and re.search(r"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*--no-verify", command)  # also inside bash -c, timeout, if
+    said = re.sub(r"""(\s(-m|--message)[ =]?|\becho\s+)("[^"]*"|'[^']*')|\becho\s[^;&|\n]*""", " ", command)  # words, not a command
+    hidden = "journal_add" not in command and re.search(r"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*--no-verify", said)  # also inside bash -c, timeout, if
     calls += [(f, ["around"]) for f in {cwd} | {f for f, _w in calls}] if hidden else []
     for folder, words in calls:
         if words[0] == "gh" and words[1:2] in (["gist"], ["release"]):

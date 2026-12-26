@@ -102,6 +102,17 @@ def _follow_rename(entry):
     requests_record.follow(old, entry["vault"])
 
 
+def moved(old, new):
+    """The memory that was at old is at new: those that still name the old place find it."""
+    if moved_to(old) != new:
+        found = _state("projets_renommes.json")
+        found.pop(new, None)
+        found[old] = new
+        _keep_state("projets_renommes.json", found)
+        import requests_record
+        requests_record.follow([old], new)
+
+
 def moved_to(vault):
     """Where the memory once at this path lives now (the path itself when it never moved)."""
     moved, seen = _state("projets_renommes.json"), set()

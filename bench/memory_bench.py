@@ -2901,7 +2901,7 @@ if run("cd"):
     s_ = start("cdh2", HOME)
     report("cd", "(personal) the next session at home sees it", "PERSODEUX" in s_)
     s_ = start("cda2", a)
-    report("cd", "(personal) a project session never sees it", "PERSODEUX" not in s_ and "sealwiki-personal" not in s_)
+    report("cd", "(personal) a project session knows where it is, never what it holds", "PERSODEUX" not in s_ and "sealwiki-personal" in s_)
     known_ = open(os.path.join(ENV["SEALWIKI_HOME"], "projets.json"), encoding="utf-8").read()
     report("cd", "(personal) it is never offered as a project to attach to", "sealwiki-personal" not in known_, known_)
     other = os.path.join(HOME, "vrac")
@@ -5134,8 +5134,12 @@ if run("da"):
     start("dea", p)
     report("da", "(repair --forget) what was taken out never comes back", "hunter3" not in page(v, "log.md") and "hunter2" in page(v, "log.md")
            and "hunter3" not in sh(p, "cat .git/sealwiki/memory/vault/vault/log.md").stdout, o)
-    shutil.rmtree(v)
-    x = subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "dea", "cwd": p, "hook_event_name": "UserPromptSubmit", "prompt": "hello"}), capture_output=True, text=True, env=ENV).stdout
+    ask = lambda s_, d_: subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": s_, "cwd": d_, "hook_event_name": "UserPromptSubmit", "prompt": "hello"}), capture_output=True, text=True, env=ENV).stdout
+    shutil.rmtree(v, ignore_errors=True)
+    x = ask("dea", p)
+    report("da", "(memory gone, nobody knows why) it is put back, and it is said", "hunter2" in page(v, "log.md") and "put back" in x, x[:400])
+    shutil.rmtree(v, ignore_errors=True)
+    x = ask("dea", p)
     kept_ = x.split("kept here: ")[1].split(" ;")[0].split("; tell")[0] if "kept here: " in x else ""
     report("da", "(memory removed on purpose) it is not put back, and the user is told where its copy is", not os.path.exists(v) and "hunter2" in page(kept_, "log.md"), x[:400])
 
@@ -5158,6 +5162,97 @@ if run("da"):
         report("da", "(going around, inside another command) refused: " + c_[:24], tool("deb", p, "Bash", {"command": c_}) == "deny")
     sh(p, "git checkout -q --orphan first; git add -f vault; git commit -qm rootcommit; git config log.showRoot false; git push -q origin first")
     report("da", "(memory in the very first commit, log.showRoot off) it stays", not left("dakeep"))
+
+    # git changed the memory and left no trace of it
+    for k_, c_ in enumerate(("git merge feat -m m || git merge --abort", "git cherry-pick feat || git cherry-pick --abort", "git merge --no-commit feat; git merge --abort", "git checkout feat -- . && git reset -q --hard")):
+        n_ = "daabort%d" % k_
+        p, v = online(n_, old=True)
+        ready("dec", p, v)
+        sh(p, "git checkout -qb feat; echo OLD >> vault/overview.md; echo OLD >> vault/todo.md; git commit -qam feat; git checkout -q main")
+        sw("keep-local", "--project", p)
+        for w_ in ("overview.md", "todo.md"):
+            open(os.path.join(v, w_), "a").write("MINE\n")
+        stop("dec", p)
+        tool("dec", p, "Bash", {"command": c_})
+        stop("dec", p)
+        report("da", "(old project) pages intact after: " + c_, page(v, "overview.md").count("MINE") == 1 and page(v, "todo.md").count("MINE") == 1, page(v, "todo.md")[-200:])
+
+    # hooks set by a file git includes, or for one worktree only
+    for n_, c_ in (("dainc", "printf '[core]\\nhooksPath = ~/teamhooks\\n' > ~/work.cfg; git config --global include.path '~/work.cfg'"), ("dawtc", "git config --global --unset include.path; git config extensions.worktreeConfig true; git config --worktree core.hooksPath ~/teamhooks")):
+        p, v = online(n_)
+        sh(p, "mkdir -p ~/teamhooks; printf '#!/bin/sh\\necho ran >> $HOME/ran-team\\n' > ~/teamhooks/pre-push; chmod +x ~/teamhooks/pre-push; " + c_)
+        ready("ded", p, v)
+        sh(p, "echo 1 > ok.py; git add ok.py; git commit -qm ok; git push -q origin main")
+        report("da", "(" + n_ + ") the hook of the team still runs", page(ENV["HOME"], "ran-team").count("ran") == 1, page(ENV["HOME"], "ran-team"))
+        sh(p, "rm ~/ran-team; git add -f vault; git commit -qm bad; git push -q origin main")
+        report("da", "(" + n_ + ") the memory stays", not left(n_))
+    sh(p, "git config --global --unset include.path; true")
+
+    # a clean from a sub-folder, or crossed by another session
+    p, v = online("damono")
+    a_ = os.path.join(p, "apps", "a")
+    os.makedirs(a_)
+    sh(p, "echo 1 > apps/a/x; git add -A; git commit -qm a")
+    sw("init", "--project", a_, "--name", "a")
+    v = os.path.join(a_, "vault")
+    sh(a_, jadd(v, "MONOMANGO", "Decision=x"))
+    for turn_ in (1, 2):
+        stop("dee", a_)
+        sh(a_, "git clean -fdxq")
+        x = ask("dee", a_)
+        report("da", "(git clean from a sub-folder, %d) the memory is back" % turn_, "MONOMANGO" in page(v, "log.md"), x[:300])
+    sh(p, "mv apps/a apps/web")
+    ask("dee", os.path.join(p, "apps", "web"))
+    report("da", "(folder of the memory renamed) no ghost of the old one", not os.path.exists(a_) and "MONOMANGO" in page(os.path.join(p, "apps", "web", "vault"), "log.md"))
+    p, v = online("darace")
+    ready("def", p, v)
+    open(os.path.join(v, "02-decisions", "blue.md"), "w").write("RACEPAGE\n")
+    stop("def", p)
+    shutil.rmtree(os.path.join(p, ".sealwiki"))
+    os.remove(os.path.join(v, "02-decisions", "blue.md"))
+    stop("def", p)
+    shutil.rmtree(v, ignore_errors=True)
+    ask("def", p)
+    report("da", "(a turn ends in the middle of a git clean) all is back", "RACEPAGE" in page(v, "02-decisions/blue.md") and page(v, "log.md") != "", str(os.path.exists(v)))
+
+    # a worktree made while the memory was in git, then the memory leaves git
+    p, v = online("daoldwt", old=True)
+    sh(p, "git worktree add -q ../daoldwttree -b hotwt")
+    wt = os.path.join(os.path.dirname(p), "daoldwttree")
+    ready("dei", p, v)
+    start("dej", wt)
+    stop("dej", wt)
+    sw("keep-local", "--project", p)
+    sh(p, jadd(v, "AFTERKEEP", "Decision=x"))
+    tool("dej", wt, "Bash", {"command": "git merge -q main"})
+    start("dek", wt)
+    x = tool("dek", wt, "Write", {"file_path": os.path.join(wt, "n.py"), "content": "x"})
+    report("da", "(worktree older than keep-local, main merged in) it shares the memory of the project", x != "deny" and not os.path.exists(os.path.join(wt, "vault")) and "AFTERKEEP" in page(v, "log.md"), str(x) + str(os.listdir(wt)))
+
+    # a newer version of a page on the way back
+    p, v = online("danewer")
+    ready("deg", p, v)
+    sh(p, "git branch legacy; rm vault/.gitignore; git add -f vault; git commit -qm memory; rm -rf .git/sealwiki; git checkout -qb feat; echo FEATTODO >> vault/todo.md; git commit -qam ft; git checkout -q main")
+    stop("deg", p)
+    tool("deg", p, "Bash", {"command": "git checkout -q legacy"})
+    stop("deg", p)
+    open(os.path.join(v, "todo.md"), "a").write("LEGACYEDIT\n")
+    stop("deg", p)
+    tool("deg", p, "Bash", {"command": "git checkout -q feat"})
+    x = ask("deg", p)
+    report("da", "(page changed on two branches) the version of this branch stays, the other is kept and said", "FEATTODO" in page(v, "todo.md") and "LEGACYEDIT" not in page(v, "todo.md") and "LEGACYEDIT" in sh(p, "cat .git/sealwiki/memory/vault/before/todo.md").stdout and "todo.md" in x, x[:300])
+
+    # something personal said inside a project
+    p, v = online("daperso")
+    ready("deh", p, v)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "UserPromptSubmit", "prompt": "Personal: my doctor is now Dr PERVENCHEX, note it"}), capture_output=True, text=True, env=ENV)
+    mine_ = os.path.join(ENV["HOME"], "sealwiki-personal", "vault")
+    c_ = jadd(mine_, "Doctor", "Decision=Dr PERVENCHEX")
+    tool("deh", p, "Bash", {"command": c_})
+    x = stop("deh", p)
+    sw("close", "--seal", "--project", p, "--session", "none")
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "SessionEnd"}), capture_output=True, text=True, env=ENV)
+    report("da", "(something personal said inside a project) it goes to the personal memory only", "PERVENCHEX" in page(mine_, "log.md") and "PERVENCHEX" not in page(v, "log.md"), page(v, "log.md")[-500:])
 
     p, v = online("dapull", old=True)
     sh(p, "git push -q --no-verify origin main")

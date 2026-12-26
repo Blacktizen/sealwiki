@@ -394,9 +394,13 @@ def _ligne_version():
                 + " — pour mettre à jour : « clôture », puis `claude plugin update sealwiki@sealwiki`, puis /clear")
     return "➡️ 🦭 sealwiki " + VERSION + " branché ✅ à jour"
 ORDRE = "Commence ta première réponse à l'utilisateur par ces deux lignes, mot pour mot :"
+import personal
 SIMPLE = ("Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau "
           "ni de nombre de fichiers, sauf s'il le demande. La mémoire (vault/) est personnelle : "
-          "elle reste sur cet ordinateur, jamais dans git ni sur GitHub. S'il veut rattacher ce dossier à un autre projet, une seule commande, "
+          "elle reste sur cet ordinateur, jamais dans git ni sur GitHub. "
+          "S'il dit une chose personnelle, sans rapport avec ce projet, ne la note pas ici mais dans sa mémoire à lui : python3 "
+          + shlex.quote(os.path.join(BIN, "journal_add.py")) + " --vault " + shlex.quote(personal.vault()) + " --title T --field Decision=D. "
+          "S'il veut rattacher ce dossier à un autre projet, une seule commande, "
           "jamais à la main : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " attach --project <ce dossier> --to <nom du projet>.")
 # Réservé à /sealwiki:doctor : les gestes anciens (la garde les réclame à Claude), un projet jamais clos
 # (la 2e ligne dit déjà comment clore), la copie de développement et l'installation : si ce crochet

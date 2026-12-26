@@ -218,6 +218,9 @@ def main():
         sys.stderr.write("REFUS : entrée vide : il faut un titre et au moins un --field avec du contenu "
                          "(ex. --field \"Décision=ce qui a été fait\").\n")
         sys.exit(5)
+    import personal
+    if os.path.realpath(kw["vault"]) == os.path.realpath(personal.vault()):
+        personal.ensure()  # created when first needed, also from inside a project
     code, msg = append_locked(kw["vault"], kw["when"], kw["title"], kw["fields"],
                               geste=kw["geste"], sujet=kw["sujet"], remplace=kw["remplace"])
     if code == 5:

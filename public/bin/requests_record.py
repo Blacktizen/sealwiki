@@ -181,7 +181,7 @@ def owned_requests(session):
                 turns.append((obj["seq"], _clean("(à la question « " + question + " ») " + answer if question else answer)) + last[2:])
                 SAID[(session, obj["seq"])] = str(obj.get("ts") or "")[:16].replace("T", " ")
         if obj.get("event") != "prompt":
-            if turns and turns[-1][2] == "":
+            if turns and (turns[-1][2] == "" or os.path.basename(personal.root()) in str(obj.get("input"))):
                 wrote, named = _touched(obj, seen, projects)
                 turns[-1][3].update(wrote)
                 turns[-1][4].update(named)
@@ -193,8 +193,8 @@ def owned_requests(session):
         SAID[(session, seq)] = str(obj.get("ts") or "")[:16].replace("T", " ")
     out = []
     for seq, body, place, wrote, named, nowhere in turns:
-        if place:
-            owners = {place}
+        if place:  # said in a project, but noted in the personal memory only: it is personal
+            owners = {mine} if wrote == {mine} else {place}
         elif mine in wrote:
             owners = {mine}
         elif len(wrote) == 1:
