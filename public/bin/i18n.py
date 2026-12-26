@@ -8,11 +8,6 @@ import re
 import subprocess
 import sys
 
-NOTICE = (
-    "NAME      i18n.py - picks the display language (en or fr) and translates sealwiki's French messages to English.\n"
-    "READS     $SEALWIKI_LANG, $SEALWIKI_HOME (default ~/.sealwiki)/preferences.json {\"lang\"}, $LC_ALL/$LC_MESSAGES/$LANG, macOS AppleLocale.\n"
-    "WRITES    nothing: tr(text) returns the text for the chosen language; install() wraps sys.stdout.\n"
-)
 
 # Fragments, French -> English. Longest first at use time. Only text shown to people; never journal content.
 TABLE = {
@@ -35,12 +30,12 @@ TABLE = {
     # 2026-12-17 : l'accueil en deux lignes.
     " branché ✅": " is on ✅",
     "➡️ « clôture » pour enregistrer dans la mémoire du projet": "➡️ say “close” to save to the project memory",
-    "➡️ pas encore de mémoire ici : Claude vous demandera si le projet est nouveau": "➡️ no memory here yet: Claude will ask if this project is new",
+    "➡️ nouveau projet : sa mémoire se crée toute seule ; s'il fait partie d'un autre, dites « rattache-le à » et son nom": "➡️ new project: its memory creates itself; if it is part of another one, say “attach it to” and its name",
     "➡️ nouveau projet : sa mémoire se crée toute seule, dites « clôture » pour y enregistrer": "➡️ new project: its memory creates itself, say “close” to save to it",
     "Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau ": "With the user, simply speak of “the project memory”: no hook, log, seal ",
-    "ni de nombre de fichiers, sauf s'il le demande. Si le projet est sous git, la mémoire (vault/) ": "or file count, unless they ask. If the project uses git, the memory (vault/) ",
-    "se commite à la clôture, sans lui poser la question.": "is committed at the close, without asking them.",
-    "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, la suite) et todo.md, une fois ces pages écrites, écris UNE entrée de journal qui les nomme (overview.md, todo.md), puis ": "(clôture, close, cierra, schließen...): update overview.md in a few lines (what the project is, where it stands, what is next) and todo.md, once these pages are written, write ONE journal entry naming them (overview.md, todo.md), then ",
+    "ni de nombre de fichiers, sauf s'il le demande. La mémoire (vault/) est personnelle : ": "or file count, unless they ask. The memory (vault/) is personal: ",
+    "elle reste sur cet ordinateur, jamais dans git ni sur GitHub.": "it stays on this computer, never in git nor on GitHub.",
+    "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, la suite) et todo.md, en un seul geste (inutile de relire une page déjà montrée plus haut, ni d'écrire une entrée pour ces deux pages), puis UNE commande, qui contrôle, scelle et garde une copie de la mémoire : ": "(clôture, close, cierra, schließen...): update overview.md in a few lines (what the project is, where it stands, what is next) and todo.md, in a single step (no need to reread a page already shown above, nor to log an entry for these two pages), then ONE command, which checks, seals and keeps a copy of the memory: ",
     # 2026-12-19 : la ligne de version dit si une mise à jour existe.
     " branché ✅ à jour": " is on ✅ up to date",
     " branché ✅ (mise à jour non vérifiée : GitHub injoignable)": " is on ✅ (update not checked: GitHub unreachable)",
@@ -99,14 +94,59 @@ TABLE = {
     "SCEAU POSÉ : ": "SEAL SET: ",
     " entrées, ": " entries, ",
     " fichiers raw": " raw files",
+    ". Si elle nomme un manque, écris l'entrée demandée et relance-la.": ". If it names a gap, write the entry it asks for and run it again.",
+    # 2026-12-25 (0.6.0): the memory never leaves this computer.
+    " ; si des commits pas encore envoyés la contiennent, regroupe-les en un seul sans elle (git reset --soft <branche distante>, puis git commit), après accord de l'utilisateur.": "; if commits not sent yet hold it, group them into one without it (git reset --soft <remote branch>, then git commit), once the user agrees.",
+    " Le dépôt distant a des commits que ce dossier ne connaît pas encore : essaie d'abord git fetch, puis relance l'envoi.": " The remote has commits this folder does not know yet: try git fetch first, then push again.",
+    "La mémoire du projet n'est plus à sa place (supprimée ou déplacée exprès) : ": "The project memory is no longer in its place (removed or moved on purpose): ",
+    ". Une copie est gardée ici : ": ". A copy is kept here: ",
+    " ; dis-le à l'utilisateur, et remets-la seulement s'il le veut.": "; tell the user, and put it back only if they want it.",
+    "sealwiki : envoi refusé, impossible de vérifier que la mémoire du projet ne part pas avec : ": "sealwiki: push refused, it could not be checked that the project memory does not go with it: ",
+    "sealwiki : envoi refusé, ce fichier est dans la mémoire du projet (": "sealwiki: refused, this file is in the project memory (",
+    "sealwiki : envoi refusé : git a déjà contenu la mémoire du projet, relance l'envoi sans contourner les crochets de git (--no-verify, core.hooksPath).": "sealwiki: push refused: git once held the project memory, push again without going around the git hooks (--no-verify, core.hooksPath).",
+    "sealwiki : envoi refusé, la mémoire du projet partirait avec (": "sealwiki: push refused, the project memory would go with it (",
+    "). Elle est personnelle et ne quitte jamais cet ordinateur.": "). It is personal and never leaves this computer.",
+    "Pour la sortir de git sans rien perdre : ": "To take it out of git without losing anything: ",
+    "COPIE DE SECOURS IMPOSSIBLE : ": "THE SECOND COPY COULD NOT BE MADE: ",
+    "MÉMOIRE ENCORE DANS GIT : elle partirait avec un envoi sur GitHub. Dis-le à l'utilisateur et propose : ": "MEMORY STILL IN GIT: it would go with a push to GitHub. Tell the user and offer: ",
+    "REFUS : aucune mémoire dans ": "REFUSED: no memory in ",
+    "La mémoire est déjà hors de git": "The memory is already out of git",
+    "REFUS : la copie de secours n'a pas pu être faite, rien n'est changé": "REFUSED: the second copy could not be made, nothing is changed",
+    "REFUS : une fusion git est en cours, rien n'est changé": "REFUSED: a git merge is in progress, nothing is changed",
+    "REFUS : git n'a pas pu sortir la mémoire, rien n'est changé": "REFUSED: git could not take the memory out, nothing is changed",
+    "REFUS : git n'a pas pu sortir la mémoire du prochain commit ; elle est intacte sur le disque": "REFUSED: git could not take the memory out of the next commit; it is whole on the disk",
+    "FAIT : la mémoire est sortie de git, elle reste sur le disque (": "DONE: the memory is out of git, it stays on the disk (",
+    "À DIRE À L'UTILISATEUR : les anciennes versions déjà envoyées la contiennent encore ; seule une réécriture de l'historique les efface.": "TELL THE USER: the old versions already sent still hold it; only rewriting the history erases them.",
+    "À DIRE À L'UTILISATEUR : d'anciens commits, jamais envoyés, la contiennent encore ; un envoi sera refusé tant qu'ils ne sont pas regroupés sans elle.": "TELL THE USER: old commits, never sent, still hold it; a push is refused until they are grouped into one without it.",
     "SCEAU REFUSÉ : clôture non faite": "SEAL REFUSED: close not done",
     "SCEAU REFUSÉ : entrée refusée par journal_add : ": "SEAL REFUSED: entry refused by journal_add: ",
     "GESTE SANS ENTRÉE : ": "GESTURE WITHOUT ENTRY: ",
+    "AUTRE FENÊTRE : encore au travail sur ce projet, elle notera elle-même ses gestes": "ANOTHER WINDOW: still at work on this project, it will note its own gestures",
+    "DEMANDES NON ENREGISTRÉES : elles restent dans le journal de session et seront reprises": "REQUESTS NOT SAVED: they stay in the session log and will be taken again",
+    "À VÉRIFIER : ": "TO CHECK: ",
     " (autre session : décris ce geste dans une entrée avec --field Session=": " (another session: describe this gesture in an entry with --field Session=",
     "AUTRE SESSION : ": "OTHER SESSION GAP: ",
     "Gestes sans entrée :": "Gestures without an entry:",
     "<cible inconnue> (nomme le dossier ": "<unknown target> (name the folder ",
     " dans l'entrée)": " in the entry)",
+    "Pour corriger sans perdre une seule entrée : ": "To fix without losing a single entry: ",
+    " repair, dans le dossier du projet.": " repair, in the project folder.",
+    "REFUS : la mémoire n'est pas inscriptible : ": "REFUSED: the memory cannot be written: ",
+    " (droits du dossier) ; rien n'a été écrit": " (folder permissions); nothing was written",
+    "La mémoire de ce dossier est introuvable : ": "The memory of this folder cannot be found: ",
+    " (projet déplacé ou renommé ?). Demande à l'utilisateur où elle est, puis écris son nouveau chemin dans ": " (project moved or renamed?). Ask the user where it is, then write its new path in ",
+    " ; pour repartir d'une mémoire neuve, supprime ce fichier .memoire.": "; to start a new memory, delete this .memoire file.",
+    "🔴 sealwiki ne peut rien enregistrer : le dossier ": "🔴 sealwiki can keep nothing: the folder ",
+    " n'est pas inscriptible": " cannot be written",
+    "Mémoire personnelle de l'utilisateur : ": "The user's personal memory: ",
+    "Un projet = une mémoire, et rien d'autre dedans. Ce qui n'appartient à aucun projet (santé, famille, idées, vie) se note ici : ": "One project = one memory, and nothing else in it. What belongs to no project (health, family, ideas, life) is noted here: ",
+    "N'écris jamais une information personnelle dans la mémoire d'un projet, et ne mets jamais cette mémoire dans git ni en ligne. ": "Never write personal information in the memory of a project, and never put this memory in git or online. ",
+    "À la clôture d'une conversation personnelle : mets son overview.md à jour, puis ": "When a personal conversation is closed: update its overview.md, then ",
+    "JOURNAL AMPUTÉ : le journal ne contient plus ce qui a été scellé (": "JOURNAL CUT: the log no longer holds what was sealed (",
+    " entrées scellées, ": " entries sealed, ",
+    " aujourd'hui) — le restaurer depuis git ou une sauvegarde": " now): restore it from git or a backup",
+    " aujourd'hui) — pour corriger sans perdre une seule entrée : ": " now): to fix without losing a single entry: ",
+    "DÉJÀ SCELLÉ": "ALREADY SEALED",
     "OVERVIEW À REVOIR : ": "OVERVIEW TO REVIEW: ",
     " décision(s) journalisée(s) depuis le dernier sceau, ": " decision(s) logged since the last seal, ",
     "overview.md n'a pas bougé : relis-la et mets-la d'accord avec elles.": "overview.md did not change: reread it and bring it in line with them.",
@@ -117,7 +157,7 @@ TABLE = {
     "log.md : chaîne cassée à l'entrée ": "log.md: chain broken at entry ",
     "MODE RATTRAPAGE : la clôture de la session ": "CATCH-UP MODE: the close of session ",
     " n'est pas scellée.": " is not sealed.",
-    "RATTRAPAGE non soldé : écris une entrée par geste, relis l'overview, puis python3 ": "CATCH-UP not settled: write one entry per gesture, reread the overview, then python3 ",
+    "RATTRAPAGE non soldé : écris l'entrée qui nomme ce travail d'une session précédente (": "CATCH-UP not settled: write the entry that names this work of an earlier session (",
     "Aucun autre travail tant que ce n'est pas soldé : une entrée par geste avec python3 ": "No other work until it is settled: one entry per gesture with python3 ",
     " et n'écris pas d'entrée à sa place.": " and do not write an entry in its place.",
     "Une autre session est ouverte sur ce vault : ": "Another session is open on this vault: ",
@@ -126,7 +166,6 @@ TABLE = {
     ") : à relire avec l'outil Read avant toute écriture dans le vault.": "): reread it with the Read tool before any write to the vault.",
     # 2026-12-11 (lot 51) : l'overview montre en entier au demarrage est marque comme lu.
     ") : montre en entier — la lecture est comptee, aucune relecture exigee.": "): shown in full — the read counts, no reread required.",
-    "Pages du vault modifiées depuis la dernière clôture scellée :": "Vault pages changed since the last sealed close:",
     "REPRISE BLOQUÉE : la chaîne du journal est cassée, la reprise normale n'est pas injectée.": "RESUME BLOCKED: the journal chain is broken, the normal resume is not injected.",
     "REFUS : entrée vide : il faut un titre et au moins un --field avec du contenu ": "REFUSED: empty entry: a title and at least one --field with content are needed ",
     "(ex. --field \"Décision=ce qui a été fait\").": "(e.g. --field \"Decision=what was done\").",
@@ -134,11 +173,7 @@ TABLE = {
     "REFUS : geste sans entrée : ": "REFUSED: gesture without an entry: ",
     # 2026-12-10 (lot 37) : hors projet, un nouveau projet reçoit sa mémoire sans qu'on demande.
     "sealwiki : le dossier %s n'a pas encore de mémoire de projet. ": "sealwiki: the folder %s has no project memory yet. ",
-    "Si la demande de l'utilisateur dit déjà que c'est un nouveau projet, crée la mémoire sans rien demander : ": "If the user's request already says this is a new project, create the memory without asking: ",
-    "--name <nom du dossier>, puis fais sa demande.": "--name <folder name>, then do what they asked.",
-    "Sinon, AVANT d'écrire quoi que ce soit, pose UNE question, dans sa langue et en mots simples : ": "Otherwise, BEFORE writing anything, ask ONE question, in their language and in simple words: ",
     "« Je rattache ce dossier à un projet existant, ou c'est un nouveau projet indépendant ? »": "“Should I attach this folder to an existing project, or is it a new, independent project?”",
-    " en citant les projets connus, puis attends sa réponse. ": " naming the known projects, then wait for the answer. ",
     # 2026-12-24 : le verrou d'accueil (accueil_guard.py).
     "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas.": "sealwiki: the user wants no memory in this folder, do not create one and do not mention it.",
     "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)": "➡️ no memory in this folder (choice written in .memoire)",
@@ -149,8 +184,31 @@ TABLE = {
     "Projet existant (il l'a dit) : écris dans ": "Existing project (they said so): write in ",
     " une seule ligne, le chemin de la mémoire choisie.": " a single line, the path of the chosen memory.",
     "sealwiki : la mémoire de ce nouveau projet vient d'être créée dans ": "sealwiki: the memory of this new project has just been created in ",
+    "C'est un nouveau projet : sa mémoire se crée toute seule avant le premier fichier écrit, ne pose aucune question et fais sa demande. ": "This is a new project: its memory creates itself before the first file is written, ask no question and do what they asked. ",
+    "Seulement si l'utilisateur dit que ce dossier fait partie d'un projet connu : lance d'abord ": "Only if the user says this folder is part of a known project: first run ",
+    "Fais la demande de l'utilisateur sans attendre et sans poser de question. Dans ta réponse, dis en UNE ligne, dans sa langue : « Nouveau projet « ": "Do what the user asked without waiting and without a question. In your answer, say in ONE line, in their language: “New project “",
+    " » créé ; s'il fait partie d'un autre projet, dites « rattache-le à » et son nom. »": "” created; if it is part of another project, say “attach it to” and its name.”",
+    "S'il le demande : python3 ": "If they ask for it: python3 ",
+    " --to <nom du projet>": " --to <project name>",
+    "S'il dit une chose personnelle, sans rapport avec ce projet, ne la note pas ici mais dans sa mémoire à lui (et ici ce qui, dans le même message, est pour le projet) : ": "If they say something personal, unrelated to this project, do not note it here but in their own memory (and here what, in the same message, is for the project): ",
+    "La mémoire du projet avait disparu, elle a été remise : ": "The project memory had disappeared, it was put back: ",
+    ". Dis-le à l'utilisateur ; si c'était voulu, il suffit de recommencer : ce ne sera pas remis une seconde fois.": ". Tell the user; if it was on purpose, just do it again: it will not be put back a second time.",
+    "Des pages de la mémoire avaient disparu ou étaient revenues à une ancienne version après une commande git, elles ont été remises : ": "Pages of the memory had disappeared or gone back to an old version after a git command, they were put back: ",
+    "Des pages de la mémoire ont disparu ou sont revenues à une ancienne version, sans doute exprès : ": "Pages of the memory have disappeared or gone back to an old version, probably on purpose: ",
+    "Des pages de la mémoire modifiées sur une autre branche ont ici une autre version, laissée en place : ": "Pages of the memory changed on another branch have another version here, left in place: ",
+    "S'il veut rattacher ce dossier à un autre projet, une seule commande, jamais à la main : ": "If they want to attach this folder to another project, one command, never by hand: ",
+    " attach --project <ce dossier>": " attach --project <this folder>",
+    "REFUS : aucun projet connu de ce nom : ": "REFUSED: no known project of that name: ",
+    "REFUS : plusieurs projets portent ce nom, donne le chemin de la mémoire : ": "REFUSED: several projects have that name, give the path of the memory: ",
+    "REFUS : pas de mémoire ici : ": "REFUSED: no memory here: ",
+    "REFUS : ce dossier n'est pas un projet : ": "REFUSED: this folder is not a project: ",
+    "DÉJÀ RATTACHÉ : ": "ALREADY ATTACHED: ",
+    "RATTACHÉ : ": "ATTACHED: ",
+    "Ce qui était noté ici est repris dans cette entrée. Lis ": "What was noted here is now in that entry. Read ",
+    ", ajoutes-y ce dossier en une ligne, et note la suite avec --vault ": ", add this folder to it in one line, and note what follows with --vault ",
+    "Cette session note déjà son travail dans ": "This session already notes its work in ",
+    " est à l'évidence une partie de ce même projet (son code, son dépôt, ses outils), rattache-le tout de suite et dis-le en une ligne.": " is clearly a part of that same project (its code, its repository, its tools), attach it right away and say so in one line.",
     ". Note chaque fichier écrit ou commit d'une entrée : ": ". Log each file written or commit with one entry: ",
-    "Existant : écrire dans ": "Existing: write in ",
     " le chemin absolu du vault de ce projet (une ligne).": " the absolute path of this project's vault (one line).",
     # 2026-12-11 (lot 50): premier projet sans memoire — sans projet connu, la memoire se cree
     # sans question, avec la commande exacte ; fragments du message neuf.
@@ -233,40 +291,3 @@ def install():
     if lang() != "fr" and not isinstance(sys.stdout, _Writer):
         sys.stdout = _Writer(sys.stdout)
         sys.stderr = _Writer(sys.stderr)
-
-
-def _autotest():
-    import tempfile
-    ok = True
-    def check(n, good, got):
-        nonlocal ok
-        ok = ok and good
-        print(("PASS " if good else "FAIL ") + n + ("" if good else " :: " + repr(got)[:200]))
-    _CACHE.clear(); os.environ["SEALWIKI_LANG"] = "en"
-    s = tr("VERT  dernière clôture : 2026-12-07\nROUGE manques : 1 manque(s), le plus ancien : x. Pour corriger : y")
-    check("1 en: VERT/ROUGE lines and labels", s.startswith("OK    last close") and "FAIL  missing" in s and "To fix" in s, s)
-    _CACHE.clear(); os.environ["SEALWIKI_LANG"] = "fr"
-    check("2 fr: unchanged", tr("VERT  dernière clôture") == "VERT  dernière clôture", tr("VERT  dernière clôture"))
-    del os.environ["SEALWIKI_LANG"]; _CACHE.clear()
-    d = tempfile.mkdtemp()
-    with open(os.path.join(d, "preferences.json"), "w") as h:
-        h.write('{"lang": "en"}')
-    os.environ["SEALWIKI_HOME"] = d
-    check("3 preferences.json lang=en wins over the system", lang() == "en", lang())
-    _CACHE.clear(); os.environ.pop("SEALWIKI_HOME")
-    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
-        os.environ.pop(var, None)
-    os.environ["LANG"] = "fr_FR.UTF-8"; os.environ["SEALWIKI_HOME"] = tempfile.mkdtemp()
-    check("4 LANG=fr_FR gives fr", lang() == "fr", lang())
-    _CACHE.clear(); os.environ["LANG"] = "en_US.UTF-8"
-    check("5 LANG=en_US gives en", lang() == "en", lang())
-    print("VERT" if ok else "ROUGE")
-    return 0 if ok else 1
-
-
-if __name__ == "__main__":
-    if sys.argv[1:] == ["--autotest"]:
-        sys.exit(_autotest())
-    if sys.argv[1:] == ["--notice"]:
-        print(NOTICE); sys.exit(0)
-    print(lang())

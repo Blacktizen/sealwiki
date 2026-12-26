@@ -50,6 +50,7 @@ PITFALLS
 """
 
 import os
+import re
 import sys
 import json
 import glob
@@ -63,6 +64,7 @@ DELAY = 5.0  # seconds: past it there is no snapshot at all, and the tool is nev
 ABSENT = "absent"  # the value of a file the status lists but the disk no longer holds
 STATUS = b" MARCUTD!?~TV"  # porcelain status letters (space = unchanged in that column)
 KEEP = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+IN_FLIGHT = 900  # seconds: a call can run for 10 minutes, and outlive the turn when a sub-agent made it
 STALE = 24 * 3600  # a snapshot left by a call that never came back is dropped after a day
 SNAP_DIR = os.path.join(".sealwiki", "instantanes")
 INDEX_DIR = "instantanes-index"  # under sessions_root(): call id -> the folder the call started in
@@ -172,6 +174,39 @@ def _sha(path, limit):
         return ABSENT
 
 
+SKIP = {".git", ".sealwiki", "node_modules", "__pycache__", ".venv", "venv", "Library", ".cache"}
+MOST = 20000  # files: past it, no snapshot
+
+
+def _in_git(root):
+    here = os.path.abspath(root)
+    while True:
+        if os.path.exists(os.path.join(here, ".git")):
+            return True
+        parent = os.path.dirname(here)
+        if parent == here:
+            return False
+        here = parent
+
+
+def _walk(root, limit):
+    """Without git (2026-12-24, 0.5.9): every file with its size and time, so a file made or deleted by a script is
+    seen. None past the delay or MOST files."""
+    out = {}
+    for folder, names, files in os.walk(root):
+        names[:] = [n for n in names if n not in SKIP]
+        if time.monotonic() > limit or len(out) > MOST:
+            return None
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            out[os.path.relpath(path, root)] = "%d:%d" % (info.st_size, info.st_mtime_ns)
+    return out
+
+
 def snapshot(root, limit=None):
     """{relative path: sha256 or ABSENT} for every file the status lists in root, plus the ignored
     files of the root (depth 1) and of config/ (2026-12-08, lot 15).
@@ -187,7 +222,7 @@ def snapshot(root, limit=None):
             capture_output=True, timeout=min(4.0, remaining),
             env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"))
         if proc.returncode != 0:
-            return None
+            return _walk(root, limit) if not _in_git(root) else None
         files = _listed(proc.stdout)
         ignored = _ignored(root, limit)
         if ignored is None:
@@ -372,6 +407,73 @@ def _prune(folder):
             pass
 
 
+def _path_named(name, command):
+    """The name stands as a folder in the command (beta/x, ../beta, 'beta'), not as a plain word."""
+    name = re.escape(name)
+    return bool(re.search(r"/" + name + r"(?![\w-])|(?<![\w.-])" + name + r"/|(['\"])" + name + r"\1", command))
+
+
+def others(command, cwd):
+    """Roots of the other projects a command names: "cd ../beta && sh gen.sh" writes in beta, and the snapshots of the
+    project the session is open in saw nothing (2026-12-24, 0.5.9). Three at most, none for a command that only reads."""
+    try:
+        import projets_connus
+        import r1_rules
+        import safe_vars
+        command = safe_vars.resolve(command)
+        if not command or r1_rules.reads_only(command):
+            return []
+        named = [r1_rules.strip_outer_quotes(m.group(1)).replace("\\ ", " ") for rule in (r1_rules.CD_ARG, r1_rules.GIT_DIR_ARG) for m in rule.finditer(command)]
+        folders = [os.path.join(cwd, os.path.expanduser(n)) for n in named]
+        folders += [p["root"] for p in projets_connus.known()
+                    if _path_named(os.path.basename(p["root"]), command)]
+        mine, out = os.path.realpath(_project(cwd)[0] or os.sep), []
+        for folder in folders:
+            root = _project(folder)[0] if os.path.isdir(folder) else ""
+            if root and os.path.realpath(root) not in [mine] + out:
+                out.append(os.path.realpath(root))
+        return out[:3]
+    except Exception:
+        return []
+
+
+def _keep_before(root, vault, call_id):
+    files = snapshot(root)
+    if files is None:
+        return False
+    folder = _snap_folder(root)
+    os.makedirs(folder, exist_ok=True)
+    _prune(folder)
+    with open(os.path.join(folder, _snap_name(call_id)), "w", encoding="utf-8") as handle:
+        json.dump({"root": root, "vault": vault, "files": files, "refs": refs_state(root)}, handle, ensure_ascii=True, sort_keys=True)
+    return True
+
+
+def take_others(cwd, call_id, command):
+    """The before snapshots of the other projects the command names; their roots are kept for finish_others()."""
+    kept = [root for root in others(command, cwd) if _keep_before(root, _project(root)[1], call_id)]
+    if kept:
+        os.makedirs(_index_folder(), exist_ok=True)
+        with open(os.path.join(_index_folder(), _safe_name(call_id) + ".others.txt"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(kept))
+
+
+def finish_others(call_id):
+    """(paths written in the other projects, {ref gesture: the project it was made in})."""
+    path = os.path.join(_index_folder(), _safe_name(call_id) + ".others.txt")
+    if not os.path.isfile(path):
+        return [], {}
+    with open(path, "r", encoding="utf-8") as handle:
+        roots = handle.read().split("\n")
+    os.remove(path)
+    paths, refs = [], {}
+    for root in roots:
+        found, _framed, gestures = finish_full(root, call_id)
+        paths += found
+        refs.update({text: root for text in gestures})
+    return paths, refs
+
+
 def take(cwd, call_id):
     """PreToolUse of a Bash call: keep the before snapshot of the project. Never raises."""
     try:
@@ -478,25 +580,14 @@ def finish_full(cwd, call_id):
         return ([], False, [])
 
 
-def finish_framed(cwd, call_id):
-    """PostToolUse of the same call: (paths written, framed). See finish_full."""
-    paths, framed, _gestures = finish_full(cwd, call_id)
-    return (paths, framed)
-
-
-def finish(cwd, call_id):
-    """PostToolUse of the same call: the new snapshot, the difference, and the snapshot file erased."""
-    return finish_framed(cwd, call_id)[0]
-
-
 def drop_unreturned(cwd, entries):
     """Erase the before-snapshots of the calls of this session that never came back.
 
     A call refused at PreToolUse has a before-snapshot and no after-snapshot at all: it never
     ran, so its snapshot is not the trace of a gesture and would sit on the disk for a day
-    (_prune drops only a snapshot older than STALE). Called at the end of the turn, when no
-    call of this session is still in flight: an id this session never returned is a call that
-    never acted (2026-12-08, lot 9). Never raises."""
+    (_prune drops only a snapshot older than STALE). Called at the end of the turn: an id
+    this session never returned, older than IN_FLIGHT, is a call that never acted
+    (2026-12-08, lot 9). Never raises."""
     try:
         root, vault = _project(cwd)
         if not root:
@@ -523,6 +614,8 @@ def drop_unreturned(cwd, entries):
                 continue
             path = os.path.join(folder, _snap_name(call_id))
             try:
+                if time.time() - os.path.getmtime(path) < IN_FLIGHT:
+                    continue  # 2026-12-24 (0.5.9): a sub-agent may still run it after the main turn ended
                 os.remove(path)
                 gone.append(path)
             except OSError:
@@ -534,153 +627,3 @@ def drop_unreturned(cwd, entries):
         return gone
     except Exception:
         return []
-
-
-def _autotest():
-    import shutil
-    import tempfile
-
-    base = os.path.realpath(tempfile.mkdtemp(prefix="sealwiki-snap-"))
-    results = []
-
-    def git(cwd, *args):
-        env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C",
-                   GIT_AUTHOR_NAME="snap", GIT_AUTHOR_EMAIL="snap@example.com",
-                   GIT_COMMITTER_NAME="snap", GIT_COMMITTER_EMAIL="snap@example.com")
-        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, env=env)
-
-    def write(rel, text, folder):
-        path = os.path.join(folder, rel)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        return path
-
-    def check(name, good, detail=""):
-        results.append(("PASS " if good else "FAIL ") + name + ("" if good else ": " + str(detail)))
-
-    # a project git with a vault
-    proj = os.path.join(base, "proj")
-    os.makedirs(proj)
-    write("vault/log.md", "# log\n", proj)
-    write(".memoire", "vault\n", proj)
-    git(proj, "init", "-q")
-    vault = os.path.join(proj, "vault")
-
-    # 1: a file written between two snapshots is a write
-    s1 = snapshot(proj)
-    write("x.txt", "hello\n", proj)
-    s2 = snapshot(proj)
-    got = diff(s1, s2, proj, vault)
-    check("1 a file written between two snapshots is a write",
-          got == [os.path.join(proj, "x.txt")], got)
-
-    # 2: a file modified then committed between two snapshots is not a write (content unchanged)
-    write("util.py", "one\n", proj)
-    git(proj, "add", "util.py")
-    git(proj, "commit", "-qm", "util added")
-    write("util.py", "two\n", proj)
-    s3 = snapshot(proj)
-    git(proj, "add", "-A")
-    git(proj, "commit", "-qm", "util committed during the call")
-    s4 = snapshot(proj)
-    got = diff(s3, s4, proj, vault)
-    check("2 a file committed during the call is not a write", got == [], got)
-
-    # 3: a tracked file whose content really changed between two snapshots is a write
-    write("util.py", "three\n", proj)
-    s5 = snapshot(proj)
-    got = diff(s4, s5, proj, vault)
-    check("3 a file whose content changed is a write",
-          got == [os.path.join(proj, "util.py")], got)
-
-    # 4: a tracked file deleted from the disk between two snapshots is a write
-    s6 = snapshot(proj)
-    git(proj, "add", "-A")
-    git(proj, "commit", "-qm", "util three")
-    s7 = snapshot(proj)
-    os.remove(os.path.join(proj, "util.py"))
-    s8 = snapshot(proj)
-    got = diff(s7, s8, proj, vault)
-    check("4 a file deleted from the disk is a write",
-          got == [os.path.join(proj, "util.py")], got)
-
-    # 5: .sealwiki/, .git/ and the vault folder are never writes
-    s9 = snapshot(proj)
-    write(".sealwiki/instantanes/stale.json", "{}\n", proj)
-    write("vault/note.md", "note\n", proj)
-    s10 = snapshot(proj)
-    got = diff(s9, s10, proj, vault)
-    check("5 .sealwiki/, .git/ and the vault folder are never writes", got == [], got)
-
-    # 6: take then finish names what the call wrote, and erases the snapshot file
-    snap_file = take(proj, "call-6")
-    wrote = snap_file is not None and os.path.isfile(snap_file) and os.path.basename(snap_file) == "call-6.json"
-    wrote = wrote and os.path.dirname(snap_file) == os.path.join(proj, SNAP_DIR)
-    write("y.txt", "written by the call\n", proj)
-    got = finish(proj, "call-6")
-    check("6 take then finish names the file the call wrote",
-          wrote and got == [os.path.join(proj, "y.txt")] and not os.path.isfile(snap_file),
-          (snap_file, got))
-
-    # 7: a call with no snapshot before (denied at PreToolUse) reports nothing
-    check("7 a call with no snapshot before reports nothing", finish(proj, "never-taken") == [],
-          finish(proj, "never-taken"))
-
-    # 8: outside a git project, or without a vault, nothing changes
-    plain = os.path.join(base, "plain")
-    os.makedirs(plain)
-    write("a.txt", "a\n", plain)
-    git(plain, "init", "-q")
-    check("8a a git project without a vault takes no snapshot",
-          take(plain, "c8") is None and finish(plain, "c8") == [], None)
-    novault = os.path.join(base, "novault")
-    os.makedirs(novault)
-    write("vault/log.md", "# log\n", novault)
-    write(".memoire", "vault\n", novault)
-    check("8b a project without git takes no snapshot",
-          take(novault, "c8") is None and finish(novault, "c8") == [], None)
-
-    # 9: finish_framed says whether the two snapshots framed the call (2026-12-08, 0.4.2 lot 4):
-    # a framed call that changed nothing is framed with no write; a call never framed is not
-    snap_file9 = take(proj, "call-9")
-    paths9, framed9 = finish_framed(proj, "call-9")
-    check("9 a framed call that changed nothing is framed, with no write",
-          snap_file9 is not None and paths9 == [] and framed9 is True, (snap_file9, paths9, framed9))
-    paths9b, framed9b = finish_framed(proj, "never-framed")
-    check("9b a call with no snapshot before is not framed",
-          paths9b == [] and framed9b is False, (paths9b, framed9b))
-
-    # 10 (lot 36, 09/12): HEAD moving to a commit a ref already held (git checkout main,
-    # git switch) is a branch change, not a commit: no gesture
-    before10 = {"HEAD": "E" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
-    after10 = {"HEAD": "A" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
-    got10 = ref_gestures(before10, after10, "/tmp")
-    check("10 HEAD moving to a commit a ref already held is not a gesture", got10 == [], got10)
-
-    # 11 (lot 36): HEAD moving to a NEW commit (commit on detached HEAD) stays a gesture
-    before11 = {"HEAD": "A" * 40, "refs/heads/main": "A" * 40}
-    after11 = {"HEAD": "B" * 40, "refs/heads/main": "A" * 40}
-    got11 = ref_gestures(before11, after11, "/tmp")
-    check("11 HEAD moving to a new commit is a gesture",
-          len(got11) == 1 and got11[0].startswith("git commit " + "B" * 12), got11)
-
-    # 12 (lot 36): a branch that moved stays a gesture even toward a commit a ref already
-    # held (reset, fast-forward)
-    before12 = {"HEAD": "E" * 40, "refs/heads/main": "A" * 40, "refs/heads/essai": "E" * 40}
-    after12 = {"HEAD": "E" * 40, "refs/heads/main": "E" * 40, "refs/heads/essai": "E" * 40}
-    got12 = ref_gestures(before12, after12, "/tmp")
-    check("12 a branch moving toward a known commit is a gesture",
-          len(got12) == 1 and got12[0].startswith("git commit " + "E" * 12), got12)
-
-    shutil.rmtree(base, ignore_errors=True)
-    for line in results:
-        print(line)
-    return 0 if all(line.startswith("PASS") for line in results) else 1
-
-
-if __name__ == "__main__":
-    if "--autotest" in sys.argv:
-        sys.exit(_autotest())
-    print("usage: snap_writes.py --autotest")
-    sys.exit(2)

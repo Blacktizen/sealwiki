@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sealwiki"
-version = "0.5.7"
+version = "0.6.0"
 description = "Sealed Markdown+Git memory for Claude Code: append-only journal, end-of-turn check, resume at start."
 readme = "README.md"
 license = { text = "MIT" }
@@ -18,15 +18,15 @@ sealwiki = "sealwiki:main"
 package-dir = { "" = "public/bin" }
 # Flat modules that import each other; new modules (init_cmd, ...) are added here.
 py-modules = [
-  "block_log", "block_rules", "chain_rules", "close_check", "close_cmd",
-  "cloture_preuve", "commit_claims", "exit_log",
-  "history_seal", "i18n", "journal_add", "journal_guard",
-  "page_rules", "quote_mask", "r1_guard", "r1_rules",
-  "reading_gate", "resume_cmd", "safe_vars", "sealwiki", "session_chain",
+  "chain_rules", "close_check",
+  "commit_claims", "exit_log",
+  "history_seal", "hook", "i18n", "journal_add", "journal_guard",
+  "page_rules", "quote_mask", "refus_chaine", "r1_guard", "r1_rules",
+  "resume_cmd", "safe_vars", "sealwiki", "session_chain",
   "session_event", "session_log", "session_resume", "shell_quotes",
   "shell_split", "shell_vars", "snap_writes", "subject_rules",
-  "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd",
+  "subshells", "switch_read", "vault_check", "vault_locate", "vault_new", "verrou", "init_cmd", "attach_cmd", "note_keep",
   "seal_cmd", "mcp_server",
-  "call_outcome", "close_scope", "dead_links", "entry_scope", "guards_report", "hooks_chain",
-  "inscription_check", "install_check", "projets_connus", "accueil_guard", "requests_record", "shell_writes", "verrou_ferme", "write_guard",
+  "call_outcome", "close_scope", "dead_links", "entry_scope", "guards_report", "memory_copy", "push_hook",
+  "inscription_check", "install_check", "local_only", "projets_connus", "personal", "accueil_guard", "requests_record", "shell_writes", "verrou_ferme", "write_guard",
 ]

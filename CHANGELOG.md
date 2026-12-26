@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.6.0 — 2026-12-26
+- **The memory of a project is personal: it stays on your computer, never in git nor on GitHub.** Git ignores it, the close no longer commits it (`--commit` is accepted and does nothing), and git itself refuses a push that would carry it (a `pre-push` hook; yours keep running). `keep-local` takes out of git a memory that an older version put there.
+- **What git erases comes back.** A copy, refreshed at each turn and before each git command, is kept inside `.git` and put back after a `git clean -x`, a switch to an old branch, a merge or a pull. Every close makes another one in `~/.sealwiki/copies`.
+- A message half for the project and half personal is shared between the two memories. In doubt it stays in the project, and what leaves it leaves a trace there.
+- Git ignores the memory, but a search (grep, ripgrep) finds it.
+- Known limit: after `keep-local`, git may refuse to leave a branch made before it (“local changes would be overwritten”). `git checkout -f main` goes back, and the memory returns whole; commit your own code changes first.
+- The `pre-commit` hook that checked the seal is gone: the memory is no longer committed. The hooks your project had are given back their place.
+- Lighter: 22,749 lines installed become about 13,000, for the same behaviour. The self-tests move to `tests/` (`python3 tests/run.py`), out of what is installed; what nothing used is removed.
+- One program per gesture instead of three. A check that breaks never silences the others.
+- Work left unlogged by an earlier session is settled by the entry that names it; a second command was needed, and the end of every turn was held until then.
+- `pip install` was missing one module.
+
+## 0.5.9 — never released alone, part of 0.6.0
+- A lighter close: one command, `close --seal --commit`, checks, seals and commits the memory folder alone (what you staged elsewhere stays staged). `overview.md` and `todo.md` no longer need a journal entry of their own.
+- What you say is kept whole: a request was cut at 300 characters.
+- A personal memory, `~/sealwiki-personal`, for what belongs to no project (health, family, ideas): shown only in the home folder, never committed, never offered as a project. A session opened outside any project files each request where its own turn worked.
+- Each request goes to the memory of its own project; reading another project's memory no longer copies requests into it.
+- A renamed project keeps what was said under its old name. Another tool's `vault/` folder is left alone: the memory goes to `project-memory/`.
+- Without git, files made or deleted by a script are seen too; `--commit` says when nothing was committed, and why.
+- Fewer false alarms: a text that quotes `vault/` and `>`, “a file never to change”, “I take a coffee”; an entry whose title holds a shell variable counts.
+- The welcome no longer says “on” when the state folder cannot be written.
+- A folder that holds projects (`~/Projects`) never becomes a project; a `wiki/log.md` of your own is left alone; a `.memoire` pointing to a moved project is reported instead of starting a second memory.
+- The git hook no longer holds the folder name: a renamed project, or sealwiki updated or removed, never blocks your commits.
+- A window closed without an end is caught up at the next start of any project, however long after. A sentence about two projects goes to the personal memory only.
+- Ordinary talk (“let's go”, “I want the button blue”) no longer blocks the end of a turn: requests are kept whole anyway.
+- Closing one window never buries the unlogged work of another one; back on main, what was noted and closed on another branch is not claimed again.
+- A refused commit or a merge in progress never leaves the memory staged for your next commit; a broken journal names `repair`, not a restore.
+- `init` in a sub-folder never nests a git repository.
+- A file written by a sub-agent that outlives your turn is seen, and its scratch scripts are no longer claimed.
+- `repair` also brings back, from the git history, what was sealed on a deleted branch or left in a stash. The memory is never committed on a detached HEAD.
+- `~/Documents`, `~/Desktop`, `~/Projects`... never become a project; two memories created the same day are never taken for one; `none` in a sub-folder is respected; projects in iCloud Drive get their memory.
+- An entry whose title holds quotes settles its work; `git stash` and `git stash pop` ask for nothing.
+- After a crash, the last requests are written once and shown at the very next start. The text you write in a file never decides which project a request belongs to.
+- Decisions: more ways to say them are read, and a question without its mark never blocks.
+- A note really written counts, however its command is spelled: a quoted variable, a shell function, a loop, a script. The log itself is read.
+- Projects kept in a folder of projects inside another (`~/Documents/GitHub/site`), or named `app` or `test`, get their own memory. Noting a file from such a folder settles it.
+- Dozens of files made by a command in one folder (`node_modules/`, `site/`) are noted by the name of the folder, written with its `/`. Files written by hand are always named one by one. Files brought by a merge or a pull are not claimed again.
+- `repair` brings a changed `raw/` file back as it was sealed and keeps your version aside.
+- A command that makes its own project folder (`mkdir site && …`, `git clone URL site`) works: the memory is created right after it.
+- A file written in another project is asked for in the memory of that project. A folder whose `.memoire` says `none` is never asked for a decision.
+- Several commands running together (sub-agents): a commit or a file seen by all of them is claimed once.
+- A commit made in another project (`git -C ../beta commit`) is noted in the memory of that project; what is decided outside any project is personal.
+- Two projects in one session: a script run in the other project is seen, two files or folders of the same name are noted apart, and automatic notes are written one per project.
+- "No, we keep SQLite" is a decision. Commits with the same message in two projects are noted apart, and a note in one project never settles the commit of another. `~/dev` with a README and several repositories keeps one memory per repository.
+- A file or a commit made in a neighbour project is settled only by a note in its own memory. `dist/` beside `web/dist/` is noted by the name the message shows. Updating `overview.md` after the note no longer blocks. More decisions are heard ("let's keep", "vamos con"), fewer sentences are mistaken for one.
+- `close` says which memory a gesture of another project belongs to, and names a worktree whose notes are not in git yet. `--vault vault` after a `cd` counts. A repository created inside a project, without a remote, is a part of that project.
+- A new folder gets its own memory at once even when other projects are known: no more “new or existing?” question holding back the work. One line says how to attach it to another project, at any time: `sealwiki.py attach --to NAME` does it in one command and carries over what was already noted.
+- A note is never lost to git: `git reset --hard`, `git restore .`, a revert or a dropped stash brings it back at the end of the turn, from a copy kept outside the project. A note held by another branch, a tag or a stash is left there; one committed on a branch deleted since, or written in a copy, a clone or a worktree that was then deleted, goes with it. A note taken out by hand on purpose (a password): `repair --forget`, and it never comes back.
+- `attach` also brings the open tasks, says what was too long to copy, moves the folders attached before, and refuses loops.
+- A folder deleted and made again for another project inherits nothing of what was said to the old one.
+- `cd $VAR/x` in a command is read as the folder it names, no longer as a folder called `$VAR`.
+- What you answer to a question of the assistant is kept like a request, and a decision given there is asked for.
+- An unknown commit hash in the memory (squash, clone, another repository) is a warning, never a refusal to close.
+- A clock that goes back (winter time, a flight, a colleague in another time zone) no longer blocks notes, writes and closings.
+- Two windows on one project: one can close while the other works; what the other owes is still asked for.
+- Right after a crash, or after a talk in a new folder, the next session is shown what was just said.
+- No request is lost to a null byte, half an emoji or a first word like “Caveat:”; a note with Windows line ends no longer breaks the journal.
+- When sealwiki cannot write its own state folder it says so, and never stops your work.
+- `repair` keeps every entry after a git merge or a hand-changed line, instead of dropping what follows the break.
+- Changing git branch after a close is no longer reported as a cut journal, and no longer blocks the next close.
+- At start-up, decisions are no longer pushed out by requests and closings, and a replaced decision is marked as such.
+
+## 0.5.8 — never released alone, part of 0.6.0
+- An entry counts however its vault path is written: `--vault ~/…`, `$HOME/…` or a variable holding `~/…` was looked for in a folder that does not exist, so an entry really written settled nothing and the close kept refusing.
+- A command that only reads and waits (`sleep`, `gh pr checks`, `gh run list`…, `while`/`until`/`if`/`case` around readers) is no longer asked for.
+- In exchange, what a loop condition, a `case` branch or a `$( )` runs is now judged too: `until ./deploy.sh; do sleep 5; done` is work.
+
 ## 0.5.7 — unreleased
 - No more “which project is this?” about the project you are working on. A git worktree of a known project is attached to its memory without a question (the `.memoire` file it writes is kept out of git). For any other folder the assistant is told what the session already works on, and asks only when in doubt.
 - Once the session is closed and sealed, the question no longer comes back for what was done before.

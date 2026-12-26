@@ -50,4 +50,4 @@ or `closing` counts as a close; `doctor` reports the date of the last one.
 
 It proves the journal was not changed **after** the fact without leaving a trace, as long as you hold a copy of a
 recent hash (for example in a pushed Git history). It is not a signature: someone with write access who rewrites
-the file **and** recomputes every hash produces a valid chain. Push the vault's repository to a remote to anchor it.
+the file **and** recomputes every hash produces a valid chain. A copy on a disk of yours, made at a known date, anchors it.

@@ -16,7 +16,6 @@ PITFALLS
     répondait « rien à mettre à jour » car la version n'avait pas bougé.
 """
 
-import os
 import json
 from pathlib import Path
 from typing import Iterator

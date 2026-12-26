@@ -6,10 +6,8 @@ import importlib.util
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 BIN = os.path.dirname(os.path.abspath(__file__))
@@ -19,25 +17,22 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.5.7"
+VERSION = "0.6.0"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
-CORE_NAMES = ("doctor", "init", "check", "repair", "close", "seal-history", "version", "modules")
+CORE_NAMES = ("doctor", "init", "check", "repair", "close", "keep-local", "seal-history", "version", "modules", "attach")
 
 NO_PROJECT = ("sealwiki : le dossier %s n'a pas encore de mémoire de projet. "
-              "Si la demande de l'utilisateur dit déjà que c'est un nouveau projet, crée la mémoire sans rien demander : "
-              "python3 %s --root %s --name <nom du dossier>, puis fais sa demande. "
-              "Sinon, AVANT d'écrire quoi que ce soit, pose UNE question, dans sa langue et en mots simples : "
-              "« Je rattache ce dossier à un projet existant, ou c'est un nouveau projet indépendant ? » "
-              "en citant les projets connus, puis attends sa réponse. "
-              "Existant : écrire dans %s/.memoire le chemin absolu du vault de ce projet (une ligne).")
+              "C'est un nouveau projet : sa mémoire se crée toute seule avant le premier fichier écrit, ne pose aucune question et fais sa demande. "
+              "Seulement si l'utilisateur dit que ce dossier fait partie d'un projet connu : "
+              "lance d'abord %s.")
 # 2026-12-11 (lot 50): when no project is known, there is no existing project to confuse the folder
 # with — the question serves nothing: the memory is created right away, with the exact command.
 NO_PROJECT_SANS = ("sealwiki : le dossier %s n'a pas encore de m\u00e9moire de projet. "
                    "Aucun projet connu : cr\u00e9e la m\u00e9moire sans rien demander : "
                    "python3 %s --root %s --name %s, puis fais sa demande. Ensuite, après chaque fichier écrit ou commit, "
                    "note-le d'une entrée de journal (journal_add.py, --vault <dossier>/vault) avant de répondre.")
-USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice | --autotest"
+USAGE_MSG = "usage: sealwiki.py doctor [--project DIR | --hook] | init [--project DIR] [--name NAME] | attach [--project DIR] --to NAME_OR_MEMORY | check [--project DIR] | repair [--project DIR] | seal-history LOG | close --check [--project DIR] [--session ID] | close --seal [--project DIR] [--session ID] | version | modules | --notice"
 
 NOTICE = (
     "NAME      sealwiki.py - command line of sealwiki; the subcommand doctor prints six VERT/ROUGE lines: R1, R2 chaîne, vault, manques, dernière clôture, garde-fous.\n"
@@ -165,7 +160,7 @@ def _claude_installed(directory):
     for path in (os.path.join(cfg, "settings.json"),
                  os.path.join(directory, ".claude", "settings.json"),
                  os.path.join(directory, ".claude", "settings.local.json")):
-        if any("r1_guard.py" in c for c in _stop_commands(_read_json(path))):
+        if any("r1_guard" in c for c in _stop_commands(_read_json(path))):
             return True
     return False
 
@@ -193,7 +188,7 @@ def _check_r1(directory):
         hooks = _load_hooks()
     except (OSError, ValueError, KeyError, TypeError):
         hooks = None
-    if hooks is None or not isinstance(hooks, dict) or not any("r1_guard.py" in c for c in _commands(hooks, "Stop")):
+    if hooks is None or not isinstance(hooks, dict) or not any("r1_guard" in c for c in _commands(hooks, "Stop")):
         return ("ROUGE", "R1", "la garde du Stop n'est pas branchée",
                 "rebrancher r1_guard.py sur Stop dans " + HOOKS_JSON)
     guard = os.path.join(BIN, "r1_guard.py")
@@ -350,7 +345,6 @@ def doctor_lines(directory):
     return lines, green
 
 
-BANDEAU = "➡️ 🦭 sealwiki " + VERSION + " branché ✅"
 CLOTURE = "➡️ « clôture » pour enregistrer dans la mémoire du projet"
 URL_VERSION = "https://raw.githubusercontent.com/Blacktizen/sealwiki/main/.claude-plugin/plugin.json"
 
@@ -400,9 +394,14 @@ def _ligne_version():
                 + " — pour mettre à jour : « clôture », puis `claude plugin update sealwiki@sealwiki`, puis /clear")
     return "➡️ 🦭 sealwiki " + VERSION + " branché ✅ à jour"
 ORDRE = "Commence ta première réponse à l'utilisateur par ces deux lignes, mot pour mot :"
+import personal
 SIMPLE = ("Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau "
-          "ni de nombre de fichiers, sauf s'il le demande. Si le projet est sous git, la mémoire (vault/) "
-          "se commite à la clôture, sans lui poser la question.")
+          "ni de nombre de fichiers, sauf s'il le demande. La mémoire (vault/) est personnelle : "
+          "elle reste sur cet ordinateur, jamais dans git ni sur GitHub. "
+          "S'il dit une chose personnelle, sans rapport avec ce projet, ne la note pas ici mais dans sa mémoire à lui (et ici ce qui, dans le même message, est pour le projet) : python3 "
+          + shlex.quote(os.path.join(BIN, "journal_add.py")) + " --vault " + shlex.quote(personal.vault()) + " --title T --field Decision=D. "
+          "S'il veut rattacher ce dossier à un autre projet, une seule commande, "
+          "jamais à la main : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " attach --project <ce dossier> --to <nom du projet>.")
 # Réservé à /sealwiki:doctor : les gestes anciens (la garde les réclame à Claude), un projet jamais clos
 # (la 2e ligne dit déjà comment clore), la copie de développement et l'installation : si ce crochet
 # tourne, le plugin est chargé, quelle que soit la façon (projet, --plugin-dir, réglages).
@@ -422,6 +421,32 @@ def _a_reparer(noms):
     return "⚠️ à réparer : " + ", ".join(noms) + " — tapez /sealwiki:doctor"
 
 
+def _can_keep():
+    try:
+        os.makedirs(_home(), exist_ok=True)
+    except OSError:
+        return False
+    return os.access(_home(), os.W_OK)
+
+
+def _personal_context(session):
+    """2026-12-24 (0.5.9): in the home folder, the memory of what belongs to no project."""
+    try:
+        import personal
+        import resume_cmd
+        vault = personal.ensure()
+        lines, _ok = resume_cmd._build_resume_lines(vault, 5)
+    except Exception:
+        return ""
+    return ("Mémoire personnelle de l'utilisateur : " + vault + "\n"
+            "Un projet = une mémoire, et rien d'autre dedans. Ce qui n'appartient à aucun projet (santé, famille, idées, vie) se note ici : python3 "
+            + shlex.quote(os.path.join(BIN, "journal_add.py")) + " --vault " + shlex.quote(vault) + " --title T --field Decision=D. "
+            "N'écris jamais une information personnelle dans la mémoire d'un projet, et ne mets jamais cette mémoire dans git ni en ligne. "
+            "À la clôture d'une conversation personnelle : mets son overview.md à jour, puis python3 "
+            + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " close --seal --project " + shlex.quote(personal.root()) + ".\n\n"
+            + "\n".join(lines))
+
+
 def _doctor_hook():
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -432,6 +457,11 @@ def _doctor_hook():
         import accueil_guard
         accueil_guard.at_start(cwd)  # un worktree d'un projet connu est ce projet (0.5.7)
         root = r1_rules.project_root(cwd)
+        try:  # a session that died anywhere: each memory gets its requests, whatever folder is opened next (0.5.9)
+            import requests_record
+            requests_record.catch_up(cwd, payload.get("session_id") or "")
+        except Exception:
+            pass
         # 2026-12-17 : deux lignes, simples et visuelles ; le détail technique vit dans /sealwiki:doctor.
         # Après une compaction, la session continue : aucun accueil à répéter.
         accueil = payload.get("source") != "compact"
@@ -441,14 +471,15 @@ def _doctor_hook():
             connus = projets_connus.known()
             ici = accueil_guard.folder_of(cwd) or cwd  # le dossier qui portera la mémoire (racine du dépôt git)
             bandeau = [_ligne_version(),
-                       "➡️ pas encore de mémoire ici : Claude vous demandera si le projet est nouveau" if connus
+                       "➡️ nouveau projet : sa mémoire se crée toute seule ; s'il fait partie d'un autre, dites « rattache-le à » et son nom" if connus
                        else "➡️ nouveau projet : sa mémoire se crée toute seule, dites « clôture » pour y enregistrer"]
             if any(s[0] != "VERT" for s in states):
                 bandeau.append(_a_reparer(["garde-fous"]))
             # 2026-12-17 : le dossier personnel n'est pas un projet ; y créer une mémoire surprendrait.
             liste = "\n".join(["Projets connus :"] + ["- " + str(p.get("name", "")) + " : " + str(p.get("vault", ""))
                                                      for p in connus])
-            if os.path.realpath(cwd) in (os.path.realpath(os.path.expanduser("~")), os.sep):
+            if os.path.realpath(cwd) in (os.path.realpath(os.path.expanduser("~")), os.sep) or (
+                    accueil_guard.always_shelf(cwd) and not accueil_guard.vault_locate.resolve(cwd)[0]):
                 bandeau[1] = CLOTURE
                 context = ("sealwiki : ce dossier n'est pas un projet, n'y crée pas de mémoire. "
                            "Si l'utilisateur démarre un projet, crée-lui un dossier et, avant son premier fichier, sa mémoire : python3 "
@@ -457,6 +488,7 @@ def _doctor_hook():
                            "travaillé (liste ci-dessous) ; si ce n'est pas clair, demande lequel.")
                 if connus:
                     context += "\n" + liste
+                context += "\n" + _personal_context(payload.get("session_id") or "")
             # 2026-12-11 (lot 50): sans projet connu, il n'y a rien a confondre avec un projet
             # existant — la question ne sert a rien : la memoire se cree sans rien demander,
             # avec la commande complete (vrai dossier, nom du dossier).
@@ -464,8 +496,8 @@ def _doctor_hook():
                 context = "sealwiki : l'utilisateur ne veut pas de mémoire dans ce dossier, n'en crée pas et n'en parle pas."
                 bandeau[1] = "➡️ pas de mémoire dans ce dossier (choix écrit dans .memoire)"
             elif connus:
-                context = NO_PROJECT % (ici, shlex.quote(os.path.join(BIN, "vault_new.py")), shlex.quote(ici), ici)
-                context += "\n" + liste
+                context = NO_PROJECT % (ici, accueil_guard.attach_command(ici))
+                context += "\n" + liste + "\n" + SIMPLE
             else:
                 context = NO_PROJECT_SANS % (ici, shlex.quote(os.path.join(BIN, "vault_new.py")), shlex.quote(ici),
                                              shlex.quote(os.path.basename(os.path.normpath(ici)))) + "\n" + SIMPLE
@@ -476,8 +508,10 @@ def _doctor_hook():
                 bandeau.append(_a_reparer(noms))
             context = (SIMPLE + "\nQuand l'utilisateur demande de clore ou d'enregistrer la session, dans n'importe quelle langue "
                        "(clôture, close, cierra, schließen...) : mets overview.md à jour en quelques lignes (ce qu'est le projet, où il en est, "
-                       "la suite) et todo.md, une fois ces pages écrites, écris UNE entrée de journal qui les nomme (overview.md, todo.md), puis python3 " + os.path.join(BIN, "sealwiki.py")
-                       + " close --check --project " + root + ", puis la même commande avec close --seal.")
+                       "la suite) et todo.md, en un seul geste (inutile de relire une page déjà montrée plus haut, ni d'écrire une entrée pour ces deux pages), puis UNE commande, qui contrôle, scelle et garde une copie de la mémoire : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py"))
+                       + " close --seal --project " + shlex.quote(root) + ". Si elle nomme un manque, écris l'entrée demandée et relance-la.")
+        if not _can_keep():  # 2026-12-24 (0.5.9): "on" while nothing could be kept was a lie
+            bandeau[0] = "🔴 sealwiki ne peut rien enregistrer : le dossier " + _home() + " n'est pas inscriptible"
         out = {}
         if accueil:
             out["systemMessage"] = "\n".join(bandeau)
@@ -507,9 +541,10 @@ def _parse_project_name(argv):
     return project, name
 
 
-def _repair(project):
-    """Remove the torn end of a log.md (a crash mid-write), saved to .sealwiki/repair-*.txt.
-    The kept text is verified before anything is written; a break deeper in the chain is refused."""
+def _repair(project, forget=False):
+    """Chain the log again without losing an entry (2026-12-24, 0.5.9): after a git merge, a line changed by hand or
+    a crash. Every entry is kept once, in the order of the file; only a last entry torn by a crash is set aside. The
+    log as it was is first copied to .sealwiki/repair-*.txt. It used to drop everything after the first break."""
     import chain_rules, history_seal, datetime, journal_add
     root, vault, has_log = _locate(project)
     if not has_log:
@@ -520,34 +555,70 @@ def _repair(project):
     try:
         with open(log_path, "r", encoding="utf-8") as handle:
             text = handle.read()
+        import seal_cmd
         if chain_rules.verify(text)[0]:
-            print("REPAIR: nothing to repair")
-            return 0
-        lines = text.split("\n")
-        cut, kept = None, None
-        for i in range(len(lines) - 1, -1, -1):
-            if chain_rules.SEAL.fullmatch(lines[i]) or history_seal.MARKER.fullmatch(lines[i]):
-                candidate = "\n".join(lines[:i + 1]) + "\n"
-                if chain_rules.verify(candidate)[0]:
-                    cut, kept = i, candidate
-                    break
-        if cut is None:
-            sys.stderr.write("REPAIR REFUSED: the chain is broken before the last entry\n")
+            lost = seal_cmd.find_lost(root)
+            if lost is None:
+                import note_keep
+                print("REPAIR: nothing to repair")
+                if forget:
+                    print("Forgotten, they will not come back: " + (", ".join(note_keep.accept(vault)) or "nothing"))
+                elif note_keep.waiting(vault):  # thrown away by git, or taken out by hand: only the user knows
+                    print("No longer in the log, they come back at the end of the turn: " + ", ".join(note_keep.waiting(vault)[:20])
+                          + ". Taken out on purpose (a password)? sealwiki.py repair --forget --project " + shlex.quote(root))
+                return 0
+            back, files, missing = lost
+            for rel, data in files.items():
+                place = os.path.join(vault, "raw", rel)
+                os.makedirs(os.path.dirname(place), exist_ok=True)
+                if os.path.isfile(place):  # changed since the seal: the new version is kept aside, never lost
+                    aside = os.path.join(root, ".sealwiki", "raw-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + os.path.basename(rel))
+                    os.replace(place, aside)
+                    print("CHANGED SINCE THE SEAL, your version is kept in " + aside)
+                with open(os.path.join(vault, "raw", rel), "wb") as handle:
+                    handle.write(data)
+                print("BROUGHT BACK from git: raw/" + rel)
+            manifest = seal_cmd._manifest_path(root)
+            if back is None:  # nowhere in git: say it, and let the work go on
+                os.replace(manifest, manifest + ".lost")
+                print("The last seal is set aside. Not found anywhere in git, TELL THE USER: "
+                      + ", ".join(["raw/" + m for m in missing] or ["sealed log entries"]))
+                return 0
+            lines, start = text.split("\n"), 0
+            for i, line in enumerate(lines):
+                if history_seal.MARKER.fullmatch(line):
+                    start = i + 1
+            first = next((i for i in range(start, len(lines)) if lines[i].startswith("## [")), len(lines))
+            print("BROUGHT BACK from git: the sealed entries that were no longer on disk")
+            joined = back.rstrip("\n") + "\n\n" + chain_rules.without("\n".join(lines[first:]), back)
+        else:
+            joined = text
+        kept, count, changed, torn = chain_rules.rechain(joined)
+        if kept is None:
+            sys.stderr.write("REPAIR REFUSED: " + torn + "\n")
             return 4
-        torn = "\n".join(lines[cut + 1:])
         repair_dir = os.path.join(root, ".sealwiki")
         os.makedirs(repair_dir, exist_ok=True)
-        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         repair_path = os.path.join(repair_dir, "repair-" + stamp + ".txt")
         with open(repair_path, "w", encoding="utf-8") as handle:
-            handle.write(torn)
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        with open(log_path, "w", encoding="utf-8") as handle:
+        draft = log_path + ".repair"
+        with open(draft, "w", encoding="utf-8") as handle:
             handle.write(kept)
             handle.flush()
             os.fsync(handle.fileno())
-        print("REPAIRED: torn end removed, saved to " + repair_path)
+        os.replace(draft, log_path)
+        seal_cmd.reseal_manifest(root, count)
+        print("REPAIRED: " + str(count) + " entries kept and chained again; the log as it was is saved to " + repair_path)
+        if torn:
+            print("Set aside, cut by a crash: " + torn.split("\n")[0][:200])
+        import note_keep
+        note_keep.accept(vault)
+        for title in changed:
+            print("Changed since it was written, kept as it is now: " + title)
         return 0
     finally:
         lock.close()
@@ -559,8 +630,6 @@ def main(argv=None):
     if argv == ["--notice"]:
         print(NOTICE)
         return 0
-    if argv == ["--autotest"]:
-        return _run_autotest()
     if argv and argv[0] == "version":
         print("sealwiki " + VERSION + " (format " + str(FORMAT_VERSION) + ", api " + API_VERSION + ")")
         return 0
@@ -582,6 +651,14 @@ def main(argv=None):
         code, lines = init_cmd.init(project, name)
         print("\n".join(lines))
         return code
+    if argv and argv[0] == "keep-local" and (len(argv) == 1 or len(argv) == 3 and argv[1] == "--project"):
+        import local_only
+        code, lines = local_only.keep_local(argv[2] if len(argv) == 3 else os.getcwd())
+        print("\n".join(lines))
+        return code
+    if argv and argv[0] == "attach":
+        import attach_cmd
+        return attach_cmd.main(argv[1:])
     if argv and argv[0] == "check":
         import init_cmd
         rest = argv[1:]
@@ -596,7 +673,7 @@ def main(argv=None):
         print("\n".join(lines))
         return code
     if argv and argv[0] == "repair":
-        rest = argv[1:]
+        rest = [a for a in argv[1:] if a != "--forget"]
         if rest == []:
             project = os.path.abspath(os.getcwd())
         elif len(rest) == 2 and rest[0] == "--project":
@@ -604,7 +681,14 @@ def main(argv=None):
         else:
             sys.stderr.write(USAGE_MSG + "\n")
             return 2
-        return _repair(project)
+        code = _repair(project, "--forget" in argv)
+        if "--forget" in argv and code == 0:
+            import memory_copy  # what was taken out on purpose leaves the copies too
+            memory_copy.refresh(*_locate(project)[:2])
+            for path in memory_copy.old_copies(_locate(project)[1]):
+                print("An older copy may still hold it, TELL THE USER, who may delete it: " + path)
+            print("What was typed is also in the session journals of this computer: " + os.path.join(os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki"), "sessions"))
+        return code
     if len(argv) == 2 and argv[0] == "seal-history":
         import history_seal
         code, msg = history_seal.seal_file(argv[1])
@@ -622,6 +706,7 @@ def main(argv=None):
         rest = argv[2:]
         project = os.path.abspath(os.getcwd())
         session = None
+        rest = [a for a in rest if a != "--commit"]  # accepted, and without effect: the memory never goes into git (0.6.0)
         i = 0
         while i < len(rest):
             if rest[i] == "--project" and i + 1 < len(rest):
@@ -634,6 +719,9 @@ def main(argv=None):
                 sys.stderr.write(USAGE_MSG + "\n")
                 return 2
         code, lines = seal_cmd.seal(project, session)
+        if code == 0:
+            import local_only
+            lines = lines + local_only.after_close(project)
         print("\n".join(lines))
         return code
     if argv and argv[0] == "doctor":
@@ -665,270 +753,7 @@ def main(argv=None):
     return 2
 
 
-def _run_autotest():
-    """Seventeen proofs, each run as a real subprocess with its real exit code, inside a temporary folder."""
-    SETTINGS_PLUGIN = '{"enabledPlugins": {"sealwiki@sealwiki": true}}'
-    # installed from this very source folder, so the install_check line is VERT (2026-12-03)
-    INSTALLED_PLUGINS = json.dumps({"version": 2, "plugins": {"sealwiki@sealwiki": [
-        {"scope": "user", "installPath": REPO, "version": VERSION}]}})
-    SETTINGS_PROJECT = ('{"hooks": {"Stop": [{"hooks": [{"type": "command", '
-                        '"command": "python3 -I /x/r1_guard.py"}]}]}}')
-    tmp = tempfile.mkdtemp()
-    env = {k: v for k, v in os.environ.items()
-           if not k.startswith("GIT_") and k != "CLAUDE_CONFIG_DIR"}  # the tester's own setup stays out
-    env["SEALWIKI_HOME"] = os.path.join(tmp, "home")
-    env["SEALWIKI_LATEST"] = ""  # no network in the autotest
-    env["HOME"] = os.path.join(tmp, "home")
-    env["PYTHONPYCACHEPREFIX"] = os.path.join(tmp, "pycache")
-    me = os.path.abspath(__file__)
-    failures = 0
-
-    def run(args, stdin="", extra=None):
-        e = dict(env)
-        if extra:
-            e.update(extra)
-        return subprocess.run([sys.executable, "-I", me] + args, capture_output=True, text=True,
-                              input=stdin, env=e, cwd=tmp)
-
-    def report(index, ok, expected, got):
-        nonlocal failures
-        if not ok:
-            failures += 1
-        print(("PASS" if ok else "FAIL") + " epreuve " + str(index) + " : attendu " + expected + ", obtenu " + got)
-
-    try:
-        # the plugin fixtures make R1 VERT in the proofs that need a healthy project
-        os.makedirs(os.path.join(tmp, "home", ".claude", "plugins"), exist_ok=True)
-        with open(os.path.join(tmp, "home", ".claude", "settings.json"), "w", encoding="utf-8") as handle:
-            handle.write(SETTINGS_PLUGIN)
-        with open(os.path.join(tmp, "home", ".claude", "plugins", "installed_plugins.json"), "w", encoding="utf-8") as handle:
-            handle.write(INSTALLED_PLUGINS)
-
-        proj = os.path.join(tmp, "PROJ")
-        new = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj, "--name", "demo"],
-                             capture_output=True, text=True, env=env, cwd=tmp)
-        subprocess.run([sys.executable, "-I", os.path.join(BIN, "close_cmd.py"), "--vault", os.path.join(proj, "vault")],
-                       capture_output=True, text=True, env=env, cwd=tmp)
-        # the closing doctor reads: a "clôture scellée" entry in log.md, as close --seal writes it
-        # — with its Manifeste line, the only proof of a sealed close (lot 7, 2026-12-08)
-        subprocess.run([sys.executable, "-I", os.path.join(BIN, "journal_add.py"), "--vault", os.path.join(proj, "vault"),
-                        "--title", "clôture scellée", "--field", "Décision=clôture scellée",
-                        "--field", "Manifeste=empreinte-du-banc"],
-                       capture_output=True, text=True, env=env, cwd=tmp)
-
-        # 1: a healthy project gives six VERT lines (garde-fous since 2026-12-03) and exit 0.
-        r = run(["doctor", "--project", proj])
-        n_green = sum(1 for ln in r.stdout.splitlines() if ln.startswith("VERT"))
-        report(1, new.returncode == 0 and r.returncode == 0 and n_green == 8,
-               "code 0 et 8 VERT", "code " + str(r.returncode) + " et " + str(n_green) + " VERT")
-
-        # 2: a folder without a project gives exit 1 and a ROUGE vault line.
-        empty = os.path.join(tmp, "VIDE")
-        os.makedirs(empty)
-        r = run(["doctor", "--project", empty])
-        ok2 = r.returncode == 1 and any(ln.startswith("ROUGE vault") for ln in r.stdout.splitlines())
-        report(2, ok2, "code 1 et ROUGE vault", "code " + str(r.returncode))
-
-        # 3: one pending gap gives exit 1 and the text 1 manque.
-        os.makedirs(os.path.join(proj, ".sealwiki"), exist_ok=True)
-        with open(os.path.join(proj, ".sealwiki", "manques.jsonl"), "w", encoding="utf-8") as handle:
-            handle.write(json.dumps({"geste": "commit"}) + "\n")
-        r = run(["doctor", "--project", proj])
-        report(3, r.returncode == 1 and "1 manque" in r.stdout, "code 1 et 1 manque",
-               "code " + str(r.returncode) + (" avec 1 manque" if "1 manque" in r.stdout else " sans 1 manque"))
-
-        # 4: --hook prints nothing outside a project, one JSON line inside one, exit 0 both times.
-        # 2026-12-24 : proj est connu dès sa création ; « aucun projet connu » se mesure avec un registre vide.
-        out = run(["doctor", "--hook"], stdin=json.dumps({"cwd": empty}), extra={"SEALWIKI_HOME": os.path.join(tmp, "home-vide")})
-        inn = run(["doctor", "--hook"], stdin=json.dumps({"cwd": proj}))
-        try:
-            msg = json.loads(inn.stdout)["systemMessage"]
-        except (ValueError, KeyError):
-            msg = ""
-        # 2026-12-08 (lot 6) : le bandeau neuf porte le nom de l'outil ; l'épreuve suit l'interface validée
-        # (même précédent qu'0.2.15, commit 6d2b2da, quand la pastille est entrée dans le bandeau).
-        # 2026-12-11 (lot 50): hors projet, sans projet connu, le message donne la commande exacte
-        # (vrai dossier, nom du dossier) et ne pose plus la question nouveau/existant.
-        ok4 = out.returncode == 0 and "vault_new.py --root " + empty + " --name VIDE" in out.stdout and "projet existant" not in out.stdout and inn.returncode == 0 and msg.startswith(BANDEAU) and CLOTURE in msg and "manque" not in msg
-        report(4, ok4, "rien hors projet, JSON dans un projet, code 0", "codes " + str(out.returncode) + "/" + str(inn.returncode))
-
-        # 5: an unknown subcommand is refused with exit 2.
-        r = run(["bogus"])
-        report(5, r.returncode == 2, "code 2", "code " + str(r.returncode))
-
-        # 6: seal-history seals an unssealed log and doctor goes green.
-        OLD6 = "# Log\n\n## [2025-01-01 10:00] ancien\nDecision: a\n"
-        log_path = os.path.join(proj, "vault", "log.md")
-        with open(log_path, "w", encoding="utf-8") as handle:
-            handle.write(OLD6)
-        r1 = run(["doctor", "--project", proj])
-        r2 = run(["seal-history", log_path])
-        r3 = run(["doctor", "--project", proj])
-        has_rouge_r2_with_seal = any(ln.startswith("ROUGE R2") and "seal-history" in ln for ln in r1.stdout.splitlines())
-        seal_ok = r2.returncode == 0
-        no_rouge_r2 = not any(ln.startswith("ROUGE R2") for ln in r3.stdout.splitlines())
-        ok6 = has_rouge_r2_with_seal and seal_ok and no_rouge_r2
-        report(6, ok6, "ROUGE R2 avec seal-history, seal-history sort 0, plus de ROUGE R2",
-               "ROUGE R2+seal-history=" + str(has_rouge_r2_with_seal) + ", seal-history=" + str(r2.returncode) + ", plus ROUGE R2=" + str(no_rouge_r2))
-
-        # 7: close --check on a folder without a vault exits 3 with "pas de vault" in stderr;
-        #    close --check on a project exits 0 or 1 with "CLÔTURE" on stdout.
-        ARGS7 = ["close", "--check", "--project", proj, "--session", "aucune"]
-        r7a = run(["close", "--check", "--project", empty])
-        r7b = run(ARGS7)
-        both_empty = (r7a.stdout == "" and r7a.stderr == "") or (r7b.stdout == "" and r7b.stderr == "")
-        if both_empty:
-            ok7 = False
-        else:
-            ok7 = (r7a.returncode == 3 and "pas de vault" in r7a.stderr) and \
-                  (r7b.returncode in (0, 1) and "CLÔTURE" in r7b.stdout)
-        report(7, ok7, "code 3 avec pas de vault en stderr ; code 0 ou 1 avec CLÔTURE en stdout",
-               "code " + str(r7a.returncode) + " stderr=" + repr(r7a.stderr) + " ; code " + str(r7b.returncode) + " stdout=" + repr(r7b.stdout))
-
-        # 8: an empty HOME gives the exact ROUGE R1 line; the two plugin fixtures give VERT.
-        home_empty = os.path.join(tmp, "home_empty")
-        os.makedirs(home_empty)
-        r = run(["doctor", "--project", proj], extra={"HOME": home_empty})
-        line8 = next((ln for ln in r.stdout.splitlines() if "R1" in ln), "")
-        rouge8 = line8 == ("ROUGE R1 : crochets non installés dans Claude Code. "
-                           "Pour corriger : claude plugin install sealwiki@sealwiki")
-        home_fix = os.path.join(tmp, "home_fix")
-        os.makedirs(os.path.join(home_fix, ".claude", "plugins"))
-        with open(os.path.join(home_fix, ".claude", "settings.json"), "w", encoding="utf-8") as handle:
-            handle.write(SETTINGS_PLUGIN)
-        with open(os.path.join(home_fix, ".claude", "plugins", "installed_plugins.json"), "w", encoding="utf-8") as handle:
-            handle.write(INSTALLED_PLUGINS)
-        r = run(["doctor", "--project", proj], extra={"HOME": home_fix})
-        vert8 = any(ln.startswith("VERT  R1") for ln in r.stdout.splitlines())
-        ok8 = rouge8 and vert8
-        report(8, ok8, "HOME vide : ROUGE R1 exact ; fixtures plugin : VERT R1",
-               "ROUGE=" + str(rouge8) + " VERT=" + str(vert8))
-
-        # 9: the project settings.json fixture with r1_guard.py on Stop installs the hooks, empty HOME.
-        proj9 = os.path.join(tmp, "PROJ9")
-        os.makedirs(os.path.join(proj9, ".claude"))
-        with open(os.path.join(proj9, ".claude", "settings.json"), "w", encoding="utf-8") as handle:
-            handle.write(SETTINGS_PROJECT)
-        r = run(["doctor", "--project", proj9], extra={"HOME": home_empty})
-        vert9 = any(ln.startswith("VERT  R1") for ln in r.stdout.splitlines())
-        report(9, vert9, "fixture hooks.Stop du projet : VERT R1", "VERT R1=" + str(vert9))
-
-        # 10: a vault found in a parent is announced on the VERT vault line.
-        sub10 = os.path.join(proj, "sous-dossier")
-        os.makedirs(sub10, exist_ok=True)
-        r = run(["doctor", "--project", sub10])
-        line10 = next((ln for ln in r.stdout.splitlines() if ln.startswith("VERT  vault")), "")
-        ok10 = (" (trouvé dans un parent, hors du dossier courant : " + proj + ")" in line10)
-        report(10, ok10, "VERT vault avec (trouvé dans un parent, hors du dossier courant : ...)",
-               "ligne=" + repr(line10))
-
-        # 11: version prints exactly "sealwiki " + VERSION + " (format 1, api 1.0)" and exits 0.
-        r = run(["version"])
-        ok11 = r.returncode == 0 and r.stdout == "sealwiki " + VERSION + " (format 1, api 1.0)\n"
-        report(11, ok11, "code 0 et stdout 'sealwiki " + VERSION + " (format 1, api 1.0)'",
-               "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
-
-        # 12: compte.py copied into SEALWIKI_HOME/modules is listed by modules,
-        #     and compte --project on a fresh vault prints "1 entrées" with exit 0.
-        #     A pip install ships no examples/ folder: the proof is skipped, not failed.
-        modules_dir = os.path.join(tmp, "home", "modules")
-        os.makedirs(modules_dir, exist_ok=True)
-        example_compte = os.path.join(REPO, "examples", "modules", "compte.py")
-        if not os.path.exists(example_compte):
-            print("SKIP épreuve des modules : examples/ absent (installation pip)")
-        else:
-            shutil.copy(example_compte, modules_dir)
-            proj12 = os.path.join(tmp, "PROJ12")
-            subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj12, "--name", "demo12"],
-                           capture_output=True, text=True, env=env, cwd=tmp)
-            r = run(["modules"])
-            listed = r.returncode == 0 and "MODULE compte : compte les entrées scellées du journal" in r.stdout
-            r2 = run(["compte", "--project", proj12])
-            ok12 = listed and r2.returncode == 0 and "1 entrées" in r2.stdout
-            report(12, ok12, "modules liste compte ; compte sort 0 avec '1 entrées'",
-                   "liste=" + str(listed) + " code=" + str(r2.returncode) + " stdout=" + repr(r2.stdout))
-
-        # 13: futur.py (requires_format 99) and casse.py (raises) are ignored:
-        #     modules exits 0 with two "ignoré" lines; futur exits 2 without running.
-        with open(os.path.join(modules_dir, "futur.py"), "w", encoding="utf-8") as handle:
-            handle.write("SEALWIKI_MODULE = {'name': 'futur', 'requires_format': 99, 'summary': 'x'}\n"
-                         "def run(argv):\n    print('NE DOIT PAS TOURNER')\n    return 0\n")
-        with open(os.path.join(modules_dir, "casse.py"), "w", encoding="utf-8") as handle:
-            handle.write("raise RuntimeError('boum')\n")
-        r = run(["modules"])
-        n_ignore = r.stdout.count("ignoré")
-        r2 = run(["futur"])
-        ok13 = (r.returncode == 0 and n_ignore == 2
-                and r2.returncode == 2 and "NE DOIT PAS TOURNER" not in r2.stdout)
-        report(13, ok13, "modules code 0 avec 2 fois 'ignoré' ; futur code 2 sans s'exécuter",
-               "code=" + str(r.returncode) + " ignoré=" + str(n_ignore)
-               + " ; futur code=" + str(r2.returncode) + " exécuté=" + str("NE DOIT PAS TOURNER" in r2.stdout))
-
-        # 14: vault_new writes a SCHEMA.md that starts with format_version: 1.
-        proj14 = os.path.join(tmp, "PROJ14")
-        r = subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj14, "--name", "demo14"],
-                           capture_output=True, text=True, env=env, cwd=tmp)
-        first14 = ""
-        try:
-            with open(os.path.join(proj14, "vault", "SCHEMA.md"), "r", encoding="utf-8") as handle:
-                first14 = handle.read().split("\n")[0]
-        except OSError:
-            pass
-        ok14 = r.returncode == 0 and first14 == "format_version: 1"
-        report(14, ok14, "SCHEMA.md commence par 'format_version: 1'",
-               "code " + str(r.returncode) + " première ligne=" + repr(first14))
-
-        # 15: compte without a vault prints "aucun vault" and exits 3.
-        vide15 = os.path.join(tmp, "VIDE15")
-        os.makedirs(vide15)
-        r = run(["compte", "--project", vide15])
-        ok15 = r.returncode == 3 and "aucun vault" in r.stdout
-        report(15, ok15, "code 3 avec 'aucun vault'",
-               "code " + str(r.returncode) + " stdout=" + repr(r.stdout))
-
-        # 16: a torn last entry is removed by repair, saved to .sealwiki/repair-*.txt, check passes after.
-        import glob
-        proj16 = os.path.join(tmp, "PROJ16")
-        subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", proj16, "--name", "demo16"],
-                       capture_output=True, text=True, env=env, cwd=tmp)
-        with open(os.path.join(proj16, "vault", "log.md"), "a", encoding="utf-8") as handle:
-            handle.write("\n## [2026-12-08 01:00] half writ")
-        r = run(["repair", "--project", proj16])
-        r2 = run(["check", "--project", proj16])
-        saved16 = glob.glob(os.path.join(proj16, ".sealwiki", "repair-*.txt"))
-        torn16 = ""
-        if len(saved16) == 1:
-            with open(saved16[0], "r", encoding="utf-8") as handle:
-                torn16 = handle.read()
-        ok16 = (r.returncode == 0 and "REPAIRED" in r.stdout and r2.returncode == 0
-                and len(saved16) == 1 and "half writ" in torn16)
-        report(16, ok16, "repair code 0 'REPAIRED' ; check code 0 ; un repair-*.txt contenant 'half writ'",
-               "repair=" + str(r.returncode) + " check=" + str(r2.returncode)
-               + " saved=" + str(saved16) + " torn=" + repr(torn16))
-
-        # 17: init lists .sealwiki/ in .gitignore, exactly once, even after a second init.
-        proj17 = os.path.join(tmp, "PROJ17")
-        os.makedirs(proj17)
-        r17a = run(["init", "--project", proj17, "--name", "demo17"])
-        r17b = run(["init", "--project", proj17, "--name", "demo17"])
-        gi17 = ""
-        try:
-            with open(os.path.join(proj17, ".gitignore"), "r", encoding="utf-8") as handle:
-                gi17 = handle.read()
-        except OSError:
-            pass
-        n17 = sum(1 for ln in gi17.splitlines() if ln.strip() == ".sealwiki/")
-        ok17 = r17a.returncode == 0 and r17b.returncode == 3 and n17 == 1
-        report(17, ok17, "init code 0 ; 2e init code 3 ; '.sealwiki/' une seule fois dans .gitignore",
-               "init=" + str(r17a.returncode) + " 2e init=" + str(r17b.returncode)
-               + " lignes .sealwiki/=" + str(n17))
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    return 0 if failures == 0 else 1
-
-
 if __name__ == "__main__":
-    if "--autotest" not in sys.argv:
-        import i18n
-        i18n.install()  # English unless the user or the system is French (0.3.0)
+    import i18n
+    i18n.install()  # English unless the user or the system is French (0.3.0)
     sys.exit(main(sys.argv[1:]))

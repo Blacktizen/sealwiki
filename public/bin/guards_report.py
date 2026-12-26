@@ -18,12 +18,12 @@ from __future__ import annotations
 from typing import Any
 
 _GUARDS: list[tuple[str, str, str, str]] = [
-    ("write_guard", "PreToolUse", "write_guard.py", "protège réglages, journaux et code du plugin"),
-    ("verrou pre", "PreToolUse", 'verrou.py" pre', "relecture de l'overview et manques ouverts"),
-    ("journal des appels", "PostToolUse", "session_log.py", "trace chaque appel terminé"),
-    ("PostToolUseFailure", "PostToolUseFailure", "session_log.py", "trace les appels en échec"),
-    ("r1_guard", "Stop", "r1_guard.py", "bloque la fin du tour sans entrée de journal"),
-    ("verrou stop", "Stop", 'verrou.py" stop', "rattrapage non soldé"),
+    ("write_guard", "PreToolUse", "write_guard", "protège réglages, journaux et code du plugin"),
+    ("verrou pre", "PreToolUse", "verrou:pre", "relecture de l'overview et manques ouverts"),
+    ("journal des appels", "PostToolUse", "session_log", "trace chaque appel terminé"),
+    ("PostToolUseFailure", "PostToolUseFailure", "session_log", "trace les appels en échec"),
+    ("r1_guard", "Stop", "r1_guard", "bloque la fin du tour sans entrée de journal"),
+    ("verrou stop", "Stop", "verrou:stop", "rattrapage non soldé"),
 ]
 
 
@@ -83,19 +83,6 @@ def guard_states(hooks: Any) -> list[tuple[str, str, str, str]]:
                 f"rebrancher {fragment} sur {event} dans hooks/hooks.json",
             ))
     return states
-
-
-def startup_line(states: list[tuple[str, str, str, str]]) -> str:
-    """Ligne de démarrage pour le hook UserPromptSubmit."""
-    total = len(states)
-    verts = [label for color, label, _, _ in states if color == "VERT"]
-    n = len(verts)
-
-    if n == total:
-        return f"sealwiki branché : garde-fous {n}/{total} actifs ({', '.join(verts)})."
-    else:
-        rouges = [label for color, label, _, _ in states if color == "ROUGE"]
-        return f"sealwiki : garde-fous {n}/{total} actifs — DÉBRANCHÉ : {', '.join(rouges)}."
 
 
 def summary(states: list[tuple[str, str, str, str]]) -> tuple[str, str, str, str]:

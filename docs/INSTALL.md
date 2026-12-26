@@ -8,7 +8,8 @@
 | `~/.claude/plugins/cache/sealwiki/…` | la **copie** du plugin qui tourne réellement | `claude plugin install` / `update` |
 | `hooks/hooks.json` du plugin | les crochets (R1, R2, verrous, `write_guard`) | ce dépôt |
 | `~/.sealwiki/` (ou `$SEALWIKI_HOME`) | sessions, ancres, blocages, préférences | sealwiki |
-| `<projet>/vault/`, `<projet>/.memoire`, `<projet>/.sealwiki/hooks/` | la mémoire du projet, son crochet git | `sealwiki init` |
+| `<projet>/vault/`, `<projet>/.memoire` | la mémoire du projet, ignorée par git | sealwiki, au premier travail |
+| `<projet>/.git/hooks/pre-push`, `<projet>/.git/sealwiki/` | le crochet qui refuse d'envoyer la mémoire, et la copie de la mémoire | sealwiki, au démarrage |
 
 sealwiki **n'écrit jamais** `~/.claude/settings.json` (hors ce que fait `claude plugin install`) ni
 `~/.claude/CLAUDE.md` : ils appartiennent à l'utilisateur. Tout ce dont sealwiki a besoin passe par le
@@ -18,7 +19,7 @@ plugin : crochets et contexte injecté au démarrage.
 
 `sealwiki doctor` a huit lignes. Trois concernent l'inscription dans Claude Code :
 
-- **garde-fous** : les six crochets de `hooks.json` sont branchés ;
+- **garde-fous** : les six garde-fous sont branchés dans `hooks.json` ;
 - **plugin installé** : la copie en cache est identique à la source. Après une modification de la source,
   augmenter la version (`.claude-plugin/plugin.json`, `marketplace.json`) puis
   `claude plugin marketplace update sealwiki && claude plugin update sealwiki@sealwiki`, et redémarrer.
@@ -42,5 +43,6 @@ claude plugin uninstall sealwiki@sealwiki
 ```
 
 retire l'activation et tous les crochets. Restent, parce que ce sont des données : `~/.sealwiki/` et les
-vaults des projets. Dans un projet, `git config --unset core.hooksPath` débranche le crochet git de
-sealwiki ; les crochets que le projet avait avant `init` reprennent alors leur place d'origine.
+vaults des projets. Dans un projet, supprimer `.git/hooks/pre-push` débranche le crochet git de sealwiki ; un crochet que
+le projet avait avant est à côté, dans `pre-push.before-sealwiki`. Si le projet range ses crochets ailleurs (Husky),
+`git config --unset include.path sealwiki/config` suffit : son réglage à lui n'a pas été touché.

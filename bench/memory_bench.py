@@ -3,17 +3,33 @@
 (hooks/hooks.json) in a throw-away HOME. Each scenario states what sealwiki must catch.
 Banc mémoire : chaque façon d'oublier une décision ou un changement, rejouée avec les vrais crochets.
 usage: python3 bench/memory_bench.py [<sealwiki repo root>] [scenario...]   (exit 0 = all PASS)"""
+import re
 import time
-import glob, json, os, shutil, subprocess, sys, tempfile, time
+import datetime, glob, json, os, shutil, subprocess, sys, tempfile, time
 args = [a for a in sys.argv[1:]]
 root = os.path.abspath(args.pop(0)) if args and os.path.isdir(args[0]) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 want = set(args)
+if not want:  # each scenario in its own process and its own home, several at once: none leans on what another left
+    from concurrent.futures import ThreadPoolExecutor
+    names = re.findall(r'(?m)^if run\("(\w+)"\):', open(os.path.abspath(__file__), encoding="utf-8").read())
+    with ThreadPoolExecutor(min(8, (os.cpu_count() or 2) + 1)) as pool:
+        done = list(pool.map(lambda name: subprocess.run([sys.executable, os.path.abspath(__file__), root, name], capture_output=True, text=True), names))
+    good = bad = 0
+    for name, one in zip(names, done):
+        lines = one.stdout.splitlines()
+        passed, failed = sum(l.startswith("PASS ") for l in lines), sum(l.startswith("FAIL ") for l in lines)
+        broken = one.returncode != 0 and not failed or not passed + failed
+        good, bad = good + passed, bad + failed + broken
+        print("\n".join(lines[:-1]) + ("\nFAIL " + name + " · the scenario broke off :: " + (one.stdout + one.stderr)[-1500:] if broken else ""))
+    print("ALL PASS (%d)" % good if not bad else "FAIL (%d/%d)" % (good, good + bad))
+    sys.exit(1 if bad else 0)
 BIN = os.path.join(root, "public", "bin")
 BANC = tempfile.mkdtemp(prefix="sealwiki-memory-bench-")
 HOME = os.path.join(BANC, "home")
 os.makedirs(HOME)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("SEALWIKI", "GIT_", "CLAUDE_"))}
 ENV.update(HOME=HOME, SEALWIKI_HOME=os.path.join(HOME, ".sealwiki"), SEALWIKI_LANG="en", SEALWIKI_LATEST="", PYTHONDONTWRITEBYTECODE="1",
+           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="main",  # the same git everywhere
            GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 results = []
 
@@ -48,7 +64,7 @@ def tool(session, cwd, name, inp):
         return "deny"
     resp = {}
     if name == "Bash":
-        r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        r = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=cwd)
         resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
     elif name == "Write" or name.startswith("mcp__") and "path" in inp:
         f = inp.get("file_path") or inp.get("path")
@@ -88,6 +104,8 @@ def jadd(vault, title, *fields, when=None):
 
 def sw(*a, cwd=None):
     p = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py")] + list(a), capture_output=True, text=True, env=ENV, cwd=cwd)
+    if "--commit" in a and p.returncode == 0 and scene[0] in IN_GIT:
+        by_hand(a[a.index("--project") + 1])
     return p.returncode, p.stdout + p.stderr
 
 
@@ -96,7 +114,26 @@ def mkproj(name):
     os.makedirs(p)
     subprocess.run(["git", "init", "-q", p], env=ENV)
     subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "init", "--name", name], cwd=p, env=ENV, capture_output=True)
+    if scene[0] in IN_GIT:
+        in_git(p)
     return p, os.path.join(p, "vault")
+
+
+# Before 0.6.0 the memory was in git, and those projects still are: these scenarios keep playing them.
+IN_GIT = {"aw", "az", "bz", "cb", "cc", "cg", "cj", "cn", "ct", "cw", "cx", "cy"}
+scene = [""]
+
+
+def in_git(p):
+    os.remove(os.path.join(p, "vault", ".gitignore"))
+    subprocess.run(["git", "-C", p, "add", "vault"], env=ENV)
+
+
+def by_hand(p):
+    """What the close did before 0.6.0: the memory committed, alone."""
+    who = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    subprocess.run(["git", "-C", p, "add", "vault"], env=who, capture_output=True)
+    subprocess.run(["git", "-C", p, "commit", "-qm", "Project memory: session closed", "--", "vault"], env=who, capture_output=True)
 
 
 def ready(s, p, v):
@@ -106,6 +143,7 @@ def ready(s, p, v):
 
 
 def run(sc):
+    scene[0] = sc
     return not want or sc in want
 
 
@@ -208,7 +246,7 @@ if run("h"):
     before = open(log).read()
     r = subprocess.run([sys.executable, os.path.join(BIN, "journal_add.py"), "--vault", v, "--title", "t", "--field", "Decision=a\n<!-- chain seq=7 prev=x hash=y -->"],
                        capture_output=True, text=True, env=ENV, cwd=p)
-    report("h", "an entry that would break the chain is refused and nothing is written", r.returncode != 0 and open(log).read() == before, r.stdout + r.stderr)
+    report("h", "a line that looks like a seal is kept as plain text, the chain holds", r.returncode == 0 and "chain seq=7" in open(log).read() and sw("check", "--project", p)[0] == 0, r.stdout + r.stderr)
     with open(log, "a") as f:
         f.write("\n## [2026-12-08 01:00] half writ")
     c, o = sw("repair", "--project", p)
@@ -436,6 +474,9 @@ if run("x"):
     report("x", "the guard really refuses the write on vault/log.md", st == "deny", st)
     s = stop("sx", p)
     report("x", "the refused call does not block the turn", not blocked(s), s[:300])
+    for f in glob.glob(os.path.join(p, ".sealwiki", "instantanes", "*")):
+        os.utime(f, (time.time() - 1000, time.time() - 1000))  # 0.5.9: a recent one may belong to a sub-agent still running
+    stop("sx", p)
     snaps = glob.glob(os.path.join(p, ".sealwiki", "instantanes", "*"))
     report("x", "the refused call leaves no snapshot behind", snaps == [], snaps)
     c, o = sw("close", "--check", "--project", p)
@@ -533,7 +574,7 @@ if run("aa"):
             return "deny", base
         resp = {}
         if name == "Bash":
-            r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=env, cwd=cwd)
+            r = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=env, cwd=cwd)
             resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
         elif name == "Read":
             resp = {"content": open(inp["file_path"]).read() if os.path.exists(inp["file_path"]) else ""}
@@ -571,7 +612,7 @@ if run("aa"):
     report("aa", "(b) the before-snapshot really existed before being erased", os.path.isfile(snap), snap)
     if os.path.isfile(snap):
         os.remove(snap)
-    r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=p)
+    r = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=p)
     fire0("PostToolUse", dict(base, hook_event_name="PostToolUse",
                               tool_response={"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}), p, ENV)
     s = stop0("saa2", p)
@@ -640,14 +681,13 @@ if run("ab"):
     report("ab", "(c) close --check of the parent does not cite the child's vault",
            cv not in o4, o4[-300:])
 
-# ac — decisions said naturally: "faisons-le", "c'est parti", "allons-y", "on valide" block the
+# ac — decisions said naturally: "on garde", "on valide" block the
 # turn; a decision cited between backticks or typographic quotes does not; a decision said after
 # 3000 characters of neutral prompt blocks
 if run("ac"):
     p, v = mkproj("natural")
-    phrases = (("faisons-le", "ok, faisons-le avec PostgreSQL.", "Decision=PostgreSQL"),
-               ("c'est parti", "c'est parti pour la v2.", "Decision=parti pour la v2"),
-               ("allons-y", "allons-y pour Redis.", "Decision=Redis"),
+    # 2026-12-24 (0.5.9): "c'est parti", "allons-y", "faisons-le" are talk, not decisions (the request is kept whole anyway)
+    phrases = (("on garde", "on garde PostgreSQL.", "Decision=PostgreSQL"),
                ("on valide", "on valide le plan B.", "Decision=plan B validated"))
     for i, (name, text, field) in enumerate(phrases):
         sid = "sac%d" % i
@@ -891,7 +931,7 @@ if run("al"):
         pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
         if '"deny"' in pre:
             return "deny", {"stdout": pre, "exit": -1}
-        q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        q = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=cwd)
         resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
         fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd)
         return "ok", resp
@@ -1000,7 +1040,7 @@ if run("bt"):
     msg, ctx = hello(p)
     report("bt", "(a) in a project: two lines, on and how to save", len(msg.splitlines()) == 2 and "is on ✅" in msg and "close" in msg, msg)
     report("bt", "(b) no raw command and no path in the welcome", "secret-name" not in msg and v not in msg and "python3" not in msg, msg)
-    report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --check" in ctx and "update overview.md" in ctx
+    report("bt", "(c) Claude is told the same two lines and the close command", msg in ctx and "close --seal --project" in ctx and "update overview.md" in ctx
            and "n'importe" not in ctx and "utilisateur" not in ctx, ctx[:600])
     fresh = os.path.join(BANC, "fresh-bt"); os.makedirs(fresh); subprocess.run(["git", "init", "-q", fresh], env=ENV)
     new, _ = hello(fresh, SEALWIKI_HOME=os.path.join(BANC, "home-bt"))
@@ -1013,7 +1053,7 @@ if run("bt"):
     report("bt", "(c2) a brand-new folder: two lines, and how to save is said from the first session",
            len(new.splitlines()) == 2 and "say “close”" in new, new)
     msg, ctx = hello(p, "compact")
-    report("bt", "(d) after a compaction: no welcome, the close command stays", msg == "" and "✅" not in ctx and "close --check" in ctx, msg + ctx[:200])
+    report("bt", "(d) after a compaction: no welcome, the close command stays", msg == "" and "✅" not in ctx and "close --seal --project" in ctx, msg + ctx[:200])
     copy = os.path.join(BANC, "copy-bt"); shutil.copytree(os.path.dirname(os.path.dirname(BIN)), copy, ignore=shutil.ignore_patterns(".git", "node_modules"))
     hj = os.path.join(copy, "hooks", "hooks.json")
     hd = json.load(open(hj)); hd["hooks"].pop("Stop"); json.dump(hd, open(hj, "w"))
@@ -1197,7 +1237,7 @@ if run("ar"):
         pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
         if '"deny"' in pre:
             return "deny", {"stdout": pre, "exit": -1}
-        q = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        q = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=cwd)
         resp = {"stdout": q.stdout, "stderr": q.stderr, "exit": q.returncode}
         fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp), cwd)
         return "ok", resp
@@ -1225,7 +1265,7 @@ if run("ar"):
     r, resp = ar_seal("sar1", p)
     log = open(os.path.join(v, "log.md")).read()
     report("ar", "(b) a second close --seal with no new request says ALREADY SEALED",
-           r == "ok" and resp["exit"] == 0 and "SCELL" in resp["stdout"],
+           r == "ok" and resp["exit"] == 0 and "SEALED" in resp["stdout"],
            "verdict=" + r + " exit=" + str(resp["exit"]) + " " + (resp["stdout"] + resp["stderr"])[:300])
     report("ar", "(b) log.md still holds exactly one requests entry",
            ar_count(log) == 1, "count=" + str(ar_count(log)))
@@ -1282,7 +1322,7 @@ if run("as"):
         pre = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), cwd)
         if '"deny"' in pre:
             return "deny", {"stdout": pre, "exit": -1}
-        r = subprocess.run(inp["command"], shell=True, capture_output=True, text=True, env=ENV, cwd=cwd)
+        r = subprocess.run(inp["command"], shell=True, executable=shutil.which("bash"), capture_output=True, text=True, env=ENV, cwd=cwd)
         resp = {"stdout": r.stdout, "stderr": r.stderr, "exit": r.returncode}
         fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response=resp, cwd=after), after)
         return "ok", resp
@@ -1350,12 +1390,16 @@ if run("at"):
     text = open(log_path, encoding="utf-8").read()
     cut = text.find("## [", text.find("## [") + 1)
     open(log_path, "w", encoding="utf-8").write(text[:cut])
+    c, o = sw("close", "--check", "--project", p)
+    report("at", "(b) the end of the log cut: the copies bring it back", "JOURNAL CUT" not in o and "note two" in open(log_path).read(), o[-300:])
+    shutil.rmtree(os.path.join(ENV["SEALWIKI_HOME"], "notes"))  # ... and with no copy left, it is said
+    open(log_path, "w", encoding="utf-8").write(text[:cut])
     c, o = sw("check", "--project", p)
     report("at", "(b) log cut before its last sealed entry: check exits 9 and says JOURNAL AMPUTÉ",
-           c == 9 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[:300])
+           c == 9 and "JOURNAL CUT" in o, "code=" + str(c) + " " + o[:300])
     c, o = sw("close", "--check", "--project", p)
     report("at", "(b) close --check fails and says JOURNAL AMPUTÉ",
-           c != 0 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[-300:])
+           c != 0 and "JOURNAL CUT" in o, "code=" + str(c) + " " + o[-300:])
     s = start("sat2", p)
     report("at", "(b) the resume says LOG CUT", "LOG CUT" in s, s[:300])
 
@@ -1368,7 +1412,7 @@ if run("at"):
     open(mpath, "w").write('{"format_version": 1, "log_sha256": "' + "0" * 64 + '", "entries": 99, "raw": {}}')
     c, o = sw("check", "--project", p3)
     report("at", "(c) old manifest without log_bytes, entries 99 > 2: check exits 9",
-           c == 9 and "JOURNAL AMPUT" in o, "code=" + str(c) + " " + o[:300])
+           c == 9 and "JOURNAL CUT" in o, "code=" + str(c) + " " + o[:300])
 
     # (d) the same manifest with entries 1 <= 2: check exits 0
     open(mpath, "w").write('{"format_version": 1, "log_sha256": "' + "0" * 64 + '", "entries": 1, "raw": {}}')
@@ -1599,7 +1643,7 @@ if run("ba"):
                "« clôture » pour enregistrer" in s1 and "mémoire du projet" in s1, s1[:300])
         s2 = start("sba2", g)
         report("ba", "(b) in a git folder without a vault, a new project gets its memory without asking",
-               "crée la mémoire sans rien demander" in s2 and "Avant tout autre geste" not in s2, s2[:300])
+               ("sans rien demander" in s2 or "ne pose aucune question" in s2) and "Avant tout autre geste" not in s2, s2[:300])
     finally:
         if old_lang is None:
             ENV.pop("SEALWIKI_LANG", None)
@@ -1662,6 +1706,42 @@ if run("bc"):
         s3 = start("sbc4", p2)
         report("bc", "(b) a gesture without entry keeps its RATTRAPAGE, naming b.txt",
                "RATTRAPAGE" in s3.upper() and "b.txt" in s3, s3[:300])
+        # (c) 0.6.0: noting it is enough, no second command to run
+        x = stop("sbc4", p2)
+        report("bc", "(c) the session told to catch up is held, b.txt named", blocked(x) and "b.txt" in x, x[:300])
+        tool("sbc4", p2, "Bash", {"command": jadd(v2, "b.txt repris", "Decision=b.txt ecrit la veille")})
+        x = stop("sbc4", p2)
+        report("bc", "(c) one entry naming it sets the session free", not blocked(x), x[:300])
+        fire("SessionEnd", {"session_id": "sbc4", "cwd": p2, "hook_event_name": "SessionEnd",
+                            "reason": "exit", "transcript_path": ""}, p2)
+        s5 = start("sbc5", p2)
+        report("bc", "(c) and the next session is not told again", "RATTRAPAGE" not in s5.upper(), s5[:300])
+        # (d) two files left, one noted; the new session writes a file of its own: the other one still waits
+        p3, v3 = mkproj("catchtwo")
+        ready("sbc6", p3, v3)
+        for name in ("d1.txt", "d2.txt"):
+            tool("sbc6", p3, "Write", {"file_path": os.path.join(p3, name), "content": "b\n"})
+        stop("sbc6", p3)
+        fire("SessionEnd", {"session_id": "sbc6", "cwd": p3, "hook_event_name": "SessionEnd", "reason": "exit", "transcript_path": ""}, p3)
+        start("sbc7", p3)
+        catch = lambda: subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "stop"], capture_output=True, text=True, env=ENV, cwd=p3,
+                                       input=json.dumps({"session_id": "sbc7", "cwd": p3, "hook_event_name": "Stop", "stop_hook_active": False})).stdout
+        tool("sbc7", p3, "Write", {"file_path": os.path.join(p3, "d3.txt"), "content": "b\n"})
+        x = catch()
+        report("bc", "(d) a file of the new session does not hide the two of the old one", "d1.txt" in x and "d2.txt" in x and "d3.txt" not in x, x[:300])
+        tool("sbc7", p3, "Bash", {"command": jadd(v3, "d1.txt repris", "Decision=d1.txt et d3.txt")})
+        x = catch()
+        report("bc", "(d) one of two noted: the other one still waits, alone", "d2.txt" in x and "d1.txt" not in x, x[:300])
+        tool("sbc7", p3, "Bash", {"command": jadd(v3, "d2.txt repris", "Decision=d2.txt")})
+        x = catch()
+        report("bc", "(d) both noted: free", x.strip() == "", x[:300])
+        # (e) a dead session with a decision said and nothing done holds nobody
+        p4, v4 = mkproj("catchsaid")
+        ready("sbc8", p4, v4)
+        prompt("sbc8", p4, "On garde sqlite pour toujours, c'est décidé.")
+        fire("SessionEnd", {"session_id": "sbc8", "cwd": p4, "hook_event_name": "SessionEnd", "reason": "exit", "transcript_path": ""}, p4)
+        s9 = start("sbc9", p4)
+        report("bc", "(e) only a decision said: its request is kept, no RATTRAPAGE", "RATTRAPAGE" not in s9.upper() and "sqlite" in open(os.path.join(v4, "log.md")).read(), s9[:300])
     finally:
         if old_lang is None:
             ENV.pop("SEALWIKI_LANG", None)
@@ -2090,19 +2170,19 @@ if run("bm"):
     s2 = stop("sbm2", d)
     report("bm", "(c) no known project: the first write finds its memory created, and R1 asks for the entry",
            blocked(s2) and os.path.isfile(os.path.join(d, "vault", "log.md")) and "<folder>" not in s2, s2[:300])
-    # (b) another project is known (opened once): the start-up keeps asking the single question.
+    # (b) another project is known (opened once): no question either, one line says how to attach (2026-12-24).
     p2, v2 = mkproj("autre")
     start("sbm3", p2)  # verrou start records the project as known
     d3 = os.path.join(BANC, "encore"); os.makedirs(d3)
     s3 = start("sbm4", d3)
-    report("bm", "(b) a known project exists: the start-up still asks the new-or-existing question",
-           "projet existant" in s3 or "existing project" in s3, s3[:300])
-    # (d) 2026-12-24: and a write there waits for the user's answer, whatever the assistant does.
+    report("bm", "(b) a known project exists: no question, the start-up says how to attach and names it",
+           "existing project" not in s3 and "attach it to" in s3 and "- autre : " in s3, s3[:300])
+    # (d) 2026-12-24: and a write there passes, its memory made just before it.
     refused = subprocess.run([sys.executable, "-I", os.path.join(BIN, "verrou.py"), "pre"], capture_output=True, text=True, env=ENV,
                              input=json.dumps({"session_id": "sbm4", "cwd": d3, "tool_name": "Write",
                                                "tool_input": {"file_path": os.path.join(d3, "a.txt")}})).stdout
-    report("bm", "(d) a known project exists: a write waits for the answer, attach or new",
-           '"deny"' in refused and "autre" in refused and not os.path.exists(os.path.join(d3, "vault")), refused[:300])
+    report("bm", "(d) a known project exists: the write passes with a memory of its own",
+           '"deny"' not in refused and "autre" in refused and os.path.isfile(os.path.join(d3, "vault", "log.md")), refused[:300])
 
 # bn — the read mark counts for the VAULT (any folder attached to it), and an overview shown
 # whole at start-up counts as read (lot 51, 11/12)
@@ -2279,14 +2359,14 @@ if run("bq"):
     report("bq", "(e) an entry counts only for the path it names",
            blocked(s), s[:300])
     # (f) (lot 54b) write pc/c3.txt from cwd pa, entry in va (the cwd project's OWN vault)
-    # naming c3.txt: the ordinary settle still settles it -- the lot 54 rule only ADDS
-    # settlements, it never removes one (regression measured 11/12 on the lot 54 commit).
+    # naming c3.txt: settled there until 2026-12-24; now one memory per project, so the file is
+    # asked for in the memory of ITS project, and the entry in va settles nothing (0.5.9).
     ready("sbq6", pa, va)
     tool("sbq6", pa, "Bash", {"command": "echo x > " + os.path.join(pc, "c3.txt")})
     tool("sbq6", pa, "Bash", {"command": jadd(va, "c3 ecrit", "Decision=write: c3.txt")})
     s = stop("sbq6", pa)
-    report("bq", "(f) an entry in the cwd vault still settles an outside write (no regression)",
-           not blocked(s), s[:300])
+    report("bq", "(f) a file of project C noted in the cwd vault is still asked for, in C's vault",
+           blocked(s) and os.path.basename(pc) + "/vault" in s, s[:300])
 
 # bs — code held by a heredoc or by quotes is data, never a file name; real writes stay seen; an entry
 # whose text comes from $(cat file) settles what it really wrote; the block message fits the reader
@@ -2509,6 +2589,2855 @@ if run("bz"):
     tool("sbz9", d, "Bash", {"command": "python3 %s --root '%s' --name 'new folder'" % (os.path.join(BIN, "vault_new.py"), d)})
     s1 = stop("sbz9", d)
     report("bz", "(new) creating the memory alone does not block the turn", os.path.exists(os.path.join(d, "vault", "log.md")) and not blocked(s1), s1[:400])
+
+# ca - 0.5.8: an entry counts however its vault path is written, and a loop that only waits is not work
+if run("ca"):
+    # the vault lives under HOME: "~/", a variable holding "~/", $HOME, bare or quoted
+    p = os.path.join(HOME, "tilde"); os.makedirs(p)
+    subprocess.run(["git", "init", "-q", p], env=ENV)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "init", "--name", "tilde"], cwd=p, env=ENV, capture_output=True)
+    v, J = os.path.join(p, "vault"), os.path.join(BIN, "journal_add.py")
+    ways = (("tilde", "python3 %s --vault ~/tilde/vault" % J),
+            ("tilde in a variable", "V=~/tilde; python3 %s --vault $V/vault" % J),
+            ("$HOME in a variable", "V=$HOME/tilde; python3 %s --vault $V/vault" % J),
+            ("tilde after other commands", "cd ~/tilde; ls | tail -1; B=%s; python3 $B/journal_add.py --vault ~/tilde/vault" % BIN),
+            ("$HOME", "python3 %s --vault $HOME/tilde/vault" % J),
+            ("quoted ${HOME}", "python3 %s --vault \"${HOME}/tilde/vault\"" % J))
+    for k, (way, entry) in enumerate(ways):
+        s_id = "sca%d" % k
+        ready(s_id, p, v)
+        tool(s_id, p, "Bash", {"command": "git commit -q --allow-empty -m feat-%d-done" % k})
+        before = stop(s_id, p)
+        other = entry + " --title 'unrelated %d' --field 'Decision=something else.txt'" % k
+        tool(s_id, p, "Bash", {"command": other})
+        c, wrong = sw("close", "--check", "--project", p, "--session", s_id)
+        tool(s_id, p, "Bash", {"command": entry + " --title 'commit %d' --field 'Decision=commit feat-%d-done'" % (k, k)})
+        c, o = sw("close", "--check", "--project", p, "--session", s_id)
+        report("ca", "(%s) the entry that names the commit settles it, another entry does not" % way,
+               blocked(before) and "feat-%d-done" % k in wrong and "feat-%d-done" % k not in o, before[:150] + wrong[-200:] + o[-200:])
+
+    # a command no snapshot framed (background, delay over): reads and waits are silent, the rest is asked for
+    p, v = mkproj("waiting")
+    fake = os.path.join(BANC, "fakebin"); os.makedirs(fake)
+    for name in ("gh", "deploy.sh"):
+        open(os.path.join(fake, name), "w").write("#!/bin/sh\necho ok\n")
+        os.chmod(os.path.join(fake, name), 0o755)
+    shutil.copy(os.path.join(fake, "deploy.sh"), os.path.join(p, "deploy.sh"))
+    subprocess.run(["git", "-C", p, "add", "-A"], env=ENV)
+    subprocess.run(["git", "-C", p, "commit", "-q", "-m", "base"], env=ENV)
+    CHECKS = "gh pr checks 7 --repo o/r --json name,bucket --jq '.[]|\"\\(.name): \\(.bucket)\"'"
+    silent = (
+        ("wait for the checks", "sleep 0; for i in $(seq 1 2); do s=$(" + CHECKS + "); [ -n \"$s\" ] && ! echo \"$s\" | grep -q ': pending' && break; sleep 0; done; echo \"$s\""),
+        ("wait with case", "for i in 1 2; do s=$(gh pr checks 7 | cut -f1,2 | grep ok); case \"$s\" in *pending*) sleep 0;; *) break;; esac; done; date; gh run list --limit 1"),
+        ("wait for a file", "until [ -f vault/log.md ]; do sleep 0; done; if ! grep -q zzz vault/log.md; then echo none; fi"),
+        ("wait for a process", "until ! pgrep -f '[n]o-such-process' >/dev/null; do sleep 0; done; cat vault/log.md | tail -1"),
+    )
+    asked = (
+        ("pkill", "until ! pkill -f '[n]o-such-process'; do sleep 0; done"),
+        ("until deploy", "until ./deploy.sh; do sleep 0; done"),
+        ("deploy in $( )", "for i in 1; do s=$(./deploy.sh); sleep 0; done"),
+        ("deploy in echo", "echo \"$(./deploy.sh)\"; sleep 0"),
+        ("deploy in backticks", "s=`./deploy.sh`; sleep 0"),
+        ("deploy in case", "case a in a) ./deploy.sh;; esac; sleep 0"),
+        ("deploy in if", "if ./deploy.sh; then sleep 0; fi"),
+        ("gh pr merge", "for i in 1; do gh pr checks 7 && gh pr merge 7; sleep 0; done"),
+        ("gh pr comment", "sleep 0; gh pr comment 7 --body x"),
+    )
+    old = ENV["PATH"]
+    ENV["PATH"], ENV["SEALWIKI_SNAP_LIMIT"] = fake + os.pathsep + old, "0"
+    try:
+        for k, (name, command) in enumerate(silent + asked):
+            s_id = "scw%d" % k
+            ready(s_id, p, v)
+            tool(s_id, p, "Bash", {"command": command})
+            c, o = sw("close", "--check", "--project", p, "--session", s_id)
+            due = "WITHOUT ENTRY" in o
+            if k < len(silent):
+                kept = open(os.path.join(v, "log.md")).read()
+                s1 = stop(s_id, p)
+                report("ca", "(%s) a loop that only reads and waits is not asked for, nor noted at the end of the turn" % name,
+                       not due and not blocked(s1) and open(os.path.join(v, "log.md")).read() == kept, o[-300:] + s1[:200])
+            else:
+                report("ca", "(%s) a command that acts is still asked for" % name, due, o[-400:])
+    finally:
+        ENV["PATH"] = old
+        ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+
+# cb - 0.5.9: a lighter close (pages need no entry, one command seals and commits); the work is always kept
+if run("cb"):
+    def git(p, *a):
+        return subprocess.run(["git", "-C", p] + list(a), capture_output=True, text=True, env=ENV).stdout.strip()
+    p, v = mkproj("light close")
+    git(p, "add", "-A"); git(p, "commit", "-q", "-m", "base")
+    ready("scb1", p, v)
+    for page in ("overview.md", "todo.md"):
+        tool("scb1", p, "Write", {"file_path": os.path.join(v, page), "content": "# page\n"})
+    s1 = stop("scb1", p)
+    report("cb", "(pages) overview.md and todo.md need no entry", not blocked(s1), s1[:300])
+    tool("scb1", p, "Write", {"file_path": os.path.join(v, "decisions.md"), "content": "x\n"})
+    tool("scb1", p, "Write", {"file_path": os.path.join(p, "todo.md"), "content": "x\n"})
+    s1 = stop("scb1", p)
+    report("cb", "(pages) another page of the vault, or a todo.md outside it, is still asked for",
+           blocked(s1) and "decisions.md" in s1 and "todo.md" in s1, s1[:300])
+    open(os.path.join(v, "index.md"), "a").write("\n- [[decisions]]\n")
+    open(os.path.join(p, "mine.txt"), "w").write("staged by the user\n"); git(p, "add", "mine.txt")
+    n0 = git(p, "rev-list", "--count", "HEAD")
+    c, o = sw("close", "--seal", "--commit", "--project", p)
+    report("cb", "(one command) a gap refuses the seal and commits nothing", c != 0 and git(p, "rev-list", "--count", "HEAD") == n0, o[-300:])
+    tool("scb1", p, "Bash", {"command": jadd("'" + v + "'", "pages", "Decision=decisions.md, index.md, todo.md, mine.txt")})
+    tool("scb1", p, "Bash", {"command": "python3 " + os.path.join(BIN, "sealwiki.py") + " close --seal --commit --project '" + p + "'"})
+    names = git(p, "show", "--name-only", "--format=", "HEAD").split()
+    s1 = stop("scb1", p)
+    report("cb", "(one command) seals, commits nothing and leaves the user's staged file",
+           git(p, "rev-list", "--count", "HEAD") == n0 and "mine.txt" in git(p, "diff", "--cached", "--name-only") and not blocked(s1), str(names) + s1[:300])
+    c, o = sw("check", "--project", p)
+    report("cb", "(one command) the sealed log is intact", c == 0, o[-300:])
+
+    # what is done is always kept: "no vault" said in passing never leaves the work without a memory
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    for others in (False, True):
+        for k, text in enumerate(("Ne crée surtout pas de dossier vault ni de mémoire. Écris a.csv.", "Write a.csv. No vault, please.")):
+            if not others and os.path.exists(known):
+                os.rename(known, known + ".off")
+            d, sid_ = os.path.join(BANC, "said %d %d" % (others, k)), "scn%d%d" % (others, k)
+            os.makedirs(d); git(d, "init", "-q")
+            start(sid_, d); prompt(sid_, d, text)
+            r = tool(sid_, d, "Write", {"file_path": os.path.join(d, "a.csv"), "content": "a\n"})
+            report("cb", "(always kept, others=%s) « %s » : a memory" % (others, text),
+                   r == "ok" and os.path.isfile(os.path.join(d, "vault", "log.md")), r)
+            if os.path.exists(known + ".off"):
+                os.replace(known + ".off", known)
+
+# cc - 0.5.9: nothing the user said is lost or mixed (independent audit of 2026-12-24): whole requests, each in the
+# memory of its own project; a merged journal repaired without losing an entry; another branch is not a cut journal
+if run("cc"):
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")).stdout
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def add(p_, v_, w):
+        subprocess.run(jadd(v_, "note " + w, "Decision=" + w), shell=True, env=ENV, cwd=p_, capture_output=True)
+
+    a, va = mkproj("ccalpha")
+    b, vb = mkproj("ccbeta")
+    ready("cca", a, va)
+    prompt("cca", a, "Bonjour. " + "du texte utile " * 80 + "le code du portail est ZEBRE42. " + "la suite " * 300 + "FINDUTEXTE")
+    prompt("cca", a, "GEANT " + "abcdefghi " * 20000 + "FINGEANT")
+    stop("cca", a)
+    ended("cca", a)
+    t = log_of(va)
+    report("cc", "(whole) a long request is kept entirely, even 200,000 characters",
+           all(x in t for x in ("ZEBRE42", "FINDUTEXTE", "FINGEANT")) and t.count("abcdefghi") == 20000, t[-200:])
+    before = t.count("\n## [")
+    ended("cca", a)
+    report("cc", "(whole) recording twice writes nothing more", log_of(va).count("\n## [") == before)
+    ready("ccb", b, vb)
+    prompt("ccb", b, "SECRETBETA ma note privee")
+    tool("ccb", b, "Bash", {"command": "cat '%s/overview.md'" % va})
+    stop("ccb", b)
+    sw("close", "--seal", "--project", a)
+    report("cc", "(own project) reading another project's memory never copies the requests there", "SECRETBETA" not in log_of(va))
+    ended("ccb", b)
+    report("cc", "(own project) the request is in its own project", "SECRETBETA" in log_of(vb))
+    ready("ccm", b, vb)
+    prompt("ccm", b, "DEMANDEB")
+    prompt("ccm", a, "DEMANDEA")
+    ended("ccm", a)
+    report("cc", "(own project) a session that moved gives each project its own requests",
+           "DEMANDEB" in log_of(vb) and "DEMANDEA" in log_of(va) and "DEMANDEB" not in log_of(va) and "DEMANDEA" not in log_of(vb))
+    out_ = os.path.join(BANC, "cc nowhere")
+    os.makedirs(out_)
+    start("cco", out_)
+    prompt("cco", out_, "DEMANDEDAILLEURS")
+    did = tool("cco", out_, "Bash", {"command": jadd(va, "note from outside", "Decision=done from outside")})
+    open(os.path.join(va, "overview.md"), "a").write("- a note from outside\n")
+    c, o = sw("close", "--seal", "--project", a)
+    report("cc", "(own project) a session outside any project that writes to this memory still counts", "DEMANDEDAILLEURS" in log_of(va), did + o)
+
+    m, vm = mkproj("ccmerge")
+    add(m, vm, "common")
+    git(m, "add", "-A")
+    git(m, "commit", "-qm", "base")
+    git(m, "checkout", "-qb", "other")
+    add(m, vm, "fromother1")
+    add(m, vm, "fromother2")
+    git(m, "commit", "-qam", "other")
+    git(m, "checkout", "-q", "-")
+    add(m, vm, "frommain")
+    git(m, "commit", "-qam", "main")
+    git(m, "merge", "other")
+    report("cc", "(merge) the merge really conflicts", "<<<<<<<" in log_of(vm), log_of(vm)[-300:])
+    c, o = sw("repair", "--project", m)
+    c2, o2 = sw("check", "--project", m)
+    t = log_of(vm)
+    report("cc", "(merge) repair keeps every entry of both sides, once",
+           c == 0 and c2 == 0 and "<<<<" not in t
+           and all(t.count("Decision: " + w + "\n") == 1 for w in ("common", "fromother1", "fromother2", "frommain")), o + o2)
+    open(os.path.join(vm, "log.md"), "w", encoding="utf-8").write(t.replace("Decision: common", "Decision: common, changed"))
+    c, o = sw("repair", "--project", m)
+    report("cc", "(changed line) repair keeps every entry and names the changed one",
+           c == 0 and log_of(vm).count("\n## [") == t.count("\n## [") and "note common" in o
+           and sw("check", "--project", m)[0] == 0, o)
+
+    q, vq = mkproj("ccsealed")
+    add(q, vq, "one")
+    sw("close", "--seal", "--project", q)
+    t = log_of(vq)
+    open(os.path.join(vq, "log.md"), "w", encoding="utf-8").write(t.replace("Decision: one", "Decision: one, changed"))
+    c, o = sw("repair", "--project", q)
+    c2, o2 = sw("close", "--seal", "--project", q)
+    report("cc", "(changed line) the close works again after a repair", c == 0 and c2 == 0, o + o2)
+
+    g, vg = mkproj("ccbranch")
+    git(g, "add", "-A")
+    git(g, "commit", "-qm", "base")
+    git(g, "checkout", "-qb", "feat")
+    add(g, vg, "onfeat")
+    c0, o0 = sw("close", "--seal", "--commit", "--project", g)
+    git(g, "checkout", "-q", "-")
+    gone = "Decision: onfeat" not in log_of(vg)
+    s_ = json.dumps(start("ccg", g))
+    c, o = sw("close", "--seal", "--project", g)
+    report("cc", "(branch) back on another branch: no false alarm, the close works",
+           c0 == 0 and gone and c == 0 and "LOG CUT" not in s_, o0 + o + s_[:200])
+    add(g, vg, "k1")
+    open(os.path.join(vg, "overview.md"), "a").write("- k1\n")
+    c0, _o = sw("close", "--seal", "--project", g)
+    git(g, "checkout", "-q", "--", "vault/log.md")
+    c, o = sw("close", "--check", "--project", g)
+    report("cc", "(branch) entries thrown away by git come back by themselves", c0 == 0 and c == 0 and "Decision: k1" in log_of(vg), o)
+    git(g, "checkout", "-q", "--", "vault/log.md")
+    shutil.rmtree(os.path.join(ENV["SEALWIKI_HOME"], "notes"))
+    c, o = sw("close", "--check", "--project", g)
+    report("cc", "(branch) entries really lost, with no copy left, are still reported", c == 1 and "Decision: k1" not in log_of(vg), o)
+
+    r_, vr = mkproj("ccresume")
+    add(r_, vr, "oldport")
+    subprocess.run(jadd(vr, "note newport", "Decision=newport") + ' --remplace "note oldport"', shell=True, env=ENV, cwd=r_, capture_output=True)
+    for k in range(7):
+        prompt("ccr%d" % k, r_, "demande %d " % k + "mot " * 2000)
+        ended("ccr%d" % k, r_)
+    x = json.dumps(start("ccrs", r_), ensure_ascii=False)
+    report("cc", "(resume) requests do not push the decisions out, and stay short",
+           "Decision: newport" in x and "demande 6" in x and len(x) < 14000, "%d %s" % (len(x), x[:300]))
+    report("cc", "(resume) a replaced decision is marked", "replaced by: note newport" in x, x[-900:])
+
+    d, vd = mkproj("ccpages")
+    ready("ccd", d, vd)
+    tool("ccd", d, "Bash", {"command": "rm " + "vault/todo.md"})
+    report("cc", "(pages) deleting todo.md is still asked for", blocked(stop("ccd", d)))
+
+    def told(sid_, p_):
+        out = []
+        for line in start(sid_, p_).splitlines():
+            if line.startswith("{"):
+                out.append((json.loads(line).get("hookSpecificOutput") or {}).get("additionalContext") or "")
+        return "\n".join(out)
+
+    import re
+    u, vu = mkproj("cccut")
+    git(u, "add", "-A")
+    git(u, "commit", "-qm", "base")
+    add(u, vu, "kept")
+    add(u, vu, "lostone")
+    c0, o0 = sw("close", "--seal", "--commit", "--project", u)
+    t = log_of(vu)
+    open(os.path.join(vu, "log.md"), "w", encoding="utf-8").write(t[:t.index("\n## [", t.index("note kept")) + 1])
+    c, o = sw("close", "--check", "--project", u)
+    report("cc", "(cut) a log cut after a sealed and committed close is reported", c0 == 0 and c == 1 and "problem(s)" in o, o0 + o)
+
+    w_, vw = mkproj("ccsame")
+    for port in ("8001", "8002"):
+        subprocess.run(jadd(vw, "Port", "Decision=" + port) + (' --remplace "Port"' if port == "8002" else ""), shell=True, env=ENV, cwd=w_, capture_output=True)
+    add(w_, vw, "later")
+    x = told("ccsm", w_).split("\n")
+    at = lambda p_: x[x.index("Decision: " + p_) - 1]
+    report("cc", "(resume) same title: only the older entry is marked replaced", "replaced by" in at("8001") and "replaced by" not in at("8002"), at("8001") + " | " + at("8002"))
+
+    y, vy = mkproj("ccgone")
+    z, vz = mkproj("ccgone2")
+    start("ccgo", y)
+    prompt("ccgo", y, "DEMANDEDISPARUE")
+    tool("ccgo", z, "Bash", {"command": jadd(vz, "from y", "Decision=y")})
+    shutil.rmtree(y)
+    ended("ccgo", z)
+    report("cc", "(own project) the request of a deleted folder is not copied into another project", "DEMANDEDISPARUE" not in log_of(vz))
+    prompt("cclo", z, "MOTRARE " + "remplissage " * 20000)
+    ended("cclo", z)
+    ctx = told("cclp", z)
+    found = re.search(r"grep -n[^\n]*log\.md'?", ctx)
+    cmd = found.group(0).replace("<word>", "motrare") if found else "false"
+    r = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=ENV, cwd=z)
+    report("cc", "(resume) the search given at start-up finds a word in a huge request and stays short", "MOTRARE" in r.stdout and len(r.stdout) < 3000, cmd + " -> %d" % len(r.stdout))
+
+# cd - 0.5.9: one memory per project and nothing else in it; what belongs to no project goes to a personal memory, never in git
+if run("cd"):
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
+
+    def text_of(v_):
+        try:
+            return open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+        except OSError:
+            return ""
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    PERSO = os.path.join(HOME, "sealwiki-personal")
+    VP = os.path.join(PERSO, "vault")
+    a, va = mkproj("cdalpha")
+    b, vb = mkproj("cdbeta")
+    spaced = os.path.join(HOME, "mon projet")
+    os.makedirs(spaced)
+    sw("init", "--project", spaced, "--name", "espace")
+    s_ = start("cdh", HOME)
+    report("cd", "(start) at home, Claude is told where the personal memory is", VP in s_ and os.path.isfile(os.path.join(VP, "log.md")), s_[-600:])
+    prompt("cdh", HOME, "PERSOUN mon medecin a change")
+    stop("cdh", HOME)
+    prompt("cdh", HOME, "ALPHAUN ajoute une note au projet alpha")
+    tool("cdh", HOME, "Bash", {"command": jadd(va, "note alpha", "Decision=alpha")})
+    prompt("cdh", HOME, "ALPHADEUX relis un fichier du projet")
+    tool("cdh", HOME, "Bash", {"command": "ls " + a})
+    prompt("cdh", HOME, "ESPACEUN ecris dans mon projet")
+    tool("cdh", HOME, "Write", {"file_path": os.path.join(spaced, "x.txt"), "content": "x"})
+    prompt("cdh", HOME, "PERSODEUX anniversaire de ma fille le 3 mai")
+    ended("cdh", HOME)
+    la, lb, lp, le = text_of(va), text_of(vb), text_of(VP), text_of(os.path.join(spaced, "vault"))
+    report("cd", "(one project) each request reaches its own memory", "ALPHAUN" in la and "ALPHADEUX" in la and "ESPACEUN" in le and "PERSOUN" in lp and "PERSODEUX" in lp,
+           str(["ALPHAUN" in la, "ALPHADEUX" in la, "ESPACEUN" in le, "PERSOUN" in lp, "PERSODEUX" in lp]))
+    report("cd", "(one project) and no other one", not any(x in la + lb + le for x in ("PERSOUN", "PERSODEUX")) and "ESPACEUN" not in la and "ALPHA" not in lp + le)
+    sw("close", "--seal", "--project", a)
+    report("cd", "(one project) closing the project brings nothing personal in", "PERSO" not in text_of(va))
+    entries_ = text_of(VP).count("\n## [")
+    ended("cdh", HOME)
+    report("cd", "(personal) recorded once", text_of(VP).count("\n## [") == entries_)
+    s_ = start("cdh2", HOME)
+    report("cd", "(personal) the next session at home sees it", "PERSODEUX" in s_)
+    s_ = start("cda2", a)
+    report("cd", "(personal) a project session knows where it is, never what it holds", "PERSODEUX" not in s_ and "sealwiki-personal" in s_)
+    known_ = open(os.path.join(ENV["SEALWIKI_HOME"], "projets.json"), encoding="utf-8").read()
+    report("cd", "(personal) it is never offered as a project to attach to", "sealwiki-personal" not in known_, known_)
+    other = os.path.join(HOME, "vrac")
+    os.makedirs(other)
+    start("cdv", other)
+    prompt("cdv", other, "VRACUN une question sans projet")
+    ended("cdv", other)
+    report("cd", "(personal) a talk in a folder without a project is kept there", "VRACUN" in text_of(VP))
+    prompt("cdx", HOME, "PLANTEE fenetre fermee")
+    for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", "cdx.jsonl")):
+        os.utime(f, (time.time() - 7200 * 6, time.time() - 7200 * 6))
+        made = time.time() - 7200 * 12
+        os.utime(os.path.join(ENV["SEALWIKI_HOME"], "rattrapage-sessions"), (made, made))
+    start("cdh3", HOME)
+    report("cd", "(personal) a window closed without an end is caught up at the next start", "PLANTEE" in text_of(VP))
+    r = tool("cdh3", HOME, "Bash", {"command": jadd(VP, "Medecin", "Decision=PERVENCHE")})
+    report("cd", "(personal) Claude can write a note there from home", r == "ok" and "PERVENCHE" in text_of(VP), r)
+    open(os.path.join(VP, "overview.md"), "a").write("- medecin\n")
+    c, o = sw("close", "--seal", "--commit", "--project", PERSO)
+    report("cd", "(git) the close works and commits nothing", c == 0 and "COMMITTED" not in o and not os.path.exists(os.path.join(PERSO, ".git")), o)
+    git(HOME, "init", "-q")
+    listed = git(HOME, "status", "--porcelain", "-uall").stdout
+    shutil.rmtree(os.path.join(HOME, ".git"))
+    report("cd", "(git) a git repository around it never takes it", "sealwiki-personal" not in listed and "projets.json" in listed, listed[:300])
+    git(PERSO, "init", "-q")
+    open(os.path.join(VP, "overview.md"), "a").write("- encore\n")
+    c, o = sw("close", "--seal", "--commit", "--project", PERSO)
+    report("cd", "(git) even turned into a repository, sealwiki commits nothing of it", c == 0 and "COMMITTED" not in o and git(PERSO, "log").returncode != 0, o)
+    shutil.rmtree(os.path.join(PERSO, ".git"))
+    tmp_ = tempfile.mkdtemp()
+    start("cdt", tmp_)
+    prompt("cdt", tmp_, "ROBOT tache automatique")
+    ended("cdt", tmp_)
+    shutil.rmtree(tmp_)
+    report("cd", "(personal) automatic runs in temporary folders do not fill it", "ROBOT" not in text_of(VP))
+
+# ce - 0.5.9: the last known defects of the audit of 2026-12-24: a foreign vault/ folder, a renamed project, a script
+# without git, a state folder that cannot be written, texts taken for writes or decisions, a silent --commit
+if run("ce"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def entry_of(p_):
+        found = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import vault_locate; print(vault_locate.resolve(%r)[1])" % (BIN, p_)],
+                               capture_output=True, text=True, env=ENV).stdout.strip()
+        return found, (open(os.path.join(found, "log.md"), encoding="utf-8").read() if found and os.path.isfile(os.path.join(found, "log.md")) else "")
+
+    f_ = os.path.join(HOME, "ce hashicorp")
+    os.makedirs(os.path.join(f_, "vault"))
+    open(os.path.join(f_, "vault", "config.hcl"), "w").write("secret engine\n")
+    start("cef", f_)
+    prompt("cef", f_, "ETRANGER ajoute une page")
+    page = os.path.join(f_, "a.txt")
+    r = tool("cef", f_, "Write", {"file_path": page, "content": "x"})
+    v_, log_ = entry_of(f_)
+    report("ce", "(foreign vault/) the memory is created beside it, nothing is stuck", r == "ok" and log_ != "" and sorted(os.listdir(os.path.join(f_, "vault"))) == ["config.hcl"], str((r, v_)))
+    s_ = stop("cef", f_)
+    if v_ and blocked(s_):
+        tool("cef", f_, "Read", {"file_path": os.path.join(v_, "overview.md")})
+        tool("cef", f_, "Bash", {"command": jadd("'" + v_ + "'", "a.txt", "Decision=a.txt written")})
+        s_ = stop("cef", f_)
+    report("ce", "(foreign vault/) the turn ends once the entry is written", not blocked(s_), s_[:300])
+    ended("cef", f_)
+    report("ce", "(foreign vault/) the request is in its memory", "ETRANGER" in entry_of(f_)[1])
+
+    a, va = mkproj("ceold")
+    ready("cer", a, va)
+    prompt("cer", a, "RENOMMAGE garde cette demande")
+    b = os.path.join(BANC, "cenew")
+    os.rename(a, b)
+    ended("cer", b)
+    start("cer2", b)
+    report("ce", "(renamed project) what was said before is in its memory", "RENOMMAGE" in open(os.path.join(b, "vault", "log.md"), encoding="utf-8").read())
+    c_, vc = mkproj("cecopy")
+    shutil.copytree(c_, c_ + "2")
+    start("cec", c_ + "2")
+    prompt("cec", c_ + "2", "COPIE seulement ici")
+    ended("cec", c_ + "2")
+    report("ce", "(copied project) the original is not taken for renamed", "COPIE" not in open(os.path.join(vc, "log.md"), encoding="utf-8").read())
+
+    n_ = os.path.join(HOME, "cenogit")
+    os.makedirs(n_)
+    subprocess.run([sys.executable, os.path.join(BIN, "vault_new.py"), "--root", n_, "--name", "nogit"], env=ENV, capture_output=True)
+    open(os.path.join(n_, "gen.py"), "w").write("open('made.txt', 'w').write('x')\n")
+    open(os.path.join(n_, "old.tmp"), "w").write("x")
+    ready("cen", n_, os.path.join(n_, "vault"))
+    tool("cen", n_, "Bash", {"command": "python3 gen.py"})
+    s_ = stop("cen", n_)
+    report("ce", "(no git) a file made by a script is asked for", blocked(s_) and "made.txt" in s_, s_[:300])
+    ready("cen2", n_, os.path.join(n_, "vault"))
+    tool("cen2", n_, "Bash", {"command": "find . -name '*.tmp' -delete"})
+    s_ = stop("cen2", n_)
+    report("ce", "(no git) a deleted file is asked for", blocked(s_) and "old.tmp" in s_, s_[:300])
+    ready("cen3", n_, os.path.join(n_, "vault"))
+    tool("cen3", n_, "Bash", {"command": "python3 -c 'print(1)'"})
+    report("ce", "(no git) a script that writes nothing is not", not blocked(stop("cen3", n_)))
+    tool("cen2", n_, "Bash", {"command": jadd(os.path.join(n_, "vault"), "gen", "Decision=made.txt by gen.py, old.tmp deleted")})
+    tool("cen", n_, "Bash", {"command": jadd(os.path.join(n_, "vault"), "gen too", "Decision=made.txt by gen.py")})
+    open(os.path.join(n_, "vault", "overview.md"), "a").write("- gen\n")
+    c, o = sw("close", "--seal", "--commit", "--project", n_)
+    report("ce", "(no git) the close works", c == 0 and "SEAL SET" in o, o)
+
+    d, vd = mkproj("cewords")
+    open(os.path.join(vd, "overview.md"), "a").write("- long " + "word " * 1500 + "\n")
+    start("cew", d)
+    prompt("cew", d, "cherche")
+    r = tool("cew", d, "Bash", {"command": "cat > /dev/null <<'X'\nun texte qui cite vault/log.md et a > b\nX"})
+    report("ce", "(false refusal) a text that quotes vault/ and > is not a write to the memory", r == "ok", r)
+    r = tool("cew", d, "Bash", {"command": "echo x >> vault/overview.md"})
+    report("ce", "(real refusal) a real write to the memory still waits for the reading", r == "deny", r)
+    ready("cew2", d, vd)
+    bad = []
+    for k, text in enumerate(("Sans rien modifier, réponds : 14. paquet de certificats 15. fichier à ne jamais modifier",
+                              "15. fichier a ne jamais modifier", "Je prends un café, montre-moi le fichier", "je prends le temps de lire")):
+        prompt("cew2", d, text)
+        if blocked(stop("cew2", d)):
+            bad.append(text)
+    report("ce", "(false decision) ordinary sentences do not block", not bad, str(bad))
+    prompt("cew2", d, "On garde SQLite, ne jamais utiliser Redis")
+    report("ce", "(true decision) still asked for", blocked(stop("cew2", d)))
+    ready("cet", d, vd)
+    tool("cet", d, "Bash", {"command": "H=abc123; git commit --allow-empty -qm 'zebra work'"})
+    tool("cet", d, "Bash", {"command": "H=$(echo abc123); " + jadd(vd, "commit $H zebra work", "Decision=git commit zebra work")})
+    s_ = stop("cet", d)
+    report("ce", "(title with a variable) the entry counts", not blocked(s_), s_[:300])
+
+    ro = os.path.join(BANC, "ro home")
+    os.makedirs(ro)
+    os.chmod(ro, 0o500)
+    q = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "doctor", "--hook"], capture_output=True, text=True, cwd=d,
+                       input=json.dumps({"session_id": "cero", "cwd": d, "hook_event_name": "SessionStart", "source": "startup"}),
+                       env=dict(ENV, SEALWIKI_HOME=os.path.join(ro, "state")))
+    os.chmod(ro, 0o700)
+    report("ce", "(state folder read-only) the welcome says nothing can be kept", "cannot be written" in q.stdout, q.stdout[:300] + q.stderr[:200])
+
+# cf - 0.5.9: what two Sonnet testers broke on 2026-12-24 (creation, and 60 sessions over three projects)
+if run("cf"):
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def text_of(p_):
+        try:
+            return open(os.path.join(p_, "vault", "log.md"), encoding="utf-8").read()
+        except OSError:
+            return ""
+
+    os.path.exists(known) and os.remove(known)
+    shelf = os.path.join(HOME, "PROJETS")
+    os.makedirs(os.path.join(shelf, "clientA"))
+    start("cf1", shelf)
+    prompt("cf1", shelf, "CLIENTB fais la page")
+    r = tool("cf1", shelf, "Write", {"file_path": os.path.join(shelf, "clientB", "index.html"), "content": "x"})
+    report("cf", "(shelf) the memory goes to the project written in, not to the folder of projects",
+           r == "ok" and text_of(os.path.join(shelf, "clientB")) and not os.path.exists(os.path.join(shelf, "vault")), r + str(os.listdir(shelf)))
+    ended("cf1", shelf)
+    report("cf", "(shelf) the request is there", "CLIENTB" in text_of(os.path.join(shelf, "clientB")))
+    os.path.exists(known) and os.remove(known)
+    start("cf2", HOME)
+    r = tool("cf2", HOME, "Write", {"file_path": os.path.join(HOME, "Projects", "jeu", "main.py"), "content": "x"})
+    report("cf", "(shelf) from home, a new shelf does not become a project",
+           r == "ok" and text_of(os.path.join(HOME, "Projects", "jeu")) and not os.path.exists(os.path.join(HOME, "Projects", "vault")), r)
+    os.path.exists(known) and os.remove(known)
+    solo = os.path.join(HOME, "monjeu")
+    os.makedirs(solo)
+    start("cf3", solo)
+    tool("cf3", solo, "Write", {"file_path": os.path.join(solo, "src", "main.py"), "content": "x"})
+    report("cf", "(shelf) an empty folder stays one project, even when the first file is in src/", text_of(solo) and not os.path.exists(os.path.join(solo, "src", "vault")))
+
+    odd = os.path.join(BANC, "x$(touch PWNED) Cash$Flow")
+    os.makedirs(odd)
+    sw("init", "--project", odd, "--name", "odd")
+    git(odd, "add", "-A")
+    c = git(odd, "commit", "-qm", "one")
+    report("cf", "(git hook) a folder name is never executed and never blocks a commit", c.returncode == 0 and not os.path.exists(os.path.join(odd, "PWNED")), c.stderr)
+    moved = os.path.join(BANC, "cf moved")
+    os.rename(odd, moved)
+    c = git(moved, "commit", "--allow-empty", "-qm", "two")
+    report("cf", "(git hook) a renamed project still commits", c.returncode == 0, c.stderr)
+    os.remove(os.path.join(moved, ".git", "sealwiki", "push_hook.py"))
+    c = git(moved, "commit", "--allow-empty", "-qm", "three")
+    report("cf", "(git hook) sealwiki removed or updated never blocks a commit", c.returncode == 0, c.stderr)
+    log_ = os.path.join(moved, "vault", "log.md")
+    open(log_, "a").write("<<<<<<< x\n## [2026-12-24 10:00] cut\n")
+    c, o = sw("check", "--project", moved)
+    report("cf", "(broken journal) check gives the command that loses nothing", c != 0 and "repair" in o, o)
+    s_ = start("cf4", moved)
+    report("cf", "(broken journal) so does the start-up, with a command that exists", "sealwiki.py" in s_ and "repair" in s_ and "-m sealwiki" not in s_, s_[:400])
+
+    w_ = os.path.join(HOME, "cfwiki")
+    os.makedirs(os.path.join(w_, "wiki"))
+    mine_ = "# versions\n\n## [2026-01-01 10:00] v1\nfirst\n"
+    open(os.path.join(w_, "wiki", "log.md"), "w").write(mine_)
+    os.path.exists(known) and os.remove(known)
+    start("cf5", w_)
+    r = tool("cf5", w_, "Write", {"file_path": os.path.join(w_, "a.md"), "content": "x"})
+    report("cf", "(user's wiki) wiki/log.md of the user is left alone", r == "ok" and text_of(w_) and open(os.path.join(w_, "wiki", "log.md")).read() == mine_, r)
+
+    base, vbase = mkproj("cfbase")
+    sat = os.path.join(HOME, "cfsat")
+    os.makedirs(sat)
+    open(os.path.join(sat, ".memoire"), "w").write(vbase + "\n")
+    c, o = sw("check", "--project", sat)
+    report("cf", "(attached folder) check follows .memoire", c == 0, o)
+    start("cf6", base)
+    os.rename(base, base + "2")
+    start("cf7", sat)
+    r = tool("cf7", sat, "Write", {"file_path": os.path.join(sat, "a.txt"), "content": "x"})
+    report("cf", "(broken link) never a second memory in silence", r == "deny" and not os.path.exists(os.path.join(sat, "vault")), r)
+    start("cf8", base + "2")
+    r = tool("cf7", sat, "Write", {"file_path": os.path.join(sat, "a.txt"), "content": "x"})
+    report("cf", "(broken link) once the project was opened under its new name, the folder follows by itself", r == "ok", r)
+
+    a, va = mkproj("cfcamion")
+    b, vb = mkproj("cfsante")
+    start("cf9", HOME)
+    prompt("cf9", HOME, "DEUXSUJETS le camion est pris et ma sciatique revient")
+    tool("cf9", HOME, "Write", {"file_path": os.path.join(a, "camion.txt"), "content": "x"})
+    tool("cf9", HOME, "Write", {"file_path": os.path.join(b, "suivi.txt"), "content": "x"})
+    ended("cf9", HOME)
+    report("cf", "(one sentence, two projects) kept in the personal memory only",
+           "DEUXSUJETS" in text_of(os.path.join(HOME, "sealwiki-personal")) and "DEUXSUJETS" not in text_of(a) + text_of(b))
+    start("cf10", HOME)
+    prompt("cf10", HOME, "PLANTEE ajoute une ligne au camion")
+    tool("cf10", HOME, "Write", {"file_path": os.path.join(a, "camion.txt"), "content": "y"})
+    for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", "cf10.jsonl")):
+        os.utime(f, (time.time() - 40 * 86400, time.time() - 40 * 86400))
+    os.utime(os.path.join(ENV["SEALWIKI_HOME"], "rattrapage-sessions"), (time.time() - 41 * 86400, time.time() - 41 * 86400))
+    s_ = start("cf11", a)
+    report("cf", "(crashed at home, 40 days ago) opening the project brings the request back", "PLANTEE" in text_of(a))
+
+    for sid_, text in (("cfold", "ANCIENNE demande"), ("cfnew", "RECENTE demande")):
+        ready(sid_, b, vb)
+        prompt(sid_, b, text)
+    ended("cfnew", b)
+    t = text_of(b)
+    for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", "cfold.jsonl")):
+        s0 = open(f).read()
+        open(f, "w").write(re.sub(r'"ts":"20\d\d-', '"ts":"2020-', s0) if '"ts":"' in s0 else re.sub(r'"ts": "20\d\d-', '"ts": "2020-', s0))
+    ended("cfold", b)
+    x = start("cf12", b)
+    report("cf", "(resume) the last request shown is the last one said", "RECENTE" in x and "ANCIENNE" not in x, x[-1500:])
+    for k in range(4):
+        subprocess.run(jadd(vb, "big %d" % k, "Decision=" + "mot " * 2500), shell=True, env=ENV, cwd=b, capture_output=True)
+    subprocess.run(jadd(vb, "last", "Decision=last"), shell=True, env=ENV, cwd=b, capture_output=True)
+    x = start("cf13", b)
+    report("cf", "(resume) with a heavy journal, the titles and the pages to read stay", "All decisions" in x and "Read first" in x and "big 0" in x, x[-600:])
+    report("cf", "(resume) the rules say how to mark a replaced decision", "--remplace" in x)
+
+    ready("cf14", b, vb)
+    bad = []
+    for text in ("C'est parti, merci !", "Je prends un café", "Je veux que le bouton soit bleu", "Comment faire pour ne jamais perdre de données",
+                 "allons-y", "Merci, à demain", "ok continue", "Tu peux relire ?", "faisons-le ensemble"):
+        prompt("cf14", b, text)
+        if blocked(stop("cf14", b)):
+            bad.append(text)
+    report("cf", "(ordinary talk) never blocks", not bad, str(bad))
+    prompt("cf14", b, "J\u2019ai décidé : ce sera PostgreSQL")
+    report("cf", "(real decision) a typographic apostrophe is read", blocked(stop("cf14", b)))
+    os.chmod(vb, 0o500)
+    os.chmod(os.path.join(vb, "log.md"), 0o400)
+    q = subprocess.run(jadd(vb, "x", "Decision=x"), shell=True, env=ENV, cwd=b, capture_output=True, text=True)
+    os.chmod(vb, 0o700)
+    os.chmod(os.path.join(vb, "log.md"), 0o600)
+    report("cf", "(read-only memory) a clear refusal, no traceback", q.returncode != 0 and "Traceback" not in q.stderr and "cannot be written" in q.stdout + q.stderr, q.stdout + q.stderr[-300:])
+
+# cg - 0.5.9: what the Sonnet tester of the closing broke on 2026-12-24
+if run("cg"):
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=genv)
+
+    def close_(p_, *more):
+        r_ = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "close", "--seal", "--commit", "--project", p_] + list(more),
+                            capture_output=True, text=True, env=genv, cwd=p_)
+        if r_.returncode == 0 and not more:
+            by_hand(p_)
+        return r_.returncode, r_.stdout + r_.stderr
+
+    def fresh(name):
+        p_, v_ = mkproj(name)
+        git(p_, "add", "-A")
+        git(p_, "commit", "-qm", "init")
+        ready(name + "s", p_, v_)
+        return p_, v_, name + "s"
+
+    def work(s_, p_, v_, f_):
+        tool(s_, p_, "Write", {"file_path": os.path.join(p_, f_), "content": "x"})
+        tool(s_, p_, "Bash", {"command": jadd(v_, "work on " + f_, "Fait=" + f_ + " written")})
+
+    p, v, s = fresh("cgtwo")
+    tool(s, p, "Write", {"file_path": os.path.join(p, "fromA.txt"), "content": "x"})
+    past = time.time() - 600
+    for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", s + ".jsonl")):
+        os.utime(f, (past, past))
+    ready("cgB", p, v)
+    work("cgB", p, v, "fromB.txt")
+    c1, o1 = close_(p, "--session", "cgB")
+    c2, o2 = close_(p)
+    report("cg", "(two windows) closing one never buries the unlogged work of the other", c1 == 0 and c2 != 0 and "fromA.txt" in o2, str(c1) + o1[-300:] + "\n--\n" + str(c2) + o2[-400:])
+
+    p, v, s = fresh("cgover")
+    work(s, p, v, "a.txt")
+    c0, o0 = close_(p)
+    open(os.path.join(v, "overview.md"), "a").write("\nmore\n")
+    c1, o1 = close_(p)
+    tool(s, p, "Bash", {"command": jadd(v, "database", "Decision=we switch to MySQL")})
+    c2, o2 = close_(p)
+    report("cg", "(overview) touched between two closings, it is still asked for after a new decision", c0 == 0 and c1 == 0 and c2 != 0 and "OVERVIEW" in o2, o1[-200:] + o2[-300:])
+
+    p, v, s = fresh("cgtree")
+    w = p + "-wt"
+    git(p, "worktree", "add", "-q", w, "-b", "side")
+    ready("cgtreew", w, os.path.join(w, "vault"))
+    open(os.path.join(w, "vault", "overview.md"), "a").write("\nDone in commit `deadbee1234`.\n")
+    c1, o1 = close_(w)
+    report("cg", "(worktree) a commit that does not exist is said, and never blocks", c1 == 0 and "deadbee1234" in o1, o1[-300:])
+
+    p, v, s = fresh("cgraw")
+    main_ = git(p, "branch", "--show-current").stdout.strip()
+    git(p, "checkout", "-qb", "f2")
+    os.makedirs(os.path.join(v, "raw"), exist_ok=True)
+    open(os.path.join(v, "raw", "measure.txt"), "w").write("42")
+    work(s, p, v, "one.txt")
+    for f in glob.glob(os.path.join(v, "**", "sources.md"), recursive=True):
+        open(f, "a").write("\nraw/measure.txt\n")
+    tool(s, p, "Bash", {"command": jadd(v, "raw", "Fait=raw/measure.txt added")})
+    git(p, "add", "one.txt")
+    git(p, "commit", "-qm", "one")
+    c0, o0 = close_(p)
+    r_ = git(p, "checkout", "-q", main_)
+    c1, o1 = close_(p)
+    report("cg", "(branch) back on main, a raw file and work kept on another branch are not claimed", c0 == 0 and r_.returncode == 0 and c1 == 0, o0[-200:] + r_.stderr + o1[-400:])
+    git(p, "checkout", "-q", "f2")
+    close_(p)
+    os.remove(os.path.join(v, "raw", "measure.txt"))
+    git(p, "commit", "-qam", "gone")
+    c1, o1 = sw("check", "--project", p)
+    report("cg", "(branch) a raw file deleted on its own branch is still reported", c1 != 0 and "measure.txt" in o1, o1[-300:])
+
+    p, v, s = fresh("cgindex")
+    hook = os.path.join(p, ".git", "hooks", "pre-commit")
+    open(hook, "w").write("#!/bin/sh\necho no; exit 1\n")
+    os.chmod(hook, 0o755)
+    work(s, p, v, "a.txt")
+    c1, o1 = close_(p)
+    staged = git(p, "diff", "--cached", "--name-only").stdout
+    git(p, "reset", "-q")
+    os.remove(hook)
+    git(p, "add", "a.txt")
+    git(p, "commit", "-qm", "a")
+    m_ = git(p, "branch", "--show-current").stdout.strip()
+    git(p, "checkout", "-qb", "g2")
+    open(os.path.join(p, "a.txt"), "w").write("two")
+    git(p, "commit", "-qm", "two", "a.txt")
+    git(p, "checkout", "-q", m_)
+    open(os.path.join(p, "a.txt"), "w").write("three")
+    git(p, "commit", "-qm", "three", "a.txt")
+    git(p, "merge", "g2")
+    before = git(p, "status", "--porcelain").stdout
+    work(s, p, v, "b.txt")
+    c1, o1 = close_(p, "--session", s)
+    staged = git(p, "diff", "--cached", "--name-only").stdout
+    report("cg", "(merge in progress) sealed, index untouched", "UU a.txt" in before and c1 == 0 and "vault" not in staged, before + staged + o1[-300:])
+
+    p, v, s = fresh("cgapos")
+    tool(s, p, "Write", {"file_path": os.path.join(p, "l'ete.txt"), "content": "x"})
+    r_ = tool(s, p, "Bash", {"command": "python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + v + " --title 'l'\\''ete' --field 'Fait=l'\\''ete.txt written'"})
+    c1, o1 = close_(p)
+    report("cg", "(apostrophe) an entry written '\\'' settles its file", c1 == 0, r_ + o1[-300:])
+
+    p, v, s = fresh("cgbroken")
+    work(s, p, v, "a.txt")
+    close_(p)
+    f = os.path.join(v, "log.md")
+    t = open(f).read()
+    open(f, "w").write(t.replace("a.txt written", "z.txt written"))
+    c1, o1 = close_(p)
+    report("cg", "(broken journal) the closing names the command that loses nothing", c1 != 0 and "repair" in o1 and "restore it from git" not in o1, o1[-400:])
+
+    sub = os.path.join(p, "packages", "one")
+    os.makedirs(sub)
+    c1, o1 = sw("init", "--project", sub, "--name", "one")
+    report("cg", "(sub-folder) init never nests a git repository", c1 == 0 and not os.path.exists(os.path.join(sub, ".git")) and
+           not git(p, "config", "core.hooksPath").stdout.strip() and os.access(os.path.join(p, ".git", "hooks", "pre-push"), os.X_OK), o1)
+
+    p, v, s = fresh("cgtmp")
+    d = tempfile.mkdtemp()
+    tool(s, p, "Bash", {"command": "D=" + d + "\ncat > $D/d.py <<'EOF'\nexec(open(__file__).read())\nEOF\npython3 -c 1"})
+    tool(s, p, "Write", {"file_path": os.path.join(d, "b.py"), "content": "x"})
+    x = stop(s, p)
+    report("cg", "(temporary folder) scratch files are not claimed", not blocked(x), x[:300])
+    shutil.rmtree(d, ignore_errors=True)
+
+# ch - 0.5.9: the turn of the user ends while a sub-agent still runs a command (2026-12-24)
+if run("ch"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    p, v = mkproj("chagent")
+    subprocess.run("git add -A; git -c user.name=t -c user.email=t@t commit -qm init", shell=True, cwd=p, env=ENV)
+    ready("ch1", p, v)
+
+    def during(call, command, writes):
+        base = {"session_id": "ch1", "cwd": p, "transcript_path": "", "tool_name": "Bash", "tool_use_id": call, "tool_input": {"command": command}}
+        fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), p)
+        stop("ch1", p)  # the main turn ends here
+        if writes:
+            open(os.path.join(p, writes), "w").write("x")
+        fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response={"stdout": "", "exit": 0}), p)
+        return stop("ch1", p)
+
+    x = during("chA", "D=/tmp/chx\ncat > $D/d.py <<'EOF'\nprint(1)\nEOF\npython3 $D/d.py", "")
+    report("ch", "(sub-agent) a long command that changed nothing is not claimed", not blocked(x), x[:300])
+    x = during("chB", "D=/tmp/chx\npython3 $D/d.py", "made.txt")
+    report("ch", "(sub-agent) a file made by its script is seen, by its name", blocked(x) and "made.txt" in x, x[:300])
+
+    p, v = mkproj("chmeanwhile")
+    subprocess.run("git add -A; git -c user.name=t -c user.email=t@t commit -qm init", shell=True, cwd=p, env=ENV)
+    ready("ch2", p, v)
+    long_ = {"session_id": "ch2", "cwd": p, "transcript_path": "", "tool_name": "Bash", "tool_use_id": "chL", "tool_input": {"command": "sleep 45; sh wait.sh"}}
+    fire("PreToolUse", dict(long_, hook_event_name="PreToolUse"), p)
+    tool("ch2", p, "Write", {"file_path": os.path.join(p, "w.py"), "content": "x"})
+    tool("ch2", p, "Bash", {"command": "echo x > made.py; git add w.py made.py; git -c user.name=t -c user.email=t@t commit -qm 'the work'"})
+    tool("ch2", p, "Bash", {"command": jadd(v, "the work", "Decision=git commit the work: w.py, made.py")})
+    x = stop("ch2", p)
+    open(os.path.join(p, "alone.py"), "w").write("x")
+    fire("PostToolUse", dict(long_, hook_event_name="PostToolUse", tool_response={"stdout": "", "exit": 0}), p)
+    y = stop("ch2", p)
+    head = y.split("Run python3")[0]
+    report("ch", "(commands running together) work already noted is not claimed again, new work is", not blocked(x) and "alone.py" in head
+           and "the work" not in head and "w.py" not in head and "made.py" not in head, x[:300] + y[:500])
+
+# ci - 0.5.9: second round of the Sonnet testers, creation (2026-12-24)
+if run("ci"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t"))
+    forget = lambda: os.path.exists(known) and os.remove(known)
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def text_of(p_):
+        try:
+            return open(os.path.join(p_, "vault", "log.md"), encoding="utf-8").read()
+        except OSError:
+            return ""
+
+    mine = os.path.join(HOME, "sealwiki-personal")
+    a, va = mkproj("cialpha")
+    b, vb = mkproj("cibeta")
+    start("ci1", b)
+    start("ci2", a)
+    prompt("ci2", a, "SECRETALPHA est à garder")
+    os.rename(a, a + "2")
+    start("ci3", b)
+    start("ci4", a + "2")
+    report("ci", "(two memories of the same day) a renamed project keeps its requests, the other one receives nothing",
+           "SECRETALPHA" in text_of(a + "2") and "SECRETALPHA" not in text_of(b))
+    c = os.path.join(HOME, "cigone")
+    os.makedirs(c)
+    sw("init", "--project", c, "--name", "cigone")
+    start("ci5", c)
+    prompt("ci5", c, "PROJETEFFACE garde cette idée")
+    shutil.rmtree(c)
+    ended("ci5", HOME)
+    report("ci", "(deleted project) what was said is kept in the personal memory", "PROJETEFFACE" in text_of(mine))
+
+    forget()
+    docs = os.path.join(HOME, "Documents")
+    os.makedirs(docs)
+    open(os.path.join(docs, "CV.pdf"), "w").write("x")
+    s_ = start("ci6", docs)
+    prompt("ci6", docs, "LETTREMOT écris ma lettre")
+    r = tool("ci6", docs, "Write", {"file_path": os.path.join(docs, "l.txt"), "content": "x"})
+    e_ = stop("ci6", docs)
+    prompt("ci6", docs, "JEUMOT fais un jeu")
+    r2 = tool("ci6", docs, "Write", {"file_path": os.path.join(docs, "jeu", "main.py"), "content": "x"})
+    ended("ci6", docs)
+    report("ci", "(Documents) never a project; the letter is personal, the game has its own memory",
+           r == r2 == "ok" and not blocked(e_) and not os.path.exists(os.path.join(docs, "vault")) and "LETTREMOT" in text_of(mine)
+           and "JEUMOT" in text_of(os.path.join(docs, "jeu")) and "LETTREMOT" not in text_of(os.path.join(docs, "jeu")), r + r2 + e_[:200] + str(os.listdir(docs)))
+    report("ci", "(Documents) the start-up shows the personal memory", "sealwiki-personal" in s_, s_[:500])
+
+    forget()
+    shelf = os.path.join(HOME, "PROJETS")
+    os.makedirs(shelf)
+    start("ci7", shelf)
+    tool("ci7", shelf, "Bash", {"command": "sh -c 'mkdir -p clientB && echo x > clientB/i.html'"})
+    stop("ci7", shelf)
+    report("ci", "(shelf) a project made by a script gets the memory, not the shelf",
+           os.path.exists(os.path.join(shelf, "clientB", "vault")) and not os.path.exists(os.path.join(shelf, "vault")), str(os.listdir(shelf)))
+
+    forget()
+    work_ = os.path.join(HOME, "work")
+    os.makedirs(os.path.join(work_, "src"))
+    os.makedirs(os.path.join(work_, "docs"))
+    start("ci8", work_)
+    r = tool("ci8", work_, "Write", {"file_path": os.path.join(work_, "src", "a.py"), "content": "x"})
+    r2 = tool("ci8", work_, "Write", {"file_path": os.path.join(work_, "docs", "b.md"), "content": "x"})
+    report("ci", "(a real project named work) one memory, at its root", r == r2 == "ok" and text_of(work_) and not os.path.exists(os.path.join(work_, "src", "vault")), r + r2)
+
+    parent = os.path.join(HOME, "ciparent")
+    for n_, word in (("perso", "none"), ("mort", "/nulle/part")):
+        os.makedirs(os.path.join(parent, n_, "sub"))
+        open(os.path.join(parent, n_, ".memoire"), "w").write(word + "\n")
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "vault_new.py"), "--root", parent, "--name", "ciparent"], env=ENV, capture_output=True)
+    d = os.path.join(parent, "perso", "sub")
+    start("ci9", d)
+    prompt("ci9", d, "RIENDUPARENT note")
+    r = tool("ci9", d, "Write", {"file_path": os.path.join(d, "a.txt"), "content": "x"})
+    ended("ci9", d)
+    report("ci", "(none in a sub-folder) nothing goes to the parent, nothing is created", r == "ok" and "RIENDUPARENT" not in text_of(parent) and not os.path.exists(os.path.join(d, "vault")), r)
+    d = os.path.join(parent, "mort", "sub")
+    start("ci10", d)
+    r = tool("ci10", d, "Write", {"file_path": os.path.join(d, "a.txt"), "content": "x"})
+    report("ci", "(dead link in a sub-folder) asked, never given to the parent", r == "deny" and not os.path.exists(os.path.join(d, "vault")), r)
+
+    forget()
+    cloud = os.path.join(HOME, "Library", "Mobile Documents", "com~apple~CloudDocs")
+    os.makedirs(cloud)
+    start("ci11", HOME)
+    prompt("ci11", HOME, "MONSITEICLOUD fais le site")
+    tool("ci11", HOME, "Write", {"file_path": os.path.join(cloud, "monsite", "index.html"), "content": "x"})
+    ended("ci11", HOME)
+    report("ci", "(iCloud Drive) a project made from home gets its memory", "MONSITEICLOUD" in text_of(os.path.join(cloud, "monsite")))
+
+    g_ = os.path.join(BANC, "cibranch")
+    os.makedirs(g_)
+    git(g_, "init", "-q")
+    git(g_, "commit", "--allow-empty", "-qm", "0")
+    git(g_, "branch", "old")
+    sw("init", "--project", g_, "--name", "cibranch")
+    git(g_, "add", "-A")
+    git(g_, "commit", "-qm", "memory")
+    git(g_, "checkout", "-q", "old")
+    q = git(g_, "commit", "--allow-empty", "-qm", "on old")
+    report("ci", "(git hook) a branch without memory still commits", q.returncode == 0, q.stdout + q.stderr)
+
+# cj - 0.5.9: second round of the Sonnet testers, closing and git (2026-12-24)
+if run("cj"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", GIT_EDITOR="true")
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=genv)
+
+    def close_(p_, *more):
+        r_ = subprocess.run([sys.executable, "-I", os.path.join(BIN, "sealwiki.py"), "close", "--seal", "--project", p_] + list(more or ("--commit",)),
+                            capture_output=True, text=True, env=genv, cwd=p_)
+        if r_.returncode == 0 and not more:
+            by_hand(p_)
+        return r_.returncode, r_.stdout + r_.stderr
+
+    def fresh(name):
+        p_, v_ = mkproj(name)
+        open(os.path.join(p_, "base.txt"), "w").write("base\n")
+        git(p_, "add", "-A")
+        git(p_, "commit", "-qm", "init")
+        ready(name + "s", p_, v_)
+        return p_, v_, name + "s", git(p_, "branch", "--show-current").stdout.strip()
+
+    def work(s_, p_, v_, f_):
+        tool(s_, p_, "Write", {"file_path": os.path.join(p_, f_), "content": "x"})
+        tool(s_, p_, "Bash", {"command": jadd(v_, "work on " + f_, "Fait=" + f_ + " written")})
+
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    p, v, s, main_ = fresh("cjdel")
+    git(p, "checkout", "-qb", "exp")
+    os.makedirs(os.path.join(v, "raw"), exist_ok=True)
+    open(os.path.join(v, "raw", "m.txt"), "w").write("42")
+    for f in glob.glob(os.path.join(v, "**", "sources.md"), recursive=True):
+        open(f, "a").write("\nraw/m.txt\n")
+    tool(s, p, "Bash", {"command": jadd(v, "raw", "Fait=m.txt")})
+    work(s, p, v, "one.txt")
+    git(p, "add", "one.txt")
+    git(p, "commit", "-qm", "one")
+    c0, o0 = close_(p)
+    git(p, "checkout", "-q", main_)
+    git(p, "branch", "-D", "exp")
+    tool(s, p, "Bash", {"command": jadd(v, "later", "Fait=later on main")})
+    c1, o1 = close_(p)
+    c2, o2 = sw("repair", "--project", p)
+    t = log_of(v)
+    report("cj", "(deleted branch) reported, and repair brings its entries back", c0 == 0 and c1 != 0 and "repair" in o1 and c2 == 0
+           and "one.txt written" in t and "later on main" in t and os.path.exists(os.path.join(v, "raw", "m.txt")), o0[-200:] + o1[-300:] + o2)
+    for f in glob.glob(os.path.join(v, "**", "sources.md"), recursive=True):
+        open(f, "a").write("\nraw/m.txt\n")
+    c3, o3 = close_(p)
+    report("cj", "(deleted branch) then everything closes", c3 == 0, o3[-400:])
+
+    p, v, s, main_ = fresh("cjhead")
+    git(p, "checkout", "-q", "--detach")
+    work(s, p, v, "a.txt")
+    c0, o0 = close_(p, "--session", s)
+    git(p, "checkout", "-q", main_)
+    report("cj", "(detached HEAD) sealed, still on disk back on the branch", c0 == 0 and "a.txt written" in log_of(v), o0)
+
+    p, v, s, main_ = fresh("cjtitle")
+    bad = []
+    for k, title in enumerate(('"fix \\"Send\\" f%d.txt"', "'l'\"'\"'ajout de f%d.txt'", "$'ajout f%d.txt'", "'ajout '\"f%d.txt\"")):
+        f_ = "f%d.txt" % k
+        tool(s, p, "Write", {"file_path": os.path.join(p, f_), "content": "x"})
+        arg = "--title " + title % k
+        tool(s, p, "Bash", {"command": "python3 " + os.path.join(BIN, "journal_add.py") + " --vault " + v + " " + arg + " --field Fait=ok"})
+        if blocked(stop(s, p)):
+            bad.append(title)
+    report("cj", "(quotes in a title) every way to write it in the shell settles", not bad, str(bad) + log_of(v)[-600:])
+
+    p, v, s, main_ = fresh("cjrebase")
+    git(p, "checkout", "-qb", "g")
+    open(os.path.join(p, "base.txt"), "w").write("g\n")
+    git(p, "commit", "-qam", "g")
+    git(p, "checkout", "-q", main_)
+    open(os.path.join(p, "base.txt"), "w").write("m\n")
+    git(p, "commit", "-qam", "m")
+    git(p, "checkout", "-q", "g")
+    git(p, "rebase", main_)
+    c0, o0 = close_(p)
+    open(os.path.join(p, "base.txt"), "w").write("both\n")
+    git(p, "add", "-A")
+    git(p, "rebase", "--continue")
+    work(s, p, v, "a.txt")
+    c1, o1 = close_(p)
+    report("cj", "(rebase) the close works after it", c1 == 0, o0 + o1 + git(p, "status").stdout)
+
+    p, v, s, main_ = fresh("cjstash")
+    tool(s, p, "Write", {"file_path": os.path.join(p, "base.txt"), "content": "changed"})
+    tool(s, p, "Bash", {"command": jadd(v, "work", "Fait=base.txt changed")})
+    stop(s, p)
+    tool(s, p, "Bash", {"command": "git stash"})
+    x = stop(s, p)
+    tool(s, p, "Bash", {"command": "git stash pop"})
+    y = stop(s, p)
+    report("cj", "(stash) set aside and taken back, nothing to note", not blocked(x) and not blocked(y) and open(os.path.join(p, "base.txt")).read() == "changed", x[:300] + y[:300])
+    close_(p, "--session", s)
+    git(p, "stash", "-u")
+    c1, o1 = sw("check", "--project", p)
+    c2, o2 = sw("repair", "--project", p)
+    report("cj", "(stash) a sealed entry left in a stash is reported and brought back", c1 != 0 and c2 == 0 and "base.txt changed" in log_of(v), o1 + o2)
+
+# ck - 0.5.9: second round of the Sonnet testers, long memory (2026-12-24)
+if run("ck"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    mine = os.path.join(HOME, "sealwiki-personal")
+    text_of = lambda p_: open(os.path.join(p_, "vault", "log.md"), encoding="utf-8").read() if os.path.exists(os.path.join(p_, "vault", "log.md")) else ""
+
+    def ended(sid_, p_):
+        fire("SessionEnd", {"session_id": sid_, "cwd": p_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p_)
+
+    def died(sid_):
+        for f in glob.glob(os.path.join(ENV["SEALWIKI_HOME"], "sessions", "*", sid_ + ".jsonl")):
+            os.utime(f, (time.time() - 7200, time.time() - 7200))
+        stamp = os.path.join(ENV["SEALWIKI_HOME"], "rattrapage-sessions")
+        open(stamp, "a").close()
+        os.utime(stamp, (time.time() - 9000, time.time() - 9000))
+
+    def together(sid_, p_):
+        data = json.dumps({"session_id": sid_, "cwd": p_, "hook_event_name": "SessionStart", "source": "startup", "transcript_path": ""})
+        cmds = [h["command"] for g in json.load(open(os.path.join(os.path.dirname(os.path.dirname(BIN)), "hooks", "hooks.json")))["hooks"]["SessionStart"] for h in g["hooks"]]
+        ps = [subprocess.Popen(c.replace("${CLAUDE_PLUGIN_ROOT}", os.path.dirname(os.path.dirname(BIN))), shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=ENV, cwd=p_) for c in cmds]
+        for q in ps:
+            q.stdin.write(data)
+            q.stdin.close()
+        out = "".join(q.stdout.read() for q in ps)
+        for q in ps:
+            q.wait()
+        return out
+
+    a, va = mkproj("ckalpha")
+    b, vb = mkproj("ckbeta")
+    start("ck1", HOME)
+    prompt("ck1", HOME, "SANTEMOT note mon rendez-vous")
+    tool("ck1", HOME, "Write", {"file_path": os.path.join(HOME, "notes.md"), "content": "voir " + b + "/index.html"})
+    prompt("ck1", HOME, "READMEMOT écris le readme")
+    tool("ck1", HOME, "Write", {"file_path": os.path.join(a, "README.md"), "content": "voir " + b + "/index.html"})
+    ended("ck1", HOME)
+    report("ck", "(text written) only the file written says whose request it is", "SANTEMOT" in text_of(mine) and "SANTEMOT" not in text_of(b)
+           and "READMEMOT" in text_of(a) and "READMEMOT" not in text_of(b) + text_of(mine))
+
+    good = True
+    for k in range(4):
+        sid_ = "ckdead%d" % k
+        start(sid_, a)
+        prompt(sid_, a, "MORTE%d reprends le virement" % k)
+        died(sid_)
+        out = together("cknew%d" % k, a)
+        good = good and text_of(a).count("MORTE%d" % k) == 1 and ("MORTE%d" % k) in out
+    report("ck", "(crash, hooks run together) each request once, and shown at that very start", good, str([text_of(a).count("MORTE%d" % k) for k in range(4)]))
+
+    start("ckro", HOME)
+    prompt("ckro", HOME, "COFFREFERME pense au passeport")
+    died("ckro")
+    lv = os.path.join(mine, "vault")
+    os.chmod(lv, 0o500)
+    os.chmod(os.path.join(lv, "log.md"), 0o400)
+    start("ckro2", a)
+    os.chmod(lv, 0o700)
+    os.chmod(os.path.join(lv, "log.md"), 0o600)
+    start("ckro3", a)
+    report("ck", "(memory read-only for a while) the request is taken again at the next start", text_of(mine).count("COFFREFERME") == 1)
+
+    ready("ckt", b, vb)
+    bad = []
+    for text in ("What did we decide yesterday", "Dis-moi si on garde l'ancien menu", "Explique pourquoi on garde ce fichier", "Tell me why we choose this",
+                 "Rappelle-moi comment on valide un devis", "Quand on part sur un sujet, préviens-moi", "Résume ce qu'on retient"):
+        prompt("ckt", b, text)
+        if blocked(stop("ckt", b)):
+            bad.append(text)
+    report("ck", "(ordinary talk) a question without its mark never blocks", not bad, str(bad))
+    missed = []
+    for k, text in enumerate(("I've decided to use Alpha", "We'll go with Bravo", "We're going with Charlie", "On opte pour Delta", "Je pars sur Foxtrot",
+                              "Finalement ce sera Golfeur", "C'est acté pour Hotel", "On garde Indigo\nTu peux le configurer ?")):
+        ready("ckd%d" % k, b, vb)
+        prompt("ckd%d" % k, b, text)
+        if not blocked(stop("ckd%d" % k, b)):
+            missed.append(text)
+    report("ck", "(real decisions) more ways to say it are read", not missed, str(missed))
+
+# cl - 0.5.9: a note really written counts, however the shell call is spelled (seen in real Sonnet sessions, 2026-12-24)
+if run("cl"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    p, v = mkproj("cl note")
+    j = os.path.join(BIN, "journal_add.py")
+    forms = {
+        "quoted variable": 'V="$PWD/vault"; J=' + j + '\necho 2 > f0.csv; python3 "$J" --vault "$V" --title "f0" --field Decision="f0.csv: 530, on prend Kermadec"',
+        "after a heredoc": "python3 - <<'EOF'\nopen('f1.csv','w').write(\"n\\'est\")\nEOF\nJ=" + j + '\npython3 $J --vault "$PWD/vault" --title "f1" --field "Decision=f1.csv: 530, on prend Kermadec" &&\npython3 $J --vault "$PWD/vault" --title "other" --field "Decision=x"',
+        "command in a variable": 'echo x > f2.csv; J="python3 ' + j + ' --vault vault"\n$J --title f2 --field "Decision=f2.csv, on prend Kermadec"',
+        "shell function": "note(){ python3 " + j + ' --vault vault --title "$1" --field "Decision=$2"; }\necho x > f3.csv; note "f3" "f3.csv, on prend Kermadec"',
+        "loop": 'for f in f4.csv g4.csv; do echo x > $f; python3 ' + j + ' --vault vault --title "$f" --field "Decision=$f, on prend Kermadec"; done',
+        "script": "printf '%s\\n' 'echo x > f5.csv' 'python3 " + j + " --vault vault --title f5 --field \"Decision=f5.csv, on prend Kermadec\"' > /tmp/cl5.sh; sh /tmp/cl5.sh; rm /tmp/cl5.sh",
+    }
+    for k, (name, command) in enumerate(forms.items()):
+        open(os.path.join(p, "f0.csv"), "w").write("1")
+        ready("cl%d" % k, p, v)
+        prompt("cl%d" % k, p, "On prend Kermadec.")
+        r = tool("cl%d" % k, p, "Bash", {"command": command})
+        x = stop("cl%d" % k, p)
+        report("cl", "(" + name + ") the note settles its file and the decision", r == "ok" and not blocked(x), r + x[:400])
+    ready("cl8", p, v)
+    prompt("cl8", p, "passe le camion a 530")
+    tool("cl8", p, "Bash", {"command": "echo 530 > budget.csv && " + jadd("vault", "camion", "Decision=camion 530 euros")})
+    x = stop("cl8", p)
+    t = open(os.path.join(v, "log.md")).read()
+    report("cl", "(written and noted in one command) the turn ends and the file is in the memory", not blocked(x) and "budget.csv" in t, x[:300])
+    prompt("cl8", p, "et les cartons")
+    tool("cl8", p, "Bash", {"command": jadd("vault", "cartons", "Decision=cartons 65") + "; true"})
+    tool("cl8", p, "Bash", {"command": "echo 65 > cartons.csv"})
+    x = stop("cl8", p)
+    report("cl", "(written after the note) still claimed", blocked(x) and "cartons.csv" in x, x[:300])
+    ready("cl9", p, v)
+    tool("cl9", p, "Write", {"file_path": os.path.join(p, "unsaid.csv"), "content": "x"})
+    tool("cl9", p, "Bash", {"command": forms["shell function"]})
+    x = stop("cl9", p)
+    report("cl", "(shell function) a file the note does not name is still claimed", blocked(x) and "unsaid.csv" in x, x[:300])
+    ready("cl10", p, v)
+    tool("cl10", p, "Write", {"file_path": os.path.join(p, "fake.csv"), "content": "x"})
+    tool("cl10", p, "Bash", {"command": "echo 'APPENDED entry 1 to log.md' # journal_add fake.csv"})
+    x = stop("cl10", p)
+    report("cl", "(answer without a note) nothing is settled", blocked(x) and "fake.csv" in x, x[:300])
+
+# cm - 0.5.9: third round of the Sonnet testers, creation (2026-12-24)
+if run("cm"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    forget = lambda: os.path.exists(known) and os.remove(known)
+    has = lambda d: os.path.isfile(os.path.join(d, "vault", "log.md"))
+    text_of = lambda d: open(os.path.join(d, "vault", "log.md"), encoding="utf-8").read() if has(d) else ""
+    forget()
+    docs = os.path.join(HOME, "Documents")
+    hub = os.path.join(docs, "GitHub")
+    for name in ("depot", "sans-git"):
+        os.makedirs(os.path.join(hub, name), exist_ok=True)
+    subprocess.run(["git", "init", "-q", os.path.join(hub, "depot")], env=ENV)
+    start("cm1", docs)
+    prompt("cm1", docs, "DEPOTMOT fais le script")
+    r = tool("cm1", docs, "Write", {"file_path": os.path.join(hub, "depot", "src", "a.py"), "content": "x"})
+    report("cm", "(Documents/GitHub/repo) the repository gets the memory", r == "ok" and has(os.path.join(hub, "depot")) and not has(hub), r)
+    forget()
+    start("cm2", docs)
+    r = tool("cm2", docs, "Write", {"file_path": os.path.join(hub, "sans-git", "a.py"), "content": "x"})
+    report("cm", "(Documents/GitHub/folder) without git too", r == "ok" and has(os.path.join(hub, "sans-git")) and not has(hub), r)
+    forget()
+    start("cm3", docs)
+    tool("cm3", docs, "Bash", {"command": "sh -c 'mkdir -p GitHub/parscript && echo x > GitHub/parscript/i.html'"})
+    stop("cm3", docs)
+    report("cm", "(Documents/GitHub/folder) made by a script", has(os.path.join(hub, "parscript")) and not has(hub), str(os.listdir(hub)))
+
+    shelf = os.path.join(HOME, "Projets")
+    for k, name in enumerate(("app", "test")):
+        forget()
+        os.makedirs(shelf, exist_ok=True)
+        start("cm4%d" % k, shelf)
+        r = tool("cm4%d" % k, shelf, "Write", {"file_path": os.path.join(shelf, name, "main.py"), "content": "x"})
+        report("cm", "(~/Projets/" + name + ") a project like another", r == "ok" and has(os.path.join(shelf, name)) and not has(shelf), r)
+
+    for k, place in enumerate((shelf, HOME)):
+        forget()
+        sid, p = "cm5%d" % k, os.path.join(place, "meteo%d" % k)
+        start(sid, place)
+        prompt(sid, place, "fais une page météo")
+        r = tool(sid, place, "Write", {"file_path": os.path.join(p, "main.py"), "content": "x"})
+        x0 = stop(sid, place)
+        report("cm", "(from %s) the message names the real memory" % os.path.basename(place), blocked(x0) and os.path.join(p, "vault") in x0 and "<project vault>" not in x0, r + x0[:400])
+        tool(sid, place, "Bash", {"command": jadd(os.path.join(p, "vault"), "ajout", "Decision=premiere page")})
+        x = stop(sid, place)
+        report("cm", "(from %s) a note after the file ends the turn, in that memory" % os.path.basename(place), not blocked(x) and "main.py" in text_of(p), x[:400])
+
+    a, va = mkproj("cmavant")
+    w = os.path.join(BANC, "cmattache")
+    os.makedirs(w)
+    open(os.path.join(w, ".memoire"), "w").write(va + "\n")
+    start("cm6", w)
+    start("cm7", a)
+    prompt("cm7", a, "RENOMMEMOT garde ceci")
+    os.rename(a, a + "2")
+    start("cm8", a + "2")
+    r = tool("cm9", w, "Write", {"file_path": os.path.join(w, "z.txt"), "content": "x"})
+    report("cm", "(renamed, with a folder attached) what was said follows", "RENOMMEMOT" in text_of(a + "2"))
+    report("cm", "(renamed, with a folder attached) the attached folder finds it", "introuvable" not in start("cm11", w) and tool("cm11", w, "Read", {"file_path": os.path.join(a + "2", "vault", "overview.md")}) == "ok"
+           and tool("cm11", w, "Write", {"file_path": os.path.join(w, "y.txt"), "content": "x"}) == "ok")
+
+    parent, vp = mkproj("cmparent")
+    d = os.path.join(parent, "mort")
+    os.makedirs(d)
+    open(os.path.join(d, ".memoire"), "w").write("../../disparu/vault\n")
+    start("cm12", d)
+    prompt("cm12", d, "RELATIFMOT note")
+    r = tool("cm12", d, "Write", {"file_path": os.path.join(d, "a.txt"), "content": "x"})
+    fire("SessionEnd", {"session_id": "cm12", "cwd": d, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d)
+    report("cm", "(dead relative link) asked, never given to the parent", r == "deny" and "RELATIFMOT" not in text_of(parent), r)
+
+# cn - 0.5.9: third round of the Sonnet testers, closing and end of turn (2026-12-24)
+if run("cn"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", GIT_EDITOR="true")
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=genv)
+    close_ = lambda p_: sw("close", "--seal", "--project", p_)
+
+    def fresh(name):
+        p_, v_ = mkproj(name)
+        open(os.path.join(p_, "base.txt"), "w").write("base\n")
+        git(p_, "add", "-A")
+        git(p_, "commit", "-qm", "init")
+        ready(name + "s", p_, v_)
+        return p_, v_, name + "s", git(p_, "branch", "--show-current").stdout.strip()
+
+    p, v, s, main_ = fresh("cnbulk")
+    make = "sh -c 'mkdir -p %s/x; i=0; while [ $i -lt %d ]; do echo a > %s/x/f$i.js; i=$((i+1)); done'"
+    tool(s, p, "Bash", {"command": make % ("node_modules", 60, "node_modules")})
+    x = stop(s, p)
+    report("cn", "(60 files in one folder) claimed as one folder, by its name", blocked(x) and "node_modules/ (60" in x and "f33.js" not in x, x[:400])
+    tool(s, p, "Write", {"file_path": os.path.join(p, "own.js"), "content": "x"})
+    tool(s, p, "Bash", {"command": jadd(v, "deps", "Decision=node_modules installed")})
+    x = stop(s, p)
+    report("cn", "(60 files in one folder) naming it settles them, and nothing else", blocked(x) and "own.js" in x and "node_modules" not in x.split("Run python3")[0], x[:400])
+    tool(s, p, "Bash", {"command": jadd(v, "own", "Decision=own.js")})
+    c, o = close_(p)
+    report("cn", "(60 files in one folder) the project closes", c == 0, o[-400:])
+    p, v, s, main_ = fresh("cnfew")
+    tool(s, p, "Bash", {"command": make % ("src", 5, "src")})
+    tool(s, p, "Bash", {"command": jadd(v, "src", "Decision=src changed")})
+    x = stop(s, p)
+    report("cn", "(5 files) each one is still claimed", blocked(x) and "f3.js" in x, x[:300])
+    p, v, s, main_ = fresh("cnapp")
+    tool(s, p, "Bash", {"command": make % ("app", 25, "app")})
+    tool(s, p, "Bash", {"command": jadd(v, "fix", "Decision=app.js fixed")})
+    x = stop(s, p)
+    report("cn", "(25 files in app/) app.js does not name app", blocked(x) and "app/x/ (25" in x, x[:300])
+    ready("cnapp2", p, v)
+    prompt("cnapp2", p, "fais les pages")
+    for name in ["login.py"] + ["m%d.py" % k for k in range(20)]:
+        tool("cnapp2", p, "Write", {"file_path": os.path.join(p, "srv", name), "content": "x"})
+    tool("cnapp2", p, "Bash", {"command": jadd(v, "m0", "Fait=srv/m0.py written, the srv/ folder read")})
+    x = stop("cnapp2", p)
+    t = open(os.path.join(v, "log.md")).read()
+    report("cn", "(21 files written by hand) naming one never hides the others", "login.py" in x + t and "m13.py" in x + t, x[:300] + t[-300:])
+    ready("cnapp3", p, v)
+    prompt("cnapp3", p, "construis")
+    tool("cnapp3", p, "Bash", {"command": (make % ("a/build", 30, "a/build")) + "; echo k > a/keep.txt"})
+    tool("cnapp3", p, "Bash", {"command": jadd(v, "other", "Fait=the build was tested, a/build/x/f1.js read")})
+    x = stop("cnapp3", p)
+    t = open(os.path.join(v, "log.md")).read()
+    report("cn", "(30 made files and one by hand) the folder and the file both appear", "keep.txt" in x + t and "a/build/x/ (" in x + t, x[:300] + t[-300:])
+    open(os.path.join(p, "gen.py"), "w").write("open('made.txt','w').write('x')")
+    git(p, "add", "-A")
+    git(p, "commit", "-qm", "all")
+    git(p, "branch", "old", "HEAD~1")
+    ready("cnapp4", p, v)
+    tool("cnapp4", p, "Bash", {"command": "git -c user.name=t -c user.email=t@t rebase -x 'python3 gen.py' old"})
+    tool("cnapp4", p, "Bash", {"command": jadd(v, "rebase", "Fait=git rebase on old")})
+    x = stop("cnapp4", p)
+    t = open(os.path.join(v, "log.md")).read()
+    report("cn", "(rebase -x) a file its command makes is seen", os.path.exists(os.path.join(p, "made.txt")) and "made.txt" in x + t, x[:300] + t[-300:])
+
+    p, v, s, main_ = fresh("cnstash")
+    open(os.path.join(p, "base.txt"), "w").write("2\n")
+    tool(s, p, "Bash", {"command": "git -c user.name=t -c user.email=t@t stash 2>/dev/null"})
+    x = stop(s, p)
+    tool(s, p, "Bash", {"command": "git stash show -p > lost.py"})
+    y = stop(s, p)
+    report("cn", "(stash) a file written from a stash is claimed, the stash is not", not blocked(x) and blocked(y) and "lost.py" in y, x[:200] + y[:200])
+
+    p, v, s, main_ = fresh("cnraw")
+    os.makedirs(os.path.join(v, "raw"), exist_ok=True)
+    raw = os.path.join(v, "raw", "m.txt")
+    open(raw, "w").write("42")
+    for f in glob.glob(os.path.join(v, "**", "sources.md"), recursive=True):
+        open(f, "a").write("\nraw/m.txt\n")
+    tool(s, p, "Bash", {"command": jadd(v, "raw", "Fait=m.txt")})
+    c0, o0 = close_(p)
+    git(p, "add", "-A")
+    git(p, "commit", "-qm", "memory")
+    open(raw, "w").write("43")
+    c1, o1 = sw("repair", "--project", p)
+    kept = glob.glob(os.path.join(p, ".sealwiki", "raw-*-m.txt"))
+    report("cn", "(raw file changed) repair brings the sealed one back and keeps the other", c0 == 0 and c1 == 0 and open(raw).read() == "42"
+           and len(kept) == 1 and open(kept[0]).read() == "43", o0[-200:] + o1)
+    c2, o2 = close_(p)
+    report("cn", "(raw file changed) then the project closes", c2 == 0, o2[-300:])
+
+    p, v, s, main_ = fresh("cnmerge")
+    git(p, "checkout", "-qb", "feat")
+    open(os.path.join(p, "base.txt"), "w").write("feat\n")
+    open(os.path.join(p, "s.py"), "w").write("x")
+    git(p, "add", "-A")
+    git(p, "commit", "-qm", "feat")
+    git(p, "checkout", "-q", main_)
+    open(os.path.join(p, "base.txt"), "w").write("main\n")
+    git(p, "commit", "-qam", "main")
+    tool(s, p, "Bash", {"command": "git merge feat 2>&1 | tail -3"})
+    tool(s, p, "Bash", {"command": jadd(v, "git merge feat", "Decision=git merge feat, conflict in base.txt")})
+    x = stop(s, p)
+    report("cn", "(merge with a conflict) the files it brings are not claimed", os.path.exists(os.path.join(p, "s.py")) and not blocked(x), x[:400])
+    tool(s, p, "Bash", {"command": "git merge --abort; python3 -c \"open('gen.py','w').write('x')\""})
+    x = stop(s, p)
+    report("cn", "(merge) a file made by another command is still claimed", blocked(x) and "gen.py" in x, x[:300])
+
+    p, v, s, main_ = fresh("cntitle")
+    git(p, "checkout", "-qb", "side")
+    tool(s, p, "Write", {"file_path": os.path.join(p, "b.py"), "content": "x"})
+    tool(s, p, "Bash", {"command": jadd(v, "fix", "Fait=b.py")})
+    git(p, "add", "-A")
+    git(p, "commit", "-qm", "side")
+    git(p, "checkout", "-q", main_)
+    subprocess.run(jadd(v, "fix login", "Fait=other"), shell=True, cwd=p, env=ENV, capture_output=True)
+    x = stop(s, p)
+    report("cn", "(other branch) a note is found by its whole title", not blocked(x), x[:300])
+    j = "python3 " + os.path.join(BIN, "journal_add.py")
+    tool(s, p, "Write", {"file_path": os.path.join(p, "c.py"), "content": "x"})
+    tool(s, p, "Bash", {"command": j + " --vault \\\n  " + v + " \\\n  --title \\\n  'c done' \\\n  --field \\\n  'Fait=c.py'"})
+    x = stop(s, p)
+    report("cn", "(line cut after --title) the note counts", not blocked(x), x[:300])
+    tool(s, p, "Write", {"file_path": os.path.join(p, "d.py"), "content": "x"})
+    tool(s, p, "Bash", {"command": j + " --vault " + v + " --title \"$(echo d.py)\" --field \"Fait=$(echo d.py done)\""})
+    x = stop(s, p)
+    report("cn", "(title made by a command) the note counts", not blocked(x), x[:300])
+
+# co - 0.5.9: fourth round of the Sonnet testers, creation (2026-12-24)
+if run("co"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    forget = lambda: os.path.exists(known) and os.remove(known)
+    has = lambda d: os.path.isfile(os.path.join(d, "vault", "log.md"))
+    text_of = lambda d: open(os.path.join(d, "vault", "log.md"), encoding="utf-8").read() if has(d) else ""
+    for k, shelf in enumerate((os.path.join(HOME, "code"), os.path.join(HOME, "Documents", "GitHub"))):
+        forget()
+        for name in ("app", "blog"):
+            os.makedirs(os.path.join(shelf, name))
+            subprocess.run(["git", "init", "-q", os.path.join(shelf, name)], env=ENV)
+        start("co1%d" % k, shelf)
+        r = tool("co1%d" % k, shelf, "Write", {"file_path": os.path.join(shelf, "blog", "p.md"), "content": "x"})
+        forget()
+        r2 = tool("co1%d" % k, shelf, "Write", {"file_path": os.path.join(shelf, "app", "a.py"), "content": "x"})
+        report("co", "(%s holds repositories app and blog) each one has its memory, the shelf none" % os.path.basename(shelf),
+               r == r2 == "ok" and has(os.path.join(shelf, "blog")) and has(os.path.join(shelf, "app")) and not has(shelf), r + r2)
+
+    source = os.path.join(BANC, "cosource")
+    os.makedirs(source)
+    subprocess.run("git init -q; echo a > a; git add a; git -c user.name=t -c user.email=t@t commit -qm a", shell=True, cwd=source, env=ENV)
+    projects = os.path.join(HOME, "Projects")
+    os.makedirs(projects, exist_ok=True)
+    for k, place in enumerate((projects, HOME, os.path.join(HOME, "Documents"))):
+        for j, (name, command) in enumerate((("sitem%d", "mkdir %s && echo hi > %s/a.py"), ("sitec%d", "git clone -q " + source + " %s && echo z > %s/z.txt"))):
+            name = name % k
+            sid, d = "co2%d%d" % (k, j), os.path.join(place, name)
+            forget()
+            start(sid, place)
+            prompt(sid, place, "NOUVEAU%d%d fais le site" % (k, j))
+            tool(sid, place, "Bash", {"command": command % (name, name)})
+            made = os.path.exists(os.path.join(d, "a.py" if j == 0 else "z.txt"))
+            report("co", "(%s, %s) the command works and the memory follows" % (os.path.basename(place), command.split()[0]), made and has(d) and not has(place), str(made) + str(has(d)))
+    a, va = mkproj("coalpha")
+    b, vb = mkproj("cobeta")
+    start("co30", a)
+    start("co31", projects)
+    base = {"session_id": "co31", "cwd": projects, "transcript_path": "", "tool_name": "Bash", "tool_use_id": "co31a", "tool_input": {"command": "mkdir known && echo hi > known/a.py"}}
+    x = fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), projects)
+    subprocess.run(base["tool_input"]["command"], shell=True, cwd=projects, env=ENV)
+    y = fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response={"stdout": "", "exit": 0}), projects)
+    r = tool("co31", projects, "Write", {"file_path": os.path.join(projects, "known", "b.py"), "content": "x"})
+    report("co", "(projects already known) the command passes, the memory comes right after, the next write passes",
+           '"deny"' not in x and "coalpha" in y and "known" in y and r == "ok" and has(os.path.join(projects, "known")), x[:200] + y[:400] + r)
+
+    ready("co4", a, va)
+    prompt("co4", a, "ajoute la page")
+    tool("co4", a, "Write", {"file_path": os.path.join(b, "y.py"), "content": "x"})
+    x = stop("co4", a)
+    report("co", "(file of another project) the message names the memory of that project", blocked(x) and "--vault " + vb in x and "--vault " + va not in x, x[:500])
+    tool("co4", a, "Write", {"file_path": os.path.join(a, "own.py"), "content": "x"})
+    x = stop("co4", a)
+    report("co", "(files of two projects) each one goes to its own memory", blocked(x) and "--vault " + va in x and "y.py belongs to another project: note it with --vault " + vb in x, x[:900])
+    tool("co4", a, "Bash", {"command": jadd(vb, "page", "Decision=y.py")})
+    tool("co4", a, "Bash", {"command": jadd(va, "own", "Decision=own.py")})
+    x = stop("co4", a)
+    report("co", "(files of two projects) then the turn ends", not blocked(x), x[:400])
+
+    d = os.path.join(BANC, "conone")
+    os.makedirs(d)
+    open(os.path.join(d, ".memoire"), "w").write("none\n")
+    start("co5", d)
+    prompt("co5", d, "We decided to use SQLite.")
+    x = stop("co5", d)
+    report("co", "(none in .memoire) a decision is not asked for", not blocked(x), x[:300])
+    start("co6", HOME)
+    prompt("co6", HOME, "On a décidé de prendre SQLite.")
+    x = stop("co6", HOME)
+    report("co", "(at home) a decision goes to the personal memory", blocked(x) and os.path.join(HOME, "sealwiki-personal", "vault") in x and "<project vault>" not in x, x[:500])
+    ready("co7", a, va)
+    prompt("co7", a, "Decidimos usar SQLite para el proyecto.")
+    x = stop("co7", a)
+    report("co", "(Spanish) a decision is heard", blocked(x) and "SQLite" in x, x[:300])
+
+# cp - 0.5.9: fifth round of the Sonnet testers, creation (2026-12-24)
+if run("cp"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    known = os.path.join(ENV["SEALWIKI_HOME"], "projets.json")
+    forget = lambda: os.path.exists(known) and os.remove(known)
+    has = lambda d: os.path.isfile(os.path.join(d, "vault", "log.md"))
+    text_of = lambda d: open(os.path.join(d, "vault", "log.md"), encoding="utf-8").read() if has(d) else ""
+    code = os.path.join(HOME, "code")
+    os.makedirs(code)
+    for name in ("app/main.py", "blog/i.html"):
+        forget()
+        start("cp1", code)
+        tool("cp1", code, "Write", {"file_path": os.path.join(code, name), "content": "x"})
+    report("cp", "(empty ~/code, project named app, then blog) one memory each", has(os.path.join(code, "app")) and has(os.path.join(code, "blog")) and not has(code), str(os.listdir(code)))
+
+    a, va = mkproj("cpalpha")
+    b, vb = mkproj("cpbeta")
+    subprocess.run("git add -A; git -c user.name=t -c user.email=t@t commit -qm init", shell=True, cwd=b, env=ENV)
+    for k, command in enumerate(("git -C ../cpbeta -c user.name=t -c user.email=t@t commit --allow-empty -qm 'beta work'", "cd ../cpbeta && git -c user.name=t -c user.email=t@t commit --allow-empty -qm 'beta more'")):
+        sid = "cp2%d" % k
+        ready(sid, a, va)
+        prompt(sid, a, "commite beta")
+        tool(sid, a, "Bash", {"command": command})
+        x = stop(sid, a)
+        tool(sid, a, "Bash", {"command": jadd(vb, "commit", "Decision=git commit " + ("beta work", "beta more")[k])})
+        y = stop(sid, a)
+        report("cp", "(commit in a neighbour, %s) asked for there, settled there" % command.split()[0], blocked(x) and "--vault " + vb in x and "--vault " + va not in x and not blocked(y), x[:500] + y[:300])
+    ready("cp3", a, va)
+    tool("cp3", a, "Bash", {"command": "git -c user.name=t -c user.email=t@t commit --allow-empty -qm 'alpha work'"})
+    tool("cp3", a, "Bash", {"command": jadd(vb, "commit", "Decision=git commit alpha work")})
+    x = stop("cp3", a)
+    report("cp", "(own commit noted in a neighbour) still claimed, here", blocked(x) and "--vault " + va in x, x[:300])
+
+    forget()
+    projects = os.path.join(HOME, "Projects")
+    os.makedirs(projects, exist_ok=True)
+    mine = os.path.join(HOME, "sealwiki-personal", "vault")
+    start("cp4", HOME)
+    prompt("cp4", HOME, "On garde le medecin du lundi.")
+    tool("cp4", HOME, "Write", {"file_path": os.path.join(projects, "site", "i.html"), "content": "x"})
+    x = stop("cp4", HOME)
+    report("cp", "(at home, a personal decision and a project file) each one to its memory", blocked(x) and "--vault " + os.path.join(projects, "site", "vault") in x
+           and "goes to the personal memory: note it with --vault " + mine in x, x[:900])
+    tool("cp4", HOME, "Bash", {"command": jadd(mine, "medecin", "Decision=medecin du lundi")})
+    tool("cp4", HOME, "Bash", {"command": jadd(os.path.join(projects, "site", "vault"), "page", "Decision=i.html")})
+    x = stop("cp4", HOME)
+    report("cp", "(at home) then the turn ends", not blocked(x), x[:300])
+
+    forget()
+    start("cp5", HOME)
+    tool("cp5", HOME, "Bash", {"command": "mkdir front back && echo a > front/a.js && echo b > back/b.py"})
+    report("cp", "(two folders in one command) two memories", has(os.path.join(HOME, "front")) and has(os.path.join(HOME, "back")))
+    forget()
+    base = lambda name: {"session_id": "cp6", "cwd": projects, "transcript_path": "", "tool_name": "Bash", "tool_use_id": "cp6" + name, "tool_input": {"command": "mkdir %s && echo a > %s/a.js" % (name, name)}}
+    start("cp6", projects)
+    for name in ("one", "two"):
+        fire("PreToolUse", dict(base(name), hook_event_name="PreToolUse"), projects)
+    said = ""
+    for name in ("one", "two"):
+        subprocess.run(base(name)["tool_input"]["command"], shell=True, cwd=projects, env=ENV)
+        said += fire("PostToolUse", dict(base(name), hook_event_name="PostToolUse", tool_response={"stdout": "", "exit": 0}), projects)
+    report("cp", "(two sub-agents at once) a memory for the first, the question for the second", has(os.path.join(projects, "one")) and (has(os.path.join(projects, "two")) or "two" in said), said[:500])
+
+    sys.path.insert(0, BIN)
+    import r1_rules
+    no = ["Todavía no hemos decidido nada.", "No sé cuándo lo decidimos.", "Explícame por qué decidimos usar React.", "Tell me what did we decide.", "Dis-moi si on garde l'ancien menu.",
+          "Explain why we decided to use React.", "Attends avant qu'on garde ce menu.", "Tell me when exactly we decided to use React."]
+    yes = ["Before lunch we decided to use Redis.", "I did the tests and we decided to use Vite.", "Decidimos usar SQLite.", "Ya hemos decidido usar SQLite.", "Avant midi, on a décidé de prendre Redis.", "Finalement on garde SQLite."]
+    bad = [t for t in no if r1_rules.said_decision(t)] + [t for t in yes if not r1_rules.said_decision(t)]
+    report("cp", "(decisions) questions and denials are silent, plain decisions are heard", not bad, str(bad))
+
+# cq - 0.5.9: fifth round of the Sonnet testers, closing, two projects in one session (2026-12-24)
+if run("cq"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    git = lambda p_, *g: subprocess.run(["git", "-C", p_] + list(g), capture_output=True, text=True, env=genv)
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    a, va = mkproj("cqalpha")
+    b, vb = mkproj("cqbeta")
+    for p in (a, b):
+        open(os.path.join(p, "gen.sh"), "w").write("echo x > made.txt\n")
+        git(p, "add", "-A")
+        git(p, "commit", "-qm", "init")
+    start("cq0", b)
+    files = lambda d: "mkdir -p %s; for i in $(seq 25); do echo x > %s/f$i.js; done; " % (d, d)
+    ready("cq1", a, va)
+    tool("cq1", a, "Bash", {"command": "sh -c '" + files("web/dist") + files("api/dist") + "'"})
+    tool("cq1", a, "Bash", {"command": jadd(va, "web", "Fait=built web/dist/")})
+    x = stop("cq1", a)
+    report("cq", "(web/dist and api/dist) naming one leaves the other", blocked(x) and "api/dist/ (25" in x and "web/dist" not in x, x[:400])
+    tool("cq1", a, "Bash", {"command": jadd(va, "api", "Fait=built api/dist/")})
+    x = stop("cq1", a)
+    report("cq", "(web/dist and api/dist) naming both ends the turn", not blocked(x), x[:300])
+
+    for k, (command, name) in enumerate((("cd ../cqbeta && sh gen.sh", "made.txt"), ("cd ../cqbeta && for i in 1 2; do echo x > g$i.txt; done", "g2.txt"),
+                                         ("python3 -c \"import os; open(os.path.join('..', 'cqbeta', 'calc' + '.txt'), 'w').write('x')\"", "calc.txt"))):
+        sid = "cq2%d" % k
+        ready(sid, a, va)
+        tool(sid, a, "Bash", {"command": command})
+        x = stop(sid, a)
+        tool(sid, a, "Bash", {"command": jadd(vb, "gen %d" % k, "Fait=made.txt g1.txt g2.txt calc.txt")})
+        y = stop(sid, a)
+        report("cq", "(script in another project, %d) claimed for that project, settled there" % k, blocked(x) and name in x and "cqbeta/vault" in x and "cqalpha/vault" not in x and not blocked(y), x[:500] + y[:300])
+    ready("cq2r", a, va)
+    tool("cq2r", a, "Bash", {"command": "cat ../cqbeta/gen.sh"})
+    x = stop("cq2r", a)
+    report("cq", "(another project only read) nothing is claimed", not blocked(x), x[:300])
+
+    ready("cq3", a, va)
+    for p in (a, b):
+        tool("cq3", a, "Write", {"file_path": os.path.join(p, "config.json"), "content": "x"})
+    tool("cq3", a, "Bash", {"command": jadd(va, "config", "Fait=config.json")})
+    x = stop("cq3", a)
+    report("cq", "(config.json in two projects) noted in one, still claimed for the other", blocked(x) and "config.json" in x and "cqbeta/vault" in x, x[:400])
+    tool("cq3", a, "Bash", {"command": jadd(vb, "config", "Fait=config.json")})
+    x = stop("cq3", a)
+    report("cq", "(config.json in two projects) noted in both, the turn ends", not blocked(x), x[:300])
+
+    ready("cq4", a, va)
+    prompt("cq4", a, "fais les deux")
+    tool("cq4", a, "Write", {"file_path": os.path.join(a, "own1.txt"), "content": "x"})
+    tool("cq4", a, "Bash", {"command": "echo x > ../cqbeta/beta1.txt"})
+    tool("cq4", a, "Bash", {"command": jadd(va, "other", "Fait=something")})
+    x = stop("cq4", a)
+    report("cq", "(automatic note) one per project, never mixed", not blocked(x) and "own1.txt" in log_of(va) and "beta1.txt" not in log_of(va) and "beta1.txt" in log_of(vb) and "own1.txt" not in log_of(vb),
+           x[:300] + log_of(va)[-300:] + log_of(vb)[-300:])
+
+    git(a, "add", "-A")
+    git(a, "commit", "-qm", "all")
+    main_ = git(a, "branch", "--show-current").stdout.strip()
+    git(a, "checkout", "-qb", "side")
+    open(os.path.join(a, "side.py"), "w").write("x")
+    git(a, "add", "side.py")
+    git(a, "commit", "-qm", "side")
+    git(a, "checkout", "-q", main_)
+    hook_ = os.path.join(a, ".git", "hooks", "post-merge")
+    open(hook_, "w").write("#!/bin/sh\necho x > hookfile.txt\n")
+    os.chmod(hook_, 0o755)
+    ready("cq5", a, va)
+    tool("cq5", a, "Bash", {"command": "git -c user.name=t -c user.email=t@t merge --no-ff side -m merged"})
+    tool("cq5", a, "Bash", {"command": jadd(va, "merge", "Fait=git merge side, merged")})
+    x = stop("cq5", a)
+    report("cq", "(merge) the file a hook made is claimed, the merged ones are not", blocked(x) and "hookfile.txt" in x and "side.py" not in x, x[:400])
+    tool("cq5", a, "Bash", {"command": jadd(va, "hook", "Fait=hookfile.txt")})
+
+    ready("cq6", a, va)
+    tool("cq6", a, "Bash", {"command": jadd(va, "wip", "Fait=start")})
+    tool("cq6", a, "Write", {"file_path": os.path.join(a, "late.txt"), "content": "x"})
+    tool("cq6", a, "Bash", {"command": jadd(va, "wip", "Fait=late.txt", when="2020-01-01 00:00")})
+    x = stop("cq6", a)
+    report("cq", "(a note that was refused) settles nothing", blocked(x) and "late.txt" in x, x[:300])
+
+# cr - 0.5.9: sixth round of the Sonnet testers, creation (2026-12-24)
+if run("cr"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    a, va = mkproj("cralpha")
+    b, vb = mkproj("crbeta")
+    start("cr0", b)
+    commit = lambda m: "git -c user.name=t -c user.email=t@t commit --allow-empty -qm " + m
+    for k_, said in enumerate(("No, on garde SQLite.", "Quand même, on garde SQLite.", "No, we decided to use SQLite.", "No, decidimos usar SQLite.")):
+        ready("cr1%d" % k_, a, va)
+        prompt("cr1%d" % k_, a, said)
+        x = stop("cr1%d" % k_, a)
+        report("cr", "(%s) heard as a decision" % said, blocked(x) and "SQLite" in x, x[:300])
+        tool("cr1%d" % k_, a, "Bash", {"command": jadd(va, "sqlite %d" % k_, "Decision=garde use usar SQLite")})
+    for k_, said in enumerate(("Si tu veux, on garde SQLite.", "If possible we decided to use SQLite?", "No hemos decidido usar SQLite.")):
+        ready("cr2%d" % k_, a, va)
+        prompt("cr2%d" % k_, a, said)
+        x = stop("cr2%d" % k_, a)
+        report("cr", "(%s) not a decision" % said, not blocked(x), x[:300])
+
+    ready("cr3", a, va)
+    tool("cr3", a, "Bash", {"command": commit("wip")})
+    tool("cr3", a, "Bash", {"command": "cd ../crbeta && " + commit("wip")})
+    x = stop("cr3", a)
+    report("cr", "(same message in two projects) both memories are named", blocked(x) and "cralpha/vault" in x and "crbeta/vault" in x, x[:900])
+    tool("cr3", a, "Bash", {"command": jadd(va, "wip a", "Fait=git commit wip")})
+    x = stop("cr3", a)
+    report("cr", "(same message in two projects) the note of one leaves the other", blocked(x) and "crbeta/vault" in x and "cralpha/vault" not in x, x[:900])
+    tool("cr3", a, "Bash", {"command": jadd(vb, "wip b", "Fait=git commit wip")})
+    x = stop("cr3", a)
+    report("cr", "(same message in two projects) noted in both, the turn ends", not blocked(x), x[:500])
+
+    ready("cr5", a, va)
+    prompt("cr5", a, "commite les deux")
+    tool("cr5", a, "Bash", {"command": commit("alpha-login")})
+    tool("cr5", a, "Bash", {"command": "cd ../crbeta && " + commit("beta-invoice")})
+    tool("cr5", a, "Bash", {"command": jadd(va, "login", "Fait=git commit alpha-login done")})
+    x = stop("cr5", a)
+    report("cr", "(two commits, one noted) the other is claimed or written in its own memory",
+           "beta-invoice" in open(os.path.join(vb, "log.md")).read() or blocked(x) and "crbeta/vault" in x, x[:500])
+
+    ready("cr6", a, va)
+    tool("cr6", a, "Bash", {"command": "sh -c 'mkdir -p web/dist api/dist; for i in $(seq 25); do echo x > web/dist/f$i.js; done; for i in 1 2 3; do echo x > api/dist/f$i.js; done'"})
+    tool("cr6", a, "Bash", {"command": jadd(va, "api built", "Fait=built api/dist/: api/dist/f1.js api/dist/f2.js api/dist/f3.js")})
+    x = stop("cr6", a)
+    report("cr", "(a small api/dist noted) the big web/dist is still claimed", blocked(x) and "web/dist" in x, x[:400])
+    tool("cr6", a, "Bash", {"command": jadd(va, "web built", "Fait=built web/dist/")})
+    x = stop("cr6", a)
+    report("cr", "(web/dist noted too) the turn ends", not blocked(x), x[:400])
+
+    dev = os.path.join(HOME, "dev")
+    for name in ("un", "deux"):
+        os.makedirs(os.path.join(dev, name))
+        subprocess.run(["git", "init", "-q", os.path.join(dev, name)], env=ENV)
+    open(os.path.join(dev, "README.md"), "w").write("x")
+    for name in ("un", "deux"):
+        if os.path.exists(os.path.join(ENV["SEALWIKI_HOME"], "projets.json")):
+            os.remove(os.path.join(ENV["SEALWIKI_HOME"], "projets.json"))
+        start("cr4", dev)
+        tool("cr4", dev, "Write", {"file_path": os.path.join(dev, name, "x.py"), "content": "x"})
+    report("cr", "(~/dev, a README and two repositories) one memory each", all(os.path.isfile(os.path.join(dev, n, "vault", "log.md")) for n in ("un", "deux"))
+           and not os.path.exists(os.path.join(dev, "vault")), str(os.listdir(dev)))
+
+    sys.path.insert(0, BIN)
+    import snap_writes
+    report("cr", "(a plain word) is not a neighbour project", not snap_writes._path_named("app", "npm run app build") and snap_writes._path_named("app", "sh ../app/x.sh"))
+
+# cs - 0.5.9: what the real sessions and the seventh round showed (2026-12-24)
+if run("cs"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    a, va = mkproj("cs moving house")
+    ready("cs1", a, va)
+    prompt("cs1", a, "mets le budget a jour")
+    tool("cs1", a, "Bash", {"command": "echo camion,530 > budget.csv && " + jadd("'" + va + "'", "mover", "Decision=truck 530 EUR")})
+    tool("cs1", a, "Bash", {"command": "perl -pi -e 's/^updated.*/updated: today/' vault/overview.md && cat vault/overview.md"})
+    x = stop("cs1", a)
+    report("cs", "(overview updated after the note) the file is written in automatically, no block", not blocked(x) and "budget.csv" in open(os.path.join(va, "log.md")).read(), x[:500])
+    ready("cs2", a, va)
+    tool("cs2", a, "Bash", {"command": "echo x > plan.txt"})
+    x = stop("cs2", a)
+    report("cs", "(a folder with spaces) the command given can be run as it is", blocked(x) and "moving house/vault' --title" in x, x[:500])
+    tool("cs2", a, "Bash", {"command": jadd("'" + va + "'", "plan", "Fait=plan.txt")})
+
+    b, vb = mkproj("csbeta")
+    start("cs3", b)
+    c, vc = mkproj("csalpha")
+    ready("cs3", c, vc)
+    tool("cs3", c, "Write", {"file_path": os.path.join(b, "index.html"), "content": "x"})
+    tool("cs3", c, "Bash", {"command": jadd(vc, "page", "Fait=index.html written")})
+    x = stop("cs3", c)
+    report("cs", "(a file of the neighbour noted here) is asked for there", blocked(x) and "csbeta/vault" in x, x[:500])
+    tool("cs3", c, "Bash", {"command": jadd(vb, "page", "Fait=index.html written")})
+    x = stop("cs3", c)
+    report("cs", "(then noted there) the turn ends", not blocked(x), x[:500])
+
+    notes = os.path.join(HOME, "Notes")
+    pair = []
+    for name in ("Alpha", "Beta"):
+        p_, v_ = mkproj("csout" + name)
+        os.makedirs(notes, exist_ok=True)
+        shutil.move(v_, os.path.join(notes, name))
+        open(os.path.join(p_, ".memoire"), "w").write(os.path.join(notes, name) + "\n")
+        subprocess.run("git add -A; git -c user.name=t -c user.email=t@t commit -qm init", shell=True, cwd=p_, env=ENV)
+        pair.append((p_, os.path.join(notes, name)))
+    (p1, v1), (p2, v2) = pair
+    start("cs4", p1)
+    tool("cs4", p1, "Read", {"file_path": os.path.join(v1, "overview.md")})
+    tool("cs4", p1, "Bash", {"command": "git -C " + p2 + " -c user.name=t -c user.email=t@t commit --allow-empty -qm invoice"})
+    tool("cs4", p1, "Bash", {"command": jadd(v1, "commit", "Fait=git commit invoice")})
+    x = stop("cs4", p1)
+    report("cs", "(memories side by side in one notes folder) the neighbour's commit is asked for there", blocked(x) and "Notes/Beta" in x, x[:500])
+
+    for shelf_, inside_, made_ in (("code", ("meteo", "app"), "jeu"), ("Documentos", (), "tienda")):
+        if os.path.exists(os.path.join(ENV["SEALWIKI_HOME"], "projets.json")):
+            os.remove(os.path.join(ENV["SEALWIKI_HOME"], "projets.json"))
+        d_ = os.path.join(HOME, shelf_)
+        for n_ in inside_:
+            os.makedirs(os.path.join(d_, n_), exist_ok=True)
+        os.makedirs(d_, exist_ok=True)
+        start("cs5", d_)
+        tool("cs5", d_, "Write", {"file_path": os.path.join(d_, made_, "main.py"), "content": "x"})
+        report("cs", "(~/%s) the new project has its own memory" % shelf_, os.path.isfile(os.path.join(d_, made_, "vault", "log.md")) and not os.path.exists(os.path.join(d_, "vault")), str(os.listdir(d_)))
+
+    sys.path.insert(0, BIN)
+    import r1_rules
+    no = ["ajoute un bouton Je valide", "the button says from now on", "Can you check that we go with https everywhere", "Au cas où on garde l'ancien, dis-le.", "Once we decide I'll tell you",
+          "Todavía no hemos decidido nada.", "Dis-moi si on garde l'ancien menu.", "Explain why we decided to use React."]
+    yes = ["Así que decidimos usar SQLite.", "Je confirme que je valide la maquette.", "Parce que c'est plus simple, on garde SQLite.", "Quand même on garde SQLite.", "No we go with Vercel.",
+           "Je préfère finalement SQLite.", "C'est validé pour SQLite.", "Let's keep SQLite.", "We will use SQLite.", "Vamos con SQLite.", "Nos quedamos con SQLite."]
+    bad = [t for t in no if r1_rules.said_decision(t)] + [t for t in yes if not r1_rules.said_decision(t)]
+    report("cs", "(ordinary sentences) decisions heard, the rest left alone", not bad, str(bad))
+    where = [r1_rules.command_repo(t, "/w/a") for t in ("(cd ../p0 && sh gen.sh)", "cd ../mon\\ projet && sh g.sh", "for i in 1; do cd ../p1; sh g.sh; done")]
+    report("cs", "(cd in brackets, in a loop, with an escaped space) the folder is read", where == ["/w/p0", "/w/mon projet", "/w/p1"], str(where))
+
+    many = lambda *folders: "sh -c '" + "".join("mkdir -p %s; for i in $(seq 25); do echo x > %s/f$i.js; done; " % (f_, f_) for f_ in folders) + "'"
+    ready("cs6", c, vc)
+    tool("cs6", c, "Bash", {"command": many("dist", "web/dist")})
+    x = stop("cs6", c)
+    report("cs", "(dist and web/dist) both are asked for", blocked(x) and "web/dist/ (25" in x and " dist/ (25" in x, x[:500])
+    tool("cs6", c, "Bash", {"command": jadd(vc, "web", "Fait=web/dist/")})
+    x = stop("cs6", c)
+    report("cs", "(dist and web/dist) web/dist/ alone leaves dist", blocked(x) and "web/dist" not in x and " dist/ (25" in x, x[:500])
+    tool("cs6", c, "Bash", {"command": jadd(vc, "root", "Fait=dist/")})
+    x = stop("cs6", c)
+    report("cs", "(dist and web/dist) named as shown, the turn ends", not blocked(x), x[:500])
+
+    ready("cs7", c, vc)
+    tool("cs7", c, "Bash", {"command": many("out") + "; cd ../csbeta && " + many("out")})
+    x = stop("cs7", c)
+    report("cs", "(out/ in two projects) both memories are named", blocked(x) and "csalpha/vault" in x and "csbeta/vault" in x, x[:900])
+    tool("cs7", c, "Bash", {"command": jadd(vc, "out a", "Fait=out/")})
+    x = stop("cs7", c)
+    report("cs", "(out/ in two projects) noted in one, asked for in the other", blocked(x) and "csalpha/vault" not in x and "csbeta/vault" in x, x[:900])
+    tool("cs7", c, "Bash", {"command": jadd(vb, "out b", "Fait=out/")})
+    x = stop("cs7", c)
+    report("cs", "(out/ in two projects) noted in both, the turn ends", not blocked(x), x[:500])
+
+    ready("cs8", c, vc)
+    for n_ in ("one.py", "two.py"):
+        tool("cs8", c, "Write", {"file_path": os.path.join(c, n_), "content": "x"})
+    tool("cs8", c, "Bash", {"command": jadd(vc, "one", "Fait=one.py") + "; " + jadd(vc, "two", "Fait=two.py", when="2001-01-01 00:00")})
+    x = stop("cs8", c)
+    report("cs", "(two notes in one call, one refused) its file is still claimed", blocked(x) and "two.py" in x, x[:500])
+
+# ct - 0.5.9: eighth round of the Sonnet testers (2026-12-24)
+if run("ct"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda where_, cmd_: subprocess.run(cmd_, shell=True, cwd=where_, env=genv, capture_output=True, text=True)
+    a, va = mkproj("ctalpha")
+    b, vb = mkproj("ctbeta")
+    a, va, b, vb = map(os.path.realpath, (a, va, b, vb))  # one spelling of a path, as in a real folder
+    for p_ in (a, b):
+        sh(p_, "git add -A; git commit -qm init")
+    start("ct0", b)
+
+    ready("ct1", a, va)
+    tool("ct1", a, "Write", {"file_path": os.path.join(a, "src", "payment.py"), "content": "x"})
+    tool("ct1", a, "Bash", {"command": "sh -c 'for i in $(seq 22); do echo x > src/f$i.py; done; for f in src/*.py; do echo y >> $f; done'"})
+    tool("ct1", a, "Bash", {"command": jadd(va, "format", "Fait=formatter on src/")})
+    x = stop("ct1", a)
+    report("ct", "(a file written by hand, then reformatted) still named itself", blocked(x) and "payment.py" in x, x[:400])
+    tool("ct1", a, "Bash", {"command": jadd(va, "pay", "Fait=payment.py")})
+
+    ready("ct2", a, va)
+    tool("ct2", a, "Bash", {"command": "cd ../ctbeta && echo x > c.txt && git add c.txt && git -c user.name=t -c user.email=t@t commit -qm invoice"})
+    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "close", "--check", "--project", a, "--session", "ct2"], env=ENV, capture_output=True, text=True)
+    report("ct", "(closing) says which memory the work of another project goes to", x.returncode and "ctbeta/vault" in x.stdout, x.stdout[:500])
+    tool("ct2", a, "Bash", {"command": "cd ../ctbeta && " + jadd("vault", "invoice", "Fait=c.txt, git commit invoice")})
+    x = stop("ct2", a)
+    report("ct", "(--vault vault after cd) the note counts", not blocked(x), x[:500])
+
+    os.makedirs(os.path.join(a, "front", "src"), exist_ok=True)
+    ready("ct3", os.path.join(a, "front", "src"), va)
+    tool("ct3", os.path.join(a, "front", "src"), "Write", {"file_path": os.path.join(a, "front", "src", "x.py"), "content": "x"})
+    tool("ct3", os.path.join(a, "front", "src"), "Bash", {"command": "cd .. && cd .. && " + jadd("vault", "x", "Fait=x.py")})
+    x = stop("ct3", os.path.join(a, "front", "src"))
+    report("ct", "(from a sub-folder, two cd) the note counts", not blocked(x), x[:500])
+
+    ready("ct4", a, va)
+    tool("ct4", a, "Bash", {"command": "echo x > word.txt && echo 'handle REFUSED state' && " + jadd(va, "word", "Fait=word.txt") + " > /dev/null"})
+    x = stop("ct4", a)
+    report("ct", "(the word REFUSED in an answer) is not a refusal", not blocked(x), x[:400])
+
+    for name_, remote_ in (("web", False), ("clone", True)):
+        sh(a, "git init -q " + name_ + (" && git -C clone remote add origin https://example.com/x.git" if remote_ else ""))
+        ready("ct5" + name_, a, va)
+        tool("ct5" + name_, a, "Write", {"file_path": os.path.join(a, name_, "app.js"), "content": "x"})
+        x = stop("ct5" + name_, a)
+        report("ct", "(git init in a sub-folder, %s) %s" % (name_, "somebody else's: left alone" if remote_ else "a part of the project: claimed"),
+               blocked(x) == (not remote_) and os.path.exists(os.path.join(a, name_, ".memoire")) == (not remote_)
+               and ".memoire" not in sh(os.path.join(a, name_), "git status --porcelain").stdout, x[:400])
+    tool("ct5web", a, "Bash", {"command": jadd(va, "web", "Fait=app.js")})
+    x = stop("ct5web", a)
+    report("ct", "(git init in a sub-folder) noted in the project, the turn ends", not blocked(x), x[:400])
+
+# cu - 0.5.9: last check, what the corrections of the eighth round broke (2026-12-24)
+if run("cu"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    a, va = map(os.path.realpath, mkproj("cualpha"))
+    b, vb = map(os.path.realpath, mkproj("cubeta"))
+    start("cu0", b)
+    for d_ in ("web", "src"):
+        os.makedirs(os.path.join(a, d_))
+    for k_, before_ in enumerate(("(cd web && ls) && ", "cd src && ls && cd - && ", 'cd "$(git rev-parse --show-toplevel)" && ', 'cd "$PWD" && ', "cat <<'X' > /dev/null\ncd web\nX\n")):
+        sid = "cu1%d" % k_
+        ready(sid, a, va)
+        tool(sid, a, "Write", {"file_path": os.path.join(a, "x%d.py" % k_), "content": "x"})
+        tool(sid, a, "Bash", {"command": before_ + jadd("vault", "x%d" % k_, "Fait=x%d.py" % k_)})
+        x = stop(sid, a)
+        report("cu", "(--vault vault after %r) the note counts" % before_, not blocked(x), x[:400])
+
+    ready("cu2", a, va)
+    for p_, n_ in ((a, "mine.py"), (b, "theirs.py")):
+        tool("cu2", a, "Write", {"file_path": os.path.join(p_, n_), "content": "x"})
+    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "close", "--check", "--project", a, "--session", "cu2"], env=ENV, capture_output=True, text=True).stdout
+    mine_ = [l for l in x.splitlines() if "mine.py" in l]
+    theirs_ = [l for l in x.splitlines() if "theirs.py" in l]
+    report("cu", "(closing) one line per memory, with its own files", len(mine_) == len(theirs_) == 1 and mine_ != theirs_ and "--vault" not in mine_[0] and "cubeta/vault" in theirs_[0], x[:500])
+
+    sub_ = os.path.join(a, "sub")
+    subprocess.run(["git", "init", "-q", sub_], env=ENV)
+    ready("cu3", a, va)
+    tool("cu3", a, "Write", {"file_path": os.path.join(sub_, "README.md"), "content": "x"})
+    joined_ = os.path.isfile(os.path.join(sub_, ".memoire"))
+    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "init", "--project", sub_, "--name", "sub"], env=ENV, capture_output=True, text=True)
+    report("cu", "(a repository joined to its project) init makes it a project of its own", joined_ and x.returncode == 0 and os.path.isfile(os.path.join(sub_, "vault", "log.md")), (x.stdout + x.stderr)[-400:])
+
+# cv - 0.5.9: other projects are known: a new folder gets its own memory without a question, and can
+# be attached to one of them later without losing or blocking anything (2026-12-24)
+if run("cv"):
+    a, va = map(os.path.realpath, mkproj("cvalpha"))
+    start("cv0", a)
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    where = lambda p_: subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import vault_locate; print(vault_locate.resolve(%r)[1])" % (BIN, p_)], capture_output=True, text=True, env=ENV).stdout.strip()
+    d = os.path.realpath(BANC) + "/cvsite"
+    vd = os.path.join(d, "vault")
+    subprocess.run("git init -q %s; cd %s; git config user.name t; git config user.email t@t" % (d, d), shell=True, env=ENV)
+    s_ = start("cv1", d)
+    report("cv", "(start-up) no question, one line says how to attach", "attach it to" in s_ and "ask no question" in s_ and "- cvalpha : " in s_ and "existing project" not in s_, s_[:600])
+    prompt("cv1", d, "SITEMOT fais la page et commite")
+    r = tool("cv1", d, "Bash", {"command": "echo x > index.html && git add index.html && git commit -qm page"})
+    report("cv", "(first write, by a command) done at once, in its own memory", r == "ok" and os.path.exists(os.path.join(d, "index.html")) and where(d) == vd, r + where(d))
+    s_ = stop("cv1", d)
+    report("cv", "(end of turn) the entry is asked for in this memory, not in the other one", blocked(s_) and vd in s_ and va not in s_, s_[:400])
+    tool("cv1", d, "Bash", {"command": jadd(vd, "page", "Decision=index.html, commit page")})
+    s_ = stop("cv1", d)
+    report("cv", "(end of turn) once noted, it ends", not blocked(s_), s_[:400])
+
+    prompt("cv1", d, "RATTACHEMOT rattache-le a cvalpha")
+    sw_ = "python3 " + os.path.join(BIN, "sealwiki.py") + " attach --project '" + d + "' --to "
+    was = log_of(va)
+    r = subprocess.run(sw_ + "nowhere", shell=True, env=ENV, capture_output=True, text=True)
+    report("cv", "(attach, unknown name) refused, the known projects are listed, nothing changes", r.returncode == 2 and "cvalpha" in r.stdout and where(d) == vd and log_of(va) == was, r.stdout[:300])
+    r = tool("cv1", d, "Bash", {"command": sw_ + "CVAlpha"})
+    x = log_of(va)
+    report("cv", "(attached later, by its name) the chosen memory wins and holds what was noted here", r == "ok" and where(d) == va and "index.html, commit page" in x, r + where(d) + x[-600:])
+    x = subprocess.run(["git", "-C", d, "status", "--porcelain"], env=ENV, capture_output=True, text=True).stdout
+    report("cv", "(attached later) the link never goes into git, the old memory stays", ".memoire" not in x and os.path.isfile(os.path.join(vd, "log.md")), x)
+    s_ = stop("cv1", d)
+    report("cv", "(attached later) the turn ends without another note", not blocked(s_), s_[:500])
+    x = subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py"), "check", "--project", a], env=ENV, capture_output=True, text=True)
+    report("cv", "(attached later) the chosen journal is still sealed", x.returncode == 0, x.stdout)
+    n0 = log_of(va).count("\n## [")
+    subprocess.run(sw_ + "cvalpha", shell=True, env=ENV, capture_output=True)
+    report("cv", "(attached twice) nothing more is written", log_of(va).count("\n## [") == n0)
+    plain = os.path.realpath(BANC) + "/cv sans git"
+    os.makedirs(plain)
+    start("cv3", plain)
+    r = tool("cv3", plain, "Bash", {"command": sw_.replace(d, plain) + "'" + a + "'"})
+    report("cv", "(asked first, no git, a path) attached, no second memory made", r == "ok" and where(plain) == va and not os.path.exists(os.path.join(plain, "vault")), r + where(plain))
+    fire("SessionEnd", {"session_id": "cv1", "cwd": d, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d)
+    both = log_of(va) + log_of(vd)
+    report("cv", "(attached later) every request is kept", "SITEMOT" in both and "RATTACHEMOT" in log_of(va), both[-500:])
+    s_ = start("cv2", d)
+    report("cv", "(next session) opens with the chosen memory", "cvsite" in s_ and "index.html" in s_ and "ask no question" not in s_, s_[:400])
+    tool("cv2", d, "Read", {"file_path": os.path.join(va, "overview.md")})
+    r = tool("cv2", d, "Write", {"file_path": os.path.join(d, "b.html"), "content": "x"})
+    s_ = stop("cv2", d)
+    report("cv", "(next session) work is asked for in the chosen memory", r == "ok" and blocked(s_) and vd not in s_, r + s_[:400])
+
+# cw - 0.5.9: what a fresh independent audit proved (2026-12-24): notes and requests never lost, close never stuck
+if run("cw"):
+    import shlex
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda p_, c_, **e_: subprocess.run(c_, shell=True, cwd=p_, env=dict(genv, **e_), capture_output=True, text=True)
+    sw = lambda *a_: subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py")] + list(a_), env=genv, capture_output=True, text=True)
+    closing = lambda p_: "python3 " + os.path.join(BIN, "sealwiki.py") + " close --seal --project '" + p_ + "' && git -C '" + p_ + "' add vault && git -C '" + p_ + "' commit -qm 'Project memory: session closed' -- vault"
+
+    def gitproj(name):
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        sh(p_, "git init -q -b main . 2>/dev/null; git config user.name t; git config user.email t@t; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    # an unknown commit hash never blocks a close
+    p, v = gitproj("cwhash")
+    ready("cw1", p, v)
+    subprocess.run([sys.executable, os.path.join(BIN, "journal_add.py"), "--vault", v, "--title", "note", "--field", "Decision=git commit a.py `abc1234f`, branche feat"], env=ENV, capture_output=True)
+    c = sw("close", "--seal", "--project", p, "--session", "none")
+    report("cw", "(unknown commit hash in the journal) the close is not refused for ever", c.returncode == 0, c.stdout[-300:] + c.stderr[-200:])
+
+    # a clock that goes back
+    p, v = gitproj("cwclock")
+    sh(p, jadd(v, "east", "Decision=ecrite a l'est"), TZ="UTC-9")
+    r = sh(p, jadd(v, "west", "Decision=ecrite a l'ouest"), TZ="UTC+5")
+    report("cw", "(clock moved back) the note is accepted, the journal stays sealed", r.returncode == 0 and "west" in log_of(v) and sw("check", "--project", p).returncode == 0, r.stdout + r.stderr)
+    keep_tz = ENV.get("TZ")
+    ENV["TZ"] = "UTC-9"
+    ready("cw2", p, v)
+    tool("cw2", p, "Write", {"file_path": os.path.join(p, "fly.py"), "content": "x"})
+    ENV["TZ"] = "UTC+5"
+    tool("cw2", p, "Bash", {"command": jadd(v, "fly", "Decision=fly.py")})
+    x = stop("cw2", p)
+    report("cw", "(flight west) a note after the flight settles the work before it", not blocked(x), x[:300])
+    if keep_tz is None:
+        ENV.pop("TZ")
+    else:
+        ENV["TZ"] = keep_tz
+
+    # notes git throws away
+    for k_, order in enumerate(("git reset -q --hard", "git checkout -q -- .", "git restore .", "git add -A && git commit -qm all && git revert --no-edit HEAD", "git stash -q -u && git stash drop -q")):
+        p, v = gitproj("cwlose%d" % k_)
+        ready("cw3%d" % k_, p, v)
+        sh(p, jadd(v, "nom", "Decision=on garde Zanzibar"))
+        sh(p, order)
+        lost_ = "Zanzibar" not in log_of(v)
+        stop("cw3%d" % k_, p)
+        t = log_of(v)
+        report("cw", "(%s) the note comes back at the end of the turn, once" % order, lost_ and t.count("on garde Zanzibar") == 1 and sw("check", "--project", p).returncode == 0, str(lost_) + t[-300:])
+    p, v = gitproj("cwbranch")
+    ready("cw4", p, v)
+    sh(p, "git checkout -q -b hot")
+    sh(p, jadd(v, "hot", "Decision=branche chaude"))
+    sh(p, "git add -A; git commit -qm hot; git checkout -q main")
+    stop("cw4", p)
+    report("cw", "(another branch holds the note) nothing is copied, nothing to commit", "branche chaude" not in log_of(v) and not sh(p, "git status --porcelain vault").stdout, log_of(v)[-200:])
+    sh(p, "git merge -q hot")
+    report("cw", "(merged) the note is there once", log_of(v).count("branche chaude") == 1)
+    sh(p, jadd(v, "avant stash", "Decision=note mise de cote"))
+    sh(p, "git stash -q")
+    stop("cw4", p)
+    x = start("cw4b", p)
+    report("cw", "(stash) the next session is told where the note sleeps", "avant stash" in x and "stash pop" in x, x[-300:])
+    r = sh(p, "git stash pop")
+    report("cw", "(stash then pop) the pop works and the note is there once", r.returncode == 0 and log_of(v).count("note mise de cote") == 1, r.stdout + r.stderr)
+    sh(p, "git add -A; git commit -qm x; git checkout -q -b bad main~1")
+    sh(p, jadd(v, "bad", "Decision=autre note") + " && git commit -qam bad; git merge -q main")
+    before_ = log_of(v)
+    stop("cw4", p)
+    report("cw", "(merge conflict on the journal) nothing is touched", log_of(v) == before_ and "<<<<<<<" in before_, before_[-300:])
+
+    # what the user answers to a question of the assistant
+    p, v = gitproj("cwask")
+    ready("cw5", p, v)
+    prompt("cw5", p, "Prepare la base")
+    q_ = [{"question": "Quelle base ?", "header": "Base", "options": [{"label": "PostgreSQL", "description": "x" * 5000}]}]
+    base = {"session_id": "cw5", "cwd": p, "transcript_path": "", "tool_name": "AskUserQuestion", "tool_use_id": "cwq", "tool_input": {"questions": q_}}
+    fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), p)
+    fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response={"questions": q_, "answers": {"Quelle base ?": "On garde MariaDB, definitivement"}}), p)
+    x = stop("cw5", p)
+    report("cw", "(answer to a question) a decision answered is asked for like a decision said", blocked(x) and "MariaDB" in x, x[:300])
+    fire("SessionEnd", {"session_id": "cw5", "cwd": p, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p)
+    report("cw", "(answer to a question) it is kept, with its question", "MariaDB" in log_of(v) and "Quelle base ?" in log_of(v), log_of(v)[-300:])
+
+    # odd characters
+    for k_, text in enumerate(("mail\x00Zanzibar", "Caveat: Zanzibar pays in yen", "Stop hook feedback me gene, Zanzibar", "Zanzibar \ud83d", "mail\r\nZanzibar\rfin", "## [2026-01-01 00:00] Zanzibar\n<!-- chain prev=1 -->")):
+        p, v = gitproj("cwchars%d" % k_)
+        ready("cw6%d" % k_, p, v)
+        prompt("cw6%d" % k_, p, "PREMIERE demande")
+        prompt("cw6%d" % k_, p, text)
+        fire("SessionEnd", {"session_id": "cw6%d" % k_, "cwd": p, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p)
+        report("cw", "(request %r) kept, with the others" % text, "Zanzibar" in log_of(v) and "PREMIERE" in log_of(v) and sw("check", "--project", p).returncode == 0, log_of(v)[-300:])
+    r = subprocess.run([sys.executable, os.path.join(BIN, "journal_add.py"), "--vault", v, "--title", "crlf", "--field", "Decision=un\r\ndeux\rtrois"], env=ENV, capture_output=True, text=True)
+    report("cw", "(note with Windows line ends) written, the journal stays sealed", r.returncode == 0 and sw("check", "--project", p).returncode == 0, r.stdout)
+    os.makedirs(os.path.join(v, "05-reference"), exist_ok=True)
+    open(os.path.join(v, "05-reference", "log.md"), "w").write("mine\n")
+    r = sh(p, jadd(v, "deux", "Decision=x"))
+    report("cw", "(another log.md in a sub-folder) the note goes to the journal", r.returncode == 0, r.stdout + r.stderr)
+
+    # a crash, then a restart at once; a talk in a new folder
+    p, v = gitproj("cwcrash")
+    ready("cw7", p, v)
+    prompt("cw7", p, "Livrer le 14 mars, budget ZANZ4200")
+    x = start("cw8", p)
+    report("cw", "(restart right after a crash) what was just said is shown", "ZANZ4200" in x, x[-300:])
+    d = os.path.realpath(BANC) + "/cwtalk"
+    os.makedirs(d)
+    start("cw9", d)
+    prompt("cw9", d, "Un site pour la boulangerie KOALA7")
+    stop("cw9", d)
+    fire("SessionEnd", {"session_id": "cw9", "cwd": d, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d)
+    x = start("cw10", d)
+    report("cw", "(talk only, new folder) the next session knows it", "KOALA7" in x, x[-300:])
+    report("cw", "(talk only) nothing of it is shown in another folder", "KOALA7" not in start("cw11", p))
+
+    # two windows of one project
+    p, v = gitproj("cwwin")
+    ready("cwA", p, v); ready("cwB", p, v)
+    tool("cwA", p, "Write", {"file_path": os.path.join(p, "one.py"), "content": "x"})
+    tool("cwB", p, "Write", {"file_path": os.path.join(p, "two.py"), "content": "x"})
+    tool("cwA", p, "Bash", {"command": jadd(v, "one", "Decision=one.py")})
+    n0 = log_of(v).count("Manifeste:")
+    tool("cwA", p, "Bash", {"command": closing(p)})
+    report("cw", "(two windows) one closes while the other works", log_of(v).count("Manifeste:") == n0 + 1, log_of(v)[-300:])
+    x = stop("cwB", p)
+    c = sw("close", "--check", "--project", p)
+    report("cw", "(two windows) what the other owes is still asked for", blocked(x) and "two.py" in x and c.returncode == 1 and "two.py" in c.stdout, x[:200] + c.stdout[-300:])
+    tool("cwB", p, "Bash", {"command": closing(p)})
+    report("cw", "(two windows) the other cannot close without its own note", log_of(v).count("Manifeste:") == n0 + 1)
+    tool("cwB", p, "Bash", {"command": jadd(v, "two", "Decision=two.py")})
+    tool("cwB", p, "Write", {"file_path": os.path.join(v, "overview.md"), "content": "# cwwin\none.py, two.py\n"})
+    tool("cwB", p, "Bash", {"command": closing(p)})
+    report("cw", "(two windows) then it closes", log_of(v).count("Manifeste:") == n0 + 2, log_of(v)[-300:])
+
+    # the state folder cannot be written: the user's work goes on
+    p, v = gitproj("cwro")
+    ro = os.path.join(BANC, "cwro-home")
+    os.makedirs(ro)
+    os.chmod(ro, 0o500)
+    keep_ = ENV["SEALWIKI_HOME"]
+    ENV["SEALWIKI_HOME"] = ro
+    start("cw12", p)
+    r = tool("cw12", p, "Write", {"file_path": os.path.join(p, "ro.py"), "content": "x"})
+    ENV["SEALWIKI_HOME"] = keep_
+    os.chmod(ro, 0o700)
+    report("cw", "(state folder not writable) the user's file is written all the same", r == "ok", r)
+
+# cx - 0.5.9: what the counter-check of the previous corrections proved (2026-12-24)
+if run("cx"):
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda p_, c_, **e_: subprocess.run(c_, shell=True, cwd=p_, env=dict(genv, **e_), capture_output=True, text=True)
+    sw = lambda *a_: subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py")] + list(a_), env=genv, capture_output=True, text=True)
+    n_ = lambda v_, w_: log_of(v_).count("] " + w_ + "\n")
+
+    def gitproj(name):
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        sh(p_, "git init -q -b main . 2>/dev/null; git config user.name t; git config user.email t@t; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    sys.path.insert(0, BIN)
+    import chain_rules
+    p, v = gitproj("cxfuture")
+    ready("cx1", p, v)
+    sw("close", "--seal", "--project", p)
+    t = log_of(v)
+    ahead = (datetime.datetime.now() + datetime.timedelta(hours=5)).strftime("%Y-%m-%d %H:%M")
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t + "\n" + chain_rules.render(chain_rules.last_hash(t), ahead, "cl\u00f4ture", [("Manifeste", "x" * 64)]))
+    tool("cx1", p, "Write", {"file_path": os.path.join(p, "missed.py"), "content": "x"})
+    c = sw("close", "--check", "--project", p)
+    report("cx", "(a colleague's seal in the future) a missed gesture is still seen", c.returncode == 1 and "missed.py" in c.stdout, c.stdout)
+
+    p, v = gitproj("cxorigin")
+    ready("cx2", p, v)
+    sh(p, "git clone -q --bare . ../cxorigin.git; git remote add origin ../cxorigin.git; git fetch -q; git clone -q ../cxorigin.git ../cxcoll")
+    sh(p + "/../cxcoll", jadd("vault", "COLL", "Decision=c") + " && git commit -qam c && git push -q")
+    sh(p, jadd(v, "MINE", "Decision=m"))
+    sw("close", "--seal", "--project", p)
+    sh(p, "git fetch -q; git reset -q --hard origin/main")
+    stop("cx2", p)
+    c = sw("check", "--project", p)
+    r = sw("repair", "--project", p)
+    report("cx", "(reset on the remote) mine and theirs, once, no false alarm", n_(v, "MINE") == 1 and n_(v, "COLL") == 1 and n_(v, "cl\u00f4ture") <= 1 and c.returncode == 0, c.stdout + r.stdout + log_of(v)[-300:])
+
+    p, v = gitproj("cxstash")
+    ready("cx3", p, v)
+    sh(p, jadd(v, "NOTEA", "Decision=a"))
+    sh(p, "git stash -q")
+    stop("cx3", p)
+    sh(p, "echo b > a.py; git stash -q")
+    stop("cx3", p)
+    r1, r2 = sh(p, "git stash pop"), sh(p, "git stash pop")
+    report("cx", "(two stashes) both come back, the note once", r1.returncode == 0 and r2.returncode == 0 and n_(v, "NOTEA") == 1, r2.stdout + r2.stderr)
+
+    p, v = gitproj("cxsecret")
+    ready("cx4", p, v)
+    for w_ in ("BEFORE", "SECRET", "AFTER"):
+        sh(p, jadd(v, w_, "Decision=d"))
+    t = log_of(v)
+    i, j = t.index("## [", t.index("] BEFORE")), t.index("## [", t.index("] SECRET"))
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t[:i] + t[j:])
+    r = sw("repair", "--project", p)
+    stop("cx4", p)
+    report("cx", "(a secret taken out by hand, then repair) it never comes back", n_(v, "SECRET") == 0 and n_(v, "AFTER") == 1 and r.returncode == 0, r.stdout)
+
+    p, v = gitproj("cxdead")
+    ready("cx5", p, v)
+    sh(p, "git checkout -qb feat")
+    sh(p, jadd(v, "portA", "Decision=port 1", "Sujet=port"))
+    sh(p, "git commit -qam a; git checkout -q main")
+    sh(p, jadd(v, "portB", "Decision=port 2", "Sujet=port"))
+    sh(p, "git commit -qam b; git branch -qD feat")
+    stop("cx5", p)
+    report("cx", "(deleted branch) its old decision does not come back after the new one", n_(v, "portA") == 0 and n_(v, "portB") == 1)
+    sh(p, "git checkout -qb feat2")
+    sh(p, jadd(v, "TAGGED", "Decision=t"))
+    sh(p, "git commit -qam t; git tag keep; git checkout -q main; git branch -qD feat2")
+    stop("cx5", p)
+    report("cx", "(held by a tag) left where it is", n_(v, "TAGGED") == 0)
+    sh(p, jadd(v, "LATE", "Decision=l"))
+    os.rename(p, p + "-new")
+    p, v = p + "-new", p + "-new/vault"
+    sh(p, "git reset -q --hard")
+    start("cx5b", p)
+    stop("cx5b", p)
+    report("cx", "(renamed project, then reset) the note comes back", n_(v, "LATE") == 1)
+
+    twins = []
+    for k_ in ("cxtwin1", "cxtwin2"):  # two memories of the same day, made before 0.5.9: same identity
+        p, v = gitproj(k_)
+        open(os.path.join(v, "log.md"), "w", encoding="utf-8").write("# Log\n\n" + chain_rules.render("0" * 64, "2026-12-01 00:00", "setup", [("Decision", "vault created by vault_new.py")]))
+        sh(p, "git add -A; git commit -qm old")
+        twins.append((p, v))
+    sh(twins[0][0], jadd(twins[0][1], "OTHERS", "Decision=private"))
+    shutil.rmtree(twins[0][0])
+    ready("cx5c", *twins[1])
+    stop("cx5c", twins[1][0])
+    r = sh(twins[1][0], jadd(twins[1][1], "OWN", "Decision=o"))
+    report("cx", "(two old memories of the same day, one deleted) nothing goes from one to the other", n_(twins[1][1], "OTHERS") == 0 and n_(twins[1][1], "OWN") == 1, r.stdout + log_of(twins[1][1]))
+
+    # attach
+    at = lambda p_, to_: sw("attach", "--project", p_, "--to", to_)
+    (a_, va), (b_, vb), (c_, vc) = gitproj("cxaaa"), gitproj("cxbbb"), gitproj("cxccc")
+    for k_, (p, v) in enumerate(((a_, va), (b_, vb), (c_, vc))):
+        ready("cx6%d" % k_, p, v)
+        sh(p, jadd(v, "note-" + os.path.basename(p), "Decision=d"))
+    open(os.path.join(vc, "todo.md"), "a").write("- [ ] OPENTASK\n")
+    os.makedirs(os.path.join(vc, "raw"), exist_ok=True)
+    open(os.path.join(vc, "raw", "r.txt"), "w").write("raw")
+    open(os.path.join(vc, "sources.md"), "a").write("\n- raw/r.txt : source\n")
+    sh(c_, jadd(vc, "pages", "Decision=raw/r.txt, sources.md, todo.md"))
+    sealed_ = sw("close", "--seal", "--project", c_)
+    r = at(c_, va)
+    report("cx", "(attach) the open tasks come along", r.returncode == 0 and "OPENTASK" in open(os.path.join(va, "todo.md")).read(), r.stdout + r.stderr)
+    r = at(a_, os.path.join(c_, "vault"))
+    report("cx", "(attach, crossed) no loop: the project stays its own", not os.path.isfile(os.path.join(a_, ".memoire")) or open(os.path.join(a_, ".memoire")).read().strip() in ("vault", va), r.stdout)
+    r = at(a_, vb)
+    report("cx", "(attach, chain) what was attached before follows", open(os.path.join(c_, ".memoire")).read().strip() == vb and "note-cxccc" in log_of(vb), r.stdout)
+    c = sw("close", "--check", "--project", c_)
+    report("cx", "(attach after a seal with raw files) no false alarm", sealed_.returncode == 0 and "raw" not in c.stdout.lower(), sealed_.stdout + c.stdout)
+    m, _v = gitproj("cxmono")
+    sub_ = os.path.join(m, "pkg")
+    os.makedirs(sub_)
+    subprocess.run([sys.executable, os.path.join(BIN, "vault_new.py"), "--root", sub_, "--name", "pkg"], env=ENV, capture_output=True)
+    sh(m, "git add -A; git commit -qm x")
+    at(sub_, vb)
+    report("cx", "(attach a sub-folder of a repository) git sees nothing to commit", not sh(m, "git status --porcelain").stdout, sh(m, "git status --porcelain").stdout)
+    p, v = gitproj("cxlong")
+    t = log_of(v)
+    prev, more = chain_rules.last_hash(t), []
+    for k_ in range(900):
+        e = chain_rules.render(prev, "2026-12-24 00:00", "old%d" % k_, [("Decision", "z" * 150)])
+        prev = chain_rules.entries(e)[0]["hash"]
+        more.append("\n" + e)
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t + "".join(more))
+    r = at(p, vb)
+    report("cx", "(attach a long past) what is not copied is said", "ATTENTION" in r.stdout and "cxlong" in r.stdout and "old899" in log_of(vb), r.stdout[:300])
+    report("cx", "(attach a long past) the project's own notes are still shown at the start", "note-cxbbb" in start("cx7", b_))
+
+    # answers and characters
+    p, v = gitproj("cxask")
+    ready("cx8", p, v)
+    prompt("cx8", p, "<command-message>plan</command-message>")
+    base = {"session_id": "cx8", "cwd": p, "transcript_path": "", "tool_name": "AskUserQuestion", "tool_use_id": "q", "tool_input": {"questions": []}}
+    fire("PreToolUse", dict(base, hook_event_name="PreToolUse"), p)
+    fire("PostToolUse", dict(base, hook_event_name="PostToolUse", tool_response={"answers": {"Q ?": "ANSWER1"}, "annotations": {"Q ?": {"notes": "NOTE1"}}}), p)
+    fam = "\U0001f468\u200d\U0001f469\u200d\U0001f467 \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+    prompt("cx8", p, "voici " + fam)
+    fire("SessionEnd", {"session_id": "cx8", "cwd": p, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p)
+    report("cx", "(answer with a comment, after a slash command only) both kept", "ANSWER1" in log_of(v) and "NOTE1" in log_of(v), log_of(v)[-300:])
+    report("cx", "(joined emoji, Persian) kept as typed", fam in log_of(v), log_of(v)[-200:])
+
+    # an interrupted call that says "close" is not a window that closes
+    p, v = gitproj("cxterm")
+    ready("cx9", p, v); ready("cx10", p, v)
+    tool("cx9", p, "Write", {"file_path": os.path.join(p, "missed.py"), "content": "x"})
+    fire("PreToolUse", {"session_id": "cx10", "cwd": p, "transcript_path": "", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "z", "tool_input": {"command": "grep close x"}}, p)
+    c = sw("close", "--seal", "--project", p)
+    report("cx", "(closed from the terminal) an interrupted call does not hide a missed gesture", c.returncode != 0 and "missed.py" in c.stdout, c.stdout)
+
+# cy - 0.5.9: third independent check (2026-12-25): copies, clones, folders made again, time zones, inner repositories
+if run("cy"):
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read()
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda p_, c_, **e_: subprocess.run(c_, shell=True, cwd=p_, env=dict(genv, **e_), capture_output=True, text=True)
+    sw = lambda *a_: subprocess.run([sys.executable, os.path.join(BIN, "sealwiki.py")] + list(a_), env=genv, capture_output=True, text=True)
+    n_ = lambda v_, w_: log_of(v_).count("] " + w_ + "\n")
+
+    def gitproj(name):
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        sh(p_, "git init -q -b main . 2>/dev/null; git config user.name t; git config user.email t@t; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    p, v = gitproj("cysite")
+    ready("cy1", p, v)
+    sh(p, jadd(v, "FIRST", "Decision=f"))
+    sh(p, "git add -A; git commit -qm f; git clone -q --bare . ../cysite.git; git remote add origin ../cysite.git; git fetch -q; git branch -q -u origin/main; cp -R . ../cytrial; git clone -q ../cysite.git ../cyclone")
+    base_ = os.path.dirname(p)
+    for k_, w_ in (("cytrial", "TRIAL"), ("cyclone", "CLONE")):
+        q = os.path.join(base_, k_)
+        ready("cy1" + k_, q, os.path.join(q, "vault"))
+        sh(q, jadd(os.path.join(q, "vault"), w_, "Decision=x"))
+        stop("cy1" + k_, q)
+        if k_ == "cyclone":
+            sh(q, "git commit -qam c; git push -q")
+        shutil.rmtree(q)
+    stop("cy1", p)
+    r = sh(p, "git pull -q")
+    report("cy", "(copy thrown away) its notes do not pour into the original", n_(v, "TRIAL") == 0, log_of(v)[-300:])
+    report("cy", "(clone pushed, then deleted) the pull works, the note is there once", r.returncode == 0 and n_(v, "CLONE") == 1, r.stderr)
+
+    p, v = gitproj("cysecret")
+    ready("cy2", p, v)
+    t = log_of(v)
+    sh(p, jadd(v, "SECRET", "Decision=d"))
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t)
+    r = sw("repair", "--project", p)
+    r2 = sw("repair", "--forget", "--project", p)
+    stop("cy2", p)
+    report("cy", "(last note taken out) repair says how to forget it for good, and it never comes back", n_(v, "SECRET") == 0 and "SECRET" in r.stdout and "--forget" in r.stdout, r.stdout + r2.stdout)
+    sh(p, "git add -A; git commit -qm s")
+    sh(p, jadd(v, "THROWN", "Decision=d"))
+    sh(p, "git reset -q --hard")
+    sw("repair", "--project", p)
+    stop("cy2", p)
+    report("cy", "(git reset, then repair in the same turn) the note still comes back", n_(v, "THROWN") == 1, log_of(v)[-300:])
+    sh(p, "git add -A; git commit -qm s2")
+    sh(p, jadd(v, "ASLEEP", "Decision=d"))
+    sh(p, "git stash -q")
+    r = sw("repair", "--forget", "--project", p)
+    sh(p, "git stash drop -q")
+    stop("cy2", p)
+    report("cy", "(held by a stash) never forgotten, it comes back when the stash is dropped", n_(v, "ASLEEP") == 1, r.stdout)
+    sh(p, "git add -A; git commit -qm s3")
+    sh(p, jadd(v, "SECRET2", "Decision=d"))
+    sh(p, jadd(v, "AFTER", "Decision=d"))
+    fire("SessionEnd", {"session_id": "cy2", "cwd": p, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, p)
+    os.rename(p, p + "-new")
+    p, v = p + "-new", p + "-new/vault"
+    start("cy3", p)
+    t = log_of(v)
+    i, j = t.index("## [", t.index("] setup")), t.index("## [", t.index("] SECRET2"))
+    open(os.path.join(v, "log.md"), "w", encoding="utf-8").write(t[:i] + t[j:])
+    sw("repair", "--project", p)
+    stop("cy3", p)
+    report("cy", "(renamed project, secret taken out, repair) it never comes back", n_(v, "SECRET2") == 0 and n_(v, "AFTER") == 1, log_of(v)[-300:])
+
+    p, v = gitproj("cybranch")
+    ready("cy4", p, v)
+    sh(p, jadd(v, "RENAMED", "Decision=d"))
+    sh(p, "git branch -m main master; git reset -q --hard")
+    stop("cy4", p)
+    report("cy", "(branch renamed, then reset) the note comes back", n_(v, "RENAMED") == 1)
+    sh(p, "git add -A; git commit -qm r; git branch -M trunk; git reset -q --hard HEAD~1")
+    stop("cy4", p)
+    report("cy", "(committed, branch renamed, commit undone) the note comes back", n_(v, "RENAMED") == 1)
+    sh(p, "git branch -M master; git add -A; git commit -qm r; git checkout -qb feat")
+    sh(p, jadd(v, "CARRIED", "Decision=d"))
+    sh(p, "git checkout -q master; git branch -q -d feat; git reset -q --hard")
+    stop("cy4", p)
+    report("cy", "(written on a branch deserted before any commit) the note comes back", n_(v, "CARRIED") == 1)
+
+    def talk(name, sess, said):
+        d_ = os.path.join(os.path.realpath(BANC), name)
+        os.makedirs(d_)
+        start(sess, d_)
+        prompt(sess, d_, said)
+        tool(sess, d_, "Write", {"file_path": os.path.join(d_, "x.py"), "content": "x"})
+        fire("SessionEnd", {"session_id": sess, "cwd": d_, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d_)
+        return d_
+    d = talk("cyagain", "cy5", "OLDKOALA fais le site")
+    shutil.rmtree(d)
+    os.makedirs(d)
+    x = start("cy6", d)
+    prompt("cy6", d, "NEWKOALA autre chose")
+    tool("cy6", d, "Write", {"file_path": os.path.join(d, "y.py"), "content": "x"})
+    fire("SessionEnd", {"session_id": "cy6", "cwd": d, "hook_event_name": "SessionEnd", "reason": "clear", "transcript_path": ""}, d)
+    x2 = start("cy7", d)
+    t = log_of(os.path.join(d, "vault"))
+    report("cy", "(folder deleted, then another project of the same name) nothing of the old one is shown nor written",
+           "OLDKOALA" not in x + x2 + t and "NEWKOALA" in t, x[-200:] + t[-300:])
+
+    p, v = gitproj("cytokyo")
+    keep_tz = ENV.get("TZ")
+    ENV["TZ"] = "UTC+8"
+    ready("cy8", p, v)
+    tool("cy8", p, "Write", {"file_path": os.path.join(p, "fly.py"), "content": "x"})
+    tool("cy8", p, "Bash", {"command": jadd(v, "fly", "Decision=fly.py")})
+    ENV["TZ"] = "UTC-9"
+    x = stop("cy8", p)
+    if keep_tz is None:
+        ENV.pop("TZ")
+    else:
+        ENV["TZ"] = keep_tz
+    report("cy", "(flight east) a gesture already noted is not asked for again", not blocked(x), x[:300])
+
+    (a_, va), (b_, vb) = gitproj("cyaaa"), gitproj("cybbb")
+    ready("cy9", b_, vb)
+    os.makedirs(os.path.join(b_, "web"))
+    sh(os.path.join(b_, "web"), "git init -q")
+    tool("cy9", b_, "Write", {"file_path": os.path.join(b_, "web", "i.py"), "content": "x"})
+    where_ = lambda d_: subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import vault_locate, os; print(os.path.realpath(vault_locate.resolve(sys.argv[2])[1]))", BIN, d_], capture_output=True, text=True, env=ENV).stdout.strip()
+    before_ = where_(os.path.join(b_, "web"))
+    sw("attach", "--project", b_, "--to", va)
+    report("cy", "(attach) a repository inside the project follows it", before_ == vb and where_(os.path.join(b_, "web")) == va, before_ + where_(os.path.join(b_, "web")))
+    sw("attach", "--project", b_, "--to", vb)
+    report("cy", "(attach) the way back works", where_(b_) == vb, where_(b_))
+
+# cz - 0.6.0: the memory of a project is personal, it never reaches GitHub (the user's rule, 2026-12-25)
+if run("cz"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda d_, c_: subprocess.run(c_, shell=True, capture_output=True, text=True, env=genv, cwd=d_)
+    log_of = lambda v_: open(os.path.join(v_, "log.md"), encoding="utf-8").read() if os.path.exists(os.path.join(v_, "log.md")) else ""
+    hub = os.path.join(os.path.realpath(BANC), "hub.git")
+    sh(BANC, "git init -q --bare hub.git")
+
+    def online(name, old=False):
+        """A project whose origin is a GitHub address, which git turns into a local folder: a push really leaves."""
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        if old:
+            in_git(p_)
+        sh(p_, "git config user.name t; git config user.email t@t; git remote add origin https://github.com/x/" + name
+           + ".git; git config url." + hub + ".insteadOf https://github.com/x/" + name + ".git; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    sent = lambda b_: sh(hub, "git log --name-only --format= " + b_).stdout
+
+    p, v = online("czsite")
+    ready("cz1", p, v)
+    report("cz", "(git add -A) the memory is not taken", "vault" not in sh(p, "git ls-files").stdout and "a.py" in sh(p, "git ls-files").stdout)
+    tool("cz1", p, "Write", {"file_path": os.path.join(p, "b.py"), "content": "x"})
+    tool("cz1", p, "Bash", {"command": jadd(v, "KIWI", "Decision=b.py")})
+    c, o = sw("close", "--seal", "--project", p, "--session", "cz1")
+    report("cz", "(close) sealed, git sees nothing of it", c == 0 and "vault" not in sh(p, "git status --porcelain -uall").stdout and "vault" not in sh(p, "git ls-files").stdout, o)
+    x = tool("cz1", p, "Bash", {"command": "git add -A && git commit -qm b && git push -q origin HEAD:refs/heads/czsite"})
+    report("cz", "(push) the project goes, its memory does not", x != "deny" and "b.py" in sent("czsite") and "vault" not in sent("czsite"), str(x) + sent("czsite"))
+    x = tool("cz1", p, "Bash", {"command": "git add -f vault/log.md && git commit -qm m && git push -q origin HEAD:refs/heads/czsite"})
+    report("cz", "(forced in, one command) nothing left", "vault" not in sent("czsite") and "vault" in sh(p, "git ls-files").stdout, str(x))
+    for k, c_ in enumerate(("git push origin HEAD:refs/heads/czsite", "cd / && git -C '" + p + "' push", "git push --all origin", "gh repo create x --source=. --push")):
+        if c_.startswith("gh"):  # gh makes the repository, then runs git push
+            c_ = "git push origin HEAD"
+        tool("cz1", p, "Bash", {"command": c_})
+        report("cz", "(memory in a commit) does not leave: " + c_.replace(p, "P"), "vault" not in sent("--all"))
+    sh(p, "git rm -q --cached vault/log.md; git commit -qm out; git branch clean HEAD~2")
+    tool("cz1", p, "Bash", {"command": "git push origin HEAD:refs/heads/czsite"})
+    report("cz", "(taken out, but an unsent commit still holds it) does not leave", "vault" not in sent("--all"))
+    tool("cz1", p, "Bash", {"command": "git push -q origin clean"})
+    report("cz", "(another branch, clean) goes", "a.py" in sent("clean"))
+    sh(p, "git remote add disk " + hub)
+    tool("cz1", p, "Bash", {"command": "git push -q disk HEAD:refs/heads/ondisk"})
+    report("cz", "(another disk of the user) allowed", "vault" in sent("ondisk"))
+    sh(p, "git push -q disk :refs/heads/ondisk")
+
+    # wiped by git: back from the copy, and another project made in the same place never gets it
+    p, v = online("czwiped")
+    ready("cz2", p, v)
+    sh(p, jadd(v, "MANGO", "Decision=m"))
+    open(os.path.join(v, "overview.md"), "a").write("PAGEMANGO\n")
+    sw("close", "--seal", "--project", p, "--session", "none")
+    sh(p, jadd(v, "PAPAYA", "Decision=after the close"))
+    sh(p, "git clean -fdxq")
+    gone = not os.path.exists(v)
+    start("cz3", p)
+    stop("cz3", p)
+    t = log_of(v)
+    report("cz", "(git clean -x) the memory comes back, pages and notes", gone and "MANGO" in t and t.count("PAPAYA") == 1
+           and "PAGEMANGO" in open(os.path.join(v, "overview.md")).read(), t[-400:])
+    c, o = sw("check", "--project", p)
+    report("cz", "(git clean -x) its chain is intact", c == 0, o)
+    shutil.rmtree(p)
+    os.makedirs(p)
+    sh(p, "git init -q; echo z > z.py; git add -A; git commit -qm other")
+    start("cz4", p)
+    report("cz", "(another repository in the same place) never gets it", "MANGO" not in log_of(v))
+
+    # a project whose memory an older sealwiki put in git
+    p, v = online("czold", old=True)
+    ready("cz5", p, v)
+    sh(p, jadd(v, "LYCHEE", "Decision=l"))
+    open(os.path.join(p, "mine.txt"), "w").write("staged")
+    sh(p, "git add mine.txt")
+    tool("cz5", p, "Bash", {"command": "git push origin HEAD:refs/heads/czold"})
+    report("cz", "(memory in git) the push is refused", "a.py" not in sent("czold"))
+    c, o = sw("close", "--seal", "--project", p, "--session", "none")
+    report("cz", "(memory in git) the close says it and gives the command", c == 0 and "keep-local" in o, o)
+    c, o = sw("keep-local", "--project", p)
+    report("cz", "(keep-local) out of git, whole on the disk, the user's staged file left alone",
+           c == 0 and "vault" not in sh(p, "git ls-files").stdout and "LYCHEE" in log_of(v) and "mine.txt" in sh(p, "git diff --cached --name-only").stdout
+           and "vault" not in sh(p, "git status --porcelain -uall").stdout, o)
+    report("cz", "(keep-local) says that unsent commits still hold it", "TELL THE USER" in o, o)
+    back = sh(p, "git commit -qm mine; git rev-parse --abbrev-ref HEAD").stdout.strip()
+    sh(p, "git checkout -q HEAD~2; git checkout -q " + back)
+    start("cz6", p)
+    stop("cz6", p)
+    report("cz", "(keep-local, then to an old commit and back) nothing is lost", "LYCHEE" in log_of(v) and sw("check", "--project", p)[0] == 0, log_of(v)[-300:])
+    sh(BANC, "git init -q --bare disk.git")
+    sh(p, "git remote add disk " + os.path.join(os.path.realpath(BANC), "disk.git") + "; git push -q disk HEAD:refs/heads/all; git fetch -q disk")
+    tool("cz6", p, "Bash", {"command": "git push origin HEAD:refs/heads/czold"})
+    report("cz", "(its old commits already on another disk) the push to GitHub is still refused", "a.py" not in sent("czold"))
+    sh(BANC, "git init -q --bare public.git")
+    pub = os.path.join(os.path.realpath(BANC), "public.git")
+    sh(p, "git push -q --no-verify origin HEAD:refs/heads/private; git fetch -q origin; git remote add pub https://github.com/x/public.git; git config url." + pub + ".insteadOf https://github.com/x/public.git; echo n > new.py; git add new.py; git commit -qm new")
+    for c_ in ("git push pub HEAD", "git push https://github.com/x/public.git HEAD", "git push --repo=https://github.com/x/public.git", "git remote set-url origin https://github.com/x/public.git && git push origin HEAD"):
+        tool("cz6", p, "Bash", {"command": c_})
+        report("cz", "(already in a private repository) never to a new one: " + c_, not sh(pub, "git for-each-ref").stdout)
+    sh(p, "git remote set-url origin https://github.com/x/czold.git")
+    tool("cz6", p, "Bash", {"command": "git push origin HEAD:refs/heads/private 2>&1 | tail -3"})
+    report("cz", "(already in a private repository) the work goes there", "new.py" in sent("private"))
+    sh(p, "git reset -q --hard HEAD~1")
+    open(os.path.join(v, "overview.md"), "a").write("PAGELYCHEE\n")
+    sw("close", "--seal", "--project", p, "--session", "none")
+    sh(p, "git checkout -q HEAD~2")
+    start("cz8", p)
+    sh(p, jadd(v, "GUAVA", "Decision=on the old commit"))
+    sw("repair", "--project", p)
+    sw("close", "--seal", "--project", p, "--session", "none")
+    sh(p, "git checkout -qf " + back)
+    start("cz9", p)
+    stop("cz9", p)
+    t = log_of(v)
+    report("cz", "(closed on an old commit, then back) pages and notes are all there", "LYCHEE" in t and "GUAVA" in t
+           and "PAGELYCHEE" in open(os.path.join(v, "overview.md")).read() and sw("check", "--project", p)[0] == 0, t[-500:])
+    q = os.path.join(os.path.dirname(p), "czclone")
+    p2, v2 = online("czorig")
+    sh(p2, "git clone -q . " + q)
+    start("cz10", q)
+    x = tool("cz10", q, "Write", {"file_path": os.path.join(q, "n.py"), "content": "x"})
+    report("cz", "(clone) gets a memory of its own, without a question", x != "deny" and os.path.exists(os.path.join(q, "vault", "log.md")), str(x))
+    sh(p, "git worktree add -q ../czwt -b hot")
+    wt = os.path.join(os.path.dirname(p), "czwt")
+    start("cz7", wt)
+    x = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import vault_locate, os; print(os.path.realpath(vault_locate.resolve(sys.argv[2])[1]))", BIN, wt], capture_output=True, text=True, env=ENV).stdout.strip()
+    report("cz", "(worktree) shares the memory of its project", x == v, x)
+
+# da - 0.6.0: git itself refuses the push, and a fresh copy of the memory survives git (a fresh reviewer, 2026-12-26)
+if run("da"):
+    ENV.pop("SEALWIKI_SNAP_LIMIT", None)
+    genv = dict(ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    sh = lambda d_, c_: subprocess.run(["bash", "-c", c_], capture_output=True, text=True, env=genv, cwd=d_)
+    page = lambda v_, n_: open(os.path.join(v_, n_), encoding="utf-8").read() if os.path.exists(os.path.join(v_, n_)) else ""
+    top_ = os.path.realpath(BANC)
+
+    def online(name, old=False):
+        p_, v_ = map(os.path.realpath, mkproj(name))
+        if old:
+            in_git(p_)
+        sh(BANC, "git init -q --bare da-" + name + ".git")
+        sh(p_, "git config user.name t; git config user.email t@t; git remote add origin https://github.com/x/" + name + ".git; git config url."
+           + top_ + "/da-" + name + ".git.insteadOf https://github.com/x/" + name + ".git; git checkout -q -b main; echo a > a.py; git add -A; git commit -qm init")
+        return p_, v_
+
+    left = lambda name: "log.md" in sh(os.path.join(top_, "da-" + name + ".git"), "git log --all --name-only --format=").stdout
+    refs_ = lambda name: sh(os.path.join(top_, "da-" + name + ".git"), "git for-each-ref --format='%(refname:short)'").stdout.split()
+
+    p, v = online("dapush")
+    ready("da1", p, v)
+    sh(p, "git push -q origin main; git checkout -q -b old; git add -f vault; git commit -qm old; git tag held; git checkout -qf main")
+    for c_ in ("git push origin old", "git push --tags", "git push --all origin", "git push origin 'refs/heads/*:refs/heads/*'", "git merge -q old -m m && git push origin main",
+               "git push", "if git push origin main; then echo; fi", "bash -c 'git push origin main'", "eval 'git push origin main'", "P='" + p + "'; cd /; cd \"$P\" && git push origin main",
+               "cd / && git --git-dir='" + p + "/.git' --work-tree='" + p + "' push origin main", "git -c alias.x=push x origin main", "git \\\n push origin main",
+               "git push --mirror origin", "git subtree push --prefix=vault origin mem"):
+        tool("da1", p, "Bash", {"command": c_})
+        report("da", "(push) the memory stays: " + c_.replace(p, "P").replace("\n", " "), not left("dapush"), str(refs_("dapush")))
+    report("da", "(push) going around the hook is refused", tool("da1", p, "Bash", {"command": "git push --no-verify origin main"}) == "deny" and tool("da1", p, "Bash", {"command": "git -c core.hooksPath=/x push origin main"}) == "deny")
+    report("da", "(gist) a page of the memory is refused", tool("da1", p, "Bash", {"command": "gh gist create vault/log.md"}) == "deny")
+    sh(p, "git push origin old")
+    report("da", "(push typed by the user) refused too", not left("dapush"))
+    sh(p, "git reset -q --hard origin/main")
+    for c_ in ("mkdir -p dist; echo 1 > dist/a.js; echo dist > .gitignore; git add -f dist/a.js && git commit -qm d && git push origin main 2>&1 | tail -3", "git push origin --delete nothing; git commit -q --allow-empty -m 'git push later' && git push -o x origin main; git push origin main"):
+        tool("da1", p, "Bash", {"command": c_})
+        report("da", "(ordinary work) goes: " + c_[-40:], sh(p, "git rev-parse main").stdout == sh(os.path.join(top_, "da-dapush.git"), "git rev-parse main").stdout)
+
+    # the hooks of the project go on
+    p, v = online("dahook")
+    os.makedirs(os.path.join(p, "myhooks"))
+    for n_ in ("pre-push", "pre-commit"):
+        open(os.path.join(p, "myhooks", n_), "w").write("#!/bin/sh\ncat >> $HOME/ran-" + n_ + " </dev/stdin\necho ran >> $HOME/ran-" + n_ + "\n")
+        os.chmod(os.path.join(p, "myhooks", n_), 0o755)
+    for k, where in enumerate(("git config core.hooksPath myhooks", "git config --unset core.hooksPath; cp myhooks/pre-* .git/hooks/")):
+        sh(p, where)
+        start("da2", p)
+        start("da3", p)
+        for n_ in ("pre-push", "pre-commit"):
+            if os.path.exists(os.path.join(ENV["HOME"], "ran-" + n_)):
+                os.remove(os.path.join(ENV["HOME"], "ran-" + n_))
+        sh(p, "echo " + str(k) + " > c.py; git add c.py; git commit -qm c </dev/null; git push -q origin main")
+        t_ = [page(ENV["HOME"], "ran-" + n_) for n_ in ("pre-push", "pre-commit")]
+        report("da", "(his own hooks, " + where[:34] + ") still run once, with what git gives them", all(x_.count("ran") == 1 for x_ in t_) and "refs/heads/main" in t_[0], str(t_))
+        sh(p, "git add -f vault; git commit -qm bad </dev/null; git push -q origin main")
+        report("da", "(his own hooks, " + where[:34] + ") the memory stays", not left("dahook"))
+        sh(p, "git reset -q --soft HEAD~1; git rm -rq --cached vault")
+
+    p, v = online("daoldhook")  # made by 0.5.9: hooks in .sealwiki/hooks, those of the project chained there
+    os.makedirs(os.path.join(p, ".husky"))
+    os.makedirs(os.path.join(p, ".sealwiki", "hooks"), exist_ok=True)
+    open(os.path.join(p, ".husky", "pre-commit"), "w").write("#!/bin/sh\necho ran >> $HOME/ran-husky\n")
+    open(os.path.join(p, ".sealwiki", "hooks", "pre-commit"), "w").write("#!/bin/sh\nif [ -f /gone ]; then exit 1; fi\nexec " + p + '/.husky/pre-commit "$@"\n')
+    for f_ in (".husky/pre-commit", ".sealwiki/hooks/pre-commit"):
+        os.chmod(os.path.join(p, f_), 0o755)
+    sh(p, "git config core.hooksPath .sealwiki/hooks")
+    start("dah", p)
+    sh(p, "rm -rf .sealwiki/hooks; echo 1 > h.py; git add h.py; git commit -qm h; git add -f vault; git commit -qm bad; git push -q origin main")
+    report("da", "(hooks set by an older sealwiki) those of the project run, the memory stays", page(ENV["HOME"], "ran-husky").count("ran") == 2 and not left("daoldhook"), page(ENV["HOME"], "ran-husky") + sh(p, "git config core.hooksPath").stdout)
+
+    # what git takes comes back
+    def wiped(label, name, before, after, cmds, words, old=False, closed=True):
+        """before: prepares the repository. Then a note, pages, maybe a close; then git."""
+        p_, v_ = online(name, old)
+        ready("dw" + name, p_, v_)
+        sh(p_, before)
+        if old:
+            sw("keep-local", "--project", p_)
+        sh(p_, jadd(v_, "MANGO", "Decision=m"))
+        if closed:
+            sw("close", "--seal", "--project", p_, "--session", "none")
+        sh(p_, jadd(v_, "PAPAYA", "Decision=p"))
+        open(os.path.join(v_, "overview.md"), "a").write("PAGEONE\n")
+        open(os.path.join(v_, "02-decisions", "blue.md"), "w").write("PAGETWO\n")
+        stop("dw" + name, p_)
+        for c_ in cmds:
+            tool("dw" + name, p_, "Bash", {"command": c_})
+        q_ = after(p_) if after else p_
+        w_ = os.path.join(q_, "vault")
+        start("dx" + name, q_)
+        t_ = page(w_, "log.md") + page(w_, "overview.md") + page(w_, "02-decisions/blue.md")
+        report("da", "(" + label + ") nothing is lost", all(t_.count(x_) >= 1 for x_ in ("MANGO", "PAPAYA", "PAGEONE", "PAGETWO") + words) and sw("check", "--project", q_)[0] == 0, t_[-600:])
+        return p_, v_
+
+    wiped("never closed, git clean -x", "dw1", "true", None, ["git clean -fdxq"], (), closed=False)
+    wiped("history rewritten, git clean -x", "dw2", "true", None, ["git commit -q --amend -m other; git clean -fdxq"], ())
+
+    def moved(p_):
+        os.rename(p_, p_ + "new")
+        start("dm", p_ + "new")
+        sh(p_ + "new", "git clean -fdxq")
+        return p_ + "new"
+    wiped("project renamed, then git clean -x", "dw3", "true", moved, [], ())
+    wiped("to a branch that holds an old memory and back, one command", "dw4", "git branch feat", None, ["git checkout -q feat && git checkout -q main"], (), old=True)
+    wiped("the same in two commands", "dw5", "git branch feat", None, ["git checkout -q feat", "git checkout -q main"], (), old=True)
+    wiped("merge of a branch that changed the memory", "dw6", "git checkout -q -b feat; echo OLDPAGE >> vault/overview.md; git commit -qam page; git checkout -q main", None,
+          ["git merge feat -m m", "git rm -rq --cached vault; git commit -qm merged"], (), old=True)
+
+    # an upgraded project, its memory still in git, and a branch older than the memory
+    p, v = online("dalegacy")
+    ready("de1", p, v)
+    sh(p, "git branch legacy; rm vault/.gitignore; git add -f vault; git commit -qm memory; rm -rf .git/sealwiki")
+    start("de1", p)
+    stop("de1", p)
+    tool("de1", p, "Bash", {"command": "git checkout -q legacy"})
+    stop("de1", p)
+    for n_, w_ in (("todo.md", "TODOLEGACY"), ("overview.md", "PAGELEGACY")):
+        open(os.path.join(v, n_), "a").write(w_ + "\n")
+    sh(p, jadd(v, "NOTELEGACY", "Decision=x"))
+    stop("de1", p)
+    tool("de1", p, "Bash", {"command": "git checkout -q main"})
+    stop("de1", p)
+    t = page(v, "todo.md") + page(v, "overview.md") + page(v, "log.md")
+    report("da", "(memory in git, pages changed on a branch without it) they are there on the way back", all(w_ in t for w_ in ("TODOLEGACY", "PAGELEGACY", "NOTELEGACY")) and sw("check", "--project", p)[0] == 0, t[-500:])
+
+    # a bare repository and its worktrees
+    r_ = os.path.join(HOME, "Projects", "dabare")
+    os.makedirs(r_)
+    sh(r_, "git init -q --bare .bare; echo 'gitdir: ./.bare' > .git; T=$(git mktree </dev/null); C=$(git commit-tree $T -m init); git update-ref refs/heads/main $C; git worktree add -q main main; git worktree add -q feat -b feat; git worktree add -q fix -b fix")
+    feat, fix = os.path.join(r_, "feat"), os.path.join(r_, "fix")
+    start("de2", feat)
+    tool("de2", feat, "Write", {"file_path": os.path.join(feat, "b.py"), "content": "x"})
+    sh(feat, jadd(os.path.join(feat, "vault"), "BAREMANGO", "Decision=b.py"))
+    stop("de2", feat)
+    start("de3", fix)
+    sh(fix, "git -C ../feat add -A; git -C ../feat commit -qm b; git worktree remove --force ../feat")
+    start("de4", fix)
+    x = tool("de4", fix, "Write", {"file_path": os.path.join(fix, "q.py"), "content": "x"})
+    report("da", "(the worktree that held the memory is removed) another one takes it", not os.path.exists(feat) and x != "deny" and "BAREMANGO" in page(os.path.join(fix, "vault"), "log.md"), str(x) + str(os.listdir(r_)))
+
+    # other tools that write hooks
+    p, v = online("datools")
+    H_ = os.path.join(p, ".git", "hooks", "pre-push")
+    open(H_, "w").write("#!/bin/sh\necho ran >> $HOME/ran-first\n")
+    os.chmod(H_, 0o755)
+    start("de5", p)
+    os.rename(H_, H_ + ".legacy")  # what `pre-commit install -t pre-push` does
+    open(H_, "w").write("#!/bin/sh\nD=$(git rev-parse --git-common-dir)/hooks; [ -n \"$LOOP\" ] && exit 1; export LOOP=1\nin=$(cat); printf '%s\\n' \"$in\" | $D/pre-push.legacy \"$@\" || exit 1\necho ran >> $HOME/ran-tool\n")
+    os.chmod(H_, 0o755)
+    start("de6", p)
+    x = sh(p, "git push -q origin main; echo rc $?").stdout
+    report("da", "(pre-commit installed after sealwiki) the push goes, both hooks run", "rc 0" in x and page(ENV["HOME"], "ran-first").count("ran") == 1 and page(ENV["HOME"], "ran-tool").count("ran") == 1, x)
+    sh(p, "git add -f vault; git commit -qm bad; git push -q origin main")
+    report("da", "(pre-commit installed after sealwiki) the memory stays", not left("datools"))
+    for forced in ("lfs", "lfs2"):
+        os.path.exists(H_ + ".legacy") and os.remove(H_ + ".legacy")
+        open(H_, "w").write("#!/bin/sh\n# " + forced + "\n")
+        start("de7", p)
+    report("da", "(a tool takes our place) the first hook of the user is never lost", "ran-first" in sh(p, "cat .git/hooks/*").stdout)
+    sh(p, "git push -q origin main")
+    report("da", "(a tool takes our place) the memory stays", not left("datools"))
+
+    p, v = online("dahusky")
+    open(os.path.join(p, "prepare.sh"), "w").write("mkdir -p .husky/_; printf '#!/bin/sh\\necho ran >> $HOME/ran-h\\n' > .husky/_/pre-push; printf '#!/bin/sh\\nexit 1\\n' > .husky/_/commit-msg; chmod +x .husky/_/*; git config core.hooksPath .husky/_\n")
+    open(os.path.join(p, "package.json"), "w").write('{"scripts": {"prepare": "husky"}}')
+    ready("de8", p, v)
+    sh(p, "git add -f vault; git commit -qm bad")
+    tool("de8", p, "Bash", {"command": "sh prepare.sh && git push -q origin main"})
+    sh(p, "sh prepare.sh; git push -q origin main")
+    report("da", "(Husky installed, then a push in the same command, then one typed by the user) the memory stays", not left("dahusky"))
+    c = sh(p, "echo 1 > k.py; git add k.py; git commit -qm k")
+    report("da", "(a Husky hook added meanwhile) runs at once", c.returncode != 0)
+    sh(p, "git reset -q --soft HEAD~1; git rm -rqf --cached vault; git push -q origin HEAD:refs/heads/ok")
+    report("da", "(Husky) its pre-push still runs", page(ENV["HOME"], "ran-h").count("ran") == 1, page(ENV["HOME"], "ran-h"))
+
+    # what is removed on purpose stays removed
+    p, v = online("dagone")
+    ready("de9", p, v)
+    sh(p, jadd(v, "SECRETPW", "Decision=hunter2"))
+    stop("de9", p)
+    sw("close", "--seal", "--project", p, "--session", "none")
+    sh(p, jadd(v, "SECRETPX", "Decision=hunter3"))
+    stop("de9", p)
+    t = page(v, "log.md")
+    i_ = [k_ for k_ in range(len(t)) if t.startswith("## [", k_) and "] SECRETPX" in t[k_:k_ + 40]][0]
+    open(os.path.join(v, "log.md"), "w").write(t[:i_].rstrip("\n") + "\n")
+    c, o = sw("repair", "--forget", "--project", p)
+    sh(p, "git commit -q --allow-empty -m user")
+    stop("de9", p)
+    start("dea", p)
+    report("da", "(repair --forget) what was taken out never comes back", "hunter3" not in page(v, "log.md") and "hunter2" in page(v, "log.md")
+           and "hunter3" not in sh(p, "cat .git/sealwiki/memory/vault/vault/log.md").stdout, o)
+    ask = lambda s_, d_: subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": s_, "cwd": d_, "hook_event_name": "UserPromptSubmit", "prompt": "hello"}), capture_output=True, text=True, env=ENV).stdout
+    shutil.rmtree(v, ignore_errors=True)
+    x = ask("dea", p)
+    report("da", "(memory gone, nobody knows why) it is put back, and it is said", "hunter2" in page(v, "log.md") and "put back" in x, x[:400])
+    shutil.rmtree(v, ignore_errors=True)
+    x = ask("dea", p)
+    kept_ = x.split("kept here: ")[1].split(" ;")[0].split("; tell")[0] if "kept here: " in x else ""
+    report("da", "(memory removed on purpose) it is not put back, and the user is told where its copy is", not os.path.exists(v) and "hunter2" in page(kept_, "log.md"), x[:400])
+
+    p, v = online("dakeep", old=True)
+    open(os.path.join(v, "02-decisions", "old.md"), "w").write("V1\n")
+    sh(p, "git add -A; git commit -qm v1")
+    open(os.path.join(v, "02-decisions", "old.md"), "w").write("V2\n")
+    sh(p, "git add -A; git commit -qm v2")
+    ready("deb", p, v)
+    sw("keep-local", "--project", p)
+    stop("deb", p)
+    tool("deb", p, "Bash", {"command": "echo V1 > vault/02-decisions/old.md; git commit -q --allow-empty -m x; git commit -q --allow-empty -m y"})
+    stop("deb", p)
+    a_ = page(v, "02-decisions/old.md")
+    tool("deb", p, "Bash", {"command": "rm vault/02-decisions/old.md; git commit -q --allow-empty -m x"})
+    stop("deb", p)
+    report("da", "(old project) an older version put back, a page removed: never undone", a_ == "V1\n" and not os.path.exists(os.path.join(v, "02-decisions", "old.md")), a_)
+    sh(p, "git reset -q --soft $(git rev-list --max-parents=0 HEAD); git commit -qm one; git branch -f held HEAD@{3}")
+    for c_ in ("bash -c 'git push --no-verify origin held'", "timeout 60 git push --no-verify origin held", "if git push --no-verify origin held; then echo; fi"):
+        report("da", "(going around, inside another command) refused: " + c_[:24], tool("deb", p, "Bash", {"command": c_}) == "deny")
+    sh(p, "git checkout -q --orphan first; git add -f vault; git commit -qm rootcommit; git config log.showRoot false; git push -q origin first")
+    report("da", "(memory in the very first commit, log.showRoot off) it stays", not left("dakeep"))
+
+    # git changed the memory and left no trace of it
+    for k_, c_ in enumerate(("git merge feat -m m || git merge --abort", "git cherry-pick feat || git cherry-pick --abort", "git merge --no-commit feat; git merge --abort", "git checkout feat -- . && git reset -q --hard")):
+        n_ = "daabort%d" % k_
+        p, v = online(n_, old=True)
+        ready("dec", p, v)
+        sh(p, "git checkout -qb feat; echo OLD >> vault/overview.md; echo OLD >> vault/todo.md; git commit -qam feat; git checkout -q main")
+        sw("keep-local", "--project", p)
+        for w_ in ("overview.md", "todo.md"):
+            open(os.path.join(v, w_), "a").write("MINE\n")
+        stop("dec", p)
+        tool("dec", p, "Bash", {"command": c_})
+        stop("dec", p)
+        report("da", "(old project) pages intact after: " + c_, page(v, "overview.md").count("MINE") == 1 and page(v, "todo.md").count("MINE") == 1, page(v, "todo.md")[-200:])
+
+    tool("dec", p, "Bash", {"command": c_})
+    stop("dec", p)
+    ask("dec", p)
+    p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort0"), os.path.join(os.path.dirname(p), "daabort0", "vault")))
+    for turn_ in (2, 3):
+        tool("dec", p, "Bash", {"command": "git merge feat -m m || git merge --abort"})
+        stop("dec", p)
+    report("da", "(old project) the same merge given up three times in an hour: pages intact", page(v, "overview.md").count("MINE") == 1 and page(v, "todo.md").count("MINE") == 1)
+
+    # an older copy of the memory is not the memory
+    p, v = online("danested", old=True)
+    sh(p, "mkdir -p .claude/worktrees; echo .claude/ >> .git/info/exclude; git worktree add -q .claude/worktrees/hot -b hotin; mkdir docs; cp -R vault docs/bak; rm -f docs/bak/.gitignore; git add docs; git commit -qm bak")
+    ready("del", p, v)
+    sw("keep-local", "--project", p)
+    sh(p, jadd(v, "AFTERNEST", "Decision=x"))
+    stop("del", p)
+    tool("del", p, "Bash", {"command": "git clean -fdxq"})
+    ask("del", p)
+    report("da", "(an older copy in a nested worktree and in a backup, then git clean) the memory is back", "AFTERNEST" in page(v, "log.md"), sh(p, "ls .git/sealwiki/removed").stdout)
+
+    # hooks set by a file git includes, or for one worktree only
+    for n_, c_ in (("dainc", "printf '[core]\\nhooksPath = ~/teamhooks\\n' > ~/work.cfg; git config --global include.path '~/work.cfg'"), ("dawtc", "git config --global --unset include.path; git config extensions.worktreeConfig true; git config --worktree core.hooksPath ~/teamhooks")):
+        p, v = online(n_)
+        sh(p, "mkdir -p ~/teamhooks; printf '#!/bin/sh\\necho ran >> $HOME/ran-team\\n' > ~/teamhooks/pre-push; chmod +x ~/teamhooks/pre-push; " + c_)
+        ready("ded", p, v)
+        sh(p, "echo 1 > ok.py; git add ok.py; git commit -qm ok; git push -q origin main")
+        report("da", "(" + n_ + ") the hook of the team still runs", page(ENV["HOME"], "ran-team").count("ran") == 1, page(ENV["HOME"], "ran-team"))
+        sh(p, "rm ~/ran-team; git add -f vault; git commit -qm bad; git push -q origin main")
+        report("da", "(" + n_ + ") the memory stays", not left(n_))
+    sh(p, "git config --global --unset include.path; true")
+
+    # a clean from a sub-folder, or crossed by another session
+    p, v = online("damono")
+    a_ = os.path.join(p, "apps", "a")
+    os.makedirs(a_)
+    sh(p, "echo 1 > apps/a/x; git add -A; git commit -qm a")
+    sw("init", "--project", a_, "--name", "a")
+    v = os.path.join(a_, "vault")
+    sh(a_, jadd(v, "MONOMANGO", "Decision=x"))
+    for turn_ in (1, 2):
+        stop("dee", a_)
+        sh(a_, "git clean -fdxq")
+        x = ask("dee", a_)
+        report("da", "(git clean from a sub-folder, %d) the memory is back" % turn_, "MONOMANGO" in page(v, "log.md"), x[:300])
+    sh(p, "mv apps/a apps/web")
+    ask("dee", os.path.join(p, "apps", "web"))
+    report("da", "(folder of the memory renamed) no ghost of the old one", not os.path.exists(a_) and "MONOMANGO" in page(os.path.join(p, "apps", "web", "vault"), "log.md"))
+    p, v = online("darace")
+    ready("def", p, v)
+    open(os.path.join(v, "02-decisions", "blue.md"), "w").write("RACEPAGE\n")
+    stop("def", p)
+    shutil.rmtree(os.path.join(p, ".sealwiki"))
+    os.remove(os.path.join(v, "02-decisions", "blue.md"))
+    stop("def", p)
+    shutil.rmtree(v, ignore_errors=True)
+    ask("def", p)
+    report("da", "(a turn ends in the middle of a git clean) all is back", "RACEPAGE" in page(v, "02-decisions/blue.md") and page(v, "log.md") != "", str(os.path.exists(v)))
+
+    # git does not see the memory, a search does (ripgrep and the grep of Claude Code obey "*" in a .gitignore)
+    p, v = online("dagrep")
+    ready("dem", p, v)
+    sh(p, jadd(v, "GREPMANGO", "Decision=x"))
+    lines_ = page(v, ".gitignore").splitlines()
+    report("da", "(search) git sees nothing of the memory, and nothing hides it from a search", "vault" not in sh(p, "git status --porcelain -uall").stdout and "*" not in lines_ and "!*" in page(v, ".ignore")
+           and (not shutil.which("rg") or "GREPMANGO" in sh(p, "rg GREPMANGO .").stdout), str(lines_))
+    open(os.path.join(v, ".gitignore"), "w").write("# the memory of this project stays on this computer: never in git\n*\n")
+    os.remove(os.path.join(v, ".ignore"))
+    sh(p, "rm -rf .git/sealwiki .git/hooks/pre-push")
+    start("den", p)
+    report("da", "(search) a memory hidden the old way is searchable again", "*" not in page(v, ".gitignore").splitlines() and "!*" in page(v, ".ignore") and "vault" not in sh(p, "git status --porcelain -uall").stdout, page(v, ".gitignore"))
+
+    # half for the project, half personal
+    mine_ = os.path.join(ENV["HOME"], "sealwiki-personal", "vault")
+    talk = lambda s_, d_, t_: subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": s_, "cwd": d_, "hook_event_name": "UserPromptSubmit", "prompt": t_}), capture_output=True, text=True, env=ENV)
+    for k_, (t_, n_, w_, m_, b_) in enumerate((
+            ("The client prefers blue buttons on the checkout. Also my dentist is on Thursday, remember it", "dentist on Thursday", "blue buttons", "dentist", False),
+            ("We decide to ship the release on Friday. Also remember my dentist on Friday", "dentist on Friday", "ship the release", "dentist", True),
+            ("On décide de livrer la version vendredi. Et note mon dentiste vendredi matin", "dentiste vendredi matin", "livrer la version", "dentiste", True),
+            ("We decide to ship the release on Friday", "dentist on Friday", "ship the release", "", True),
+            ("We decide to use Postgres for the shop, and personal: I decided to go to Rome in May", "go to Rome in May", "use Postgres", "Rome", True),
+            ("The client wants the page in green and my dentist is now Dr Vauquelin", "dentist Dr Vauquelin", "in green", "Vauquelin", False),
+            ("Au passage, rien à voir : on a décidé que notre dentiste sera le docteur Vauquelin", "Le dentiste sera le docteur Vauquelin", "", "Vauquelin", False))):
+        p, v = online("dahalf%d" % k_)
+        s_ = "dehalf%d" % k_
+        ready(s_, p, v)
+        talk(s_, p, t_)
+        tool(s_, p, "Bash", {"command": jadd(mine_, "Note", "Decision=" + n_)})
+        x = blocked(stop(s_, p))
+        if x:  # the decision of the project is still asked for, although the other one was noted
+            tool(s_, p, "Bash", {"command": jadd(v, "Said", "Decision=" + w_.split()[-1])})
+            x = not blocked(stop(s_, p))
+        sw("close", "--seal", "--project", p, "--session", s_)
+        t = page(v, "log.md")
+        report("da", "(message for the project and personal, %d) each part in its memory" % k_, x == b_ and (not w_ or w_ in t) and (not m_ or m_ not in t and m_ in page(mine_, "log.md")), str(x) + t[-500:])
+
+    # the lines of a message, and the notes made with the MCP tool
+    for k_, t_ in enumerate(("Perso : dentiste jeudi\nPasse le panier en Postgres", "Perso : dentiste jeudi\n\nPasse le panier en Postgres", "Personal: dentiste jeudi then passe le panier en Postgres")):
+        p, v = online("daline%d" % k_)
+        ready("deline%d" % k_, p, v)
+        talk("deline%d" % k_, p, t_)
+        tool("deline%d" % k_, p, "Bash", {"command": jadd(mine_, "Note", "Decision=dentiste jeudi")})
+        stop("deline%d" % k_, p)
+        sw("close", "--seal", "--project", p, "--session", "deline%d" % k_)
+        t = page(v, "log.md")
+        report("da", "(line after line, %d) the request stays in the project, the rest leaves a trace" % k_, "en Postgres" in t and "dentiste" not in t and "[demande personnelle" in t, t[-400:])
+    p, v = online("damcp")
+    ready("demcp", p, v)
+    talk("demcp", p, "Remember my cardiologist appointment on Thursday")
+    given_ = {"vault": mine_, "title": "Cardiologist", "fields": {"Decision": "cardiologist appointment on Thursday"}}
+    for event_, more_ in (("PreToolUse", {}), ("PostToolUse", {"tool_response": {"content": "APPENDED entry 1 to log.md"}})):
+        subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps(dict({"session_id": "demcp", "cwd": p, "hook_event_name": event_, "tool_name": "mcp__plugin_sealwiki_sealwiki__journal_add", "tool_input": given_}, **more_)), capture_output=True, text=True, env=ENV)
+    sh(p, jadd(mine_, "Cardiologist", "Decision=cardiologist appointment on Thursday"))  # what the MCP server does
+    stop("demcp", p)
+    sw("close", "--seal", "--project", p, "--session", "demcp")
+    report("da", "(MCP note) a personal request leaves the project", "cardiologist" not in page(v, "log.md") and "[demande personnelle" in page(v, "log.md") and "cardiologist appointment" in page(mine_, "log.md"), page(v, "log.md")[-400:])
+
+    # one old page brought back does not switch the copy off
+    for k_, c_ in enumerate(("git checkout feat -- vault/overview.md", "git add -f vault/overview.md", "git checkout feat -- vault/overview.md && git commit -qm page")):
+        p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort%d" % k_), os.path.join(os.path.dirname(p), "daabort%d" % k_, "vault")))
+        if not os.path.isdir(v):
+            break
+        sw("keep-local", "--project", p)
+        ready("deback%d" % k_, p, v)
+        tool("deback%d" % k_, p, "Bash", {"command": c_})
+        note_ = "BACKPAPAYA%d" % k_
+        tool("deback%d" % k_, p, "Bash", {"command": jadd(v, note_, "Decision=x")})
+        tool("deback%d" % k_, p, "Bash", {"command": "git clean -fdxq"})
+        stop("deback%d" % k_, p)
+        report("da", "(old page brought back, %d) the memory still comes back after a clean" % k_, note_ in page(v, "log.md"), str(sorted(os.listdir(v))) + sh(p, "git log --oneline -3; git branch").stdout)
+
+    # what stays in the project, what leaves it
+    sys.path.insert(0, BIN)
+    import personal
+    dent_, stay_, away_ = "dentist appointment on Thursday", "checkout", "dentist"
+    for t_, n_, w_, m_ in (
+            ("Add the Stripe checkout page, remember my dentist appointment on Thursday", dent_, stay_, away_),
+            ("Remember my dentist appointment on Thursday, and add the Stripe checkout page", dent_, stay_, away_),
+            ("Remember my dentist appointment on Thursday, add the Stripe checkout page", dent_, stay_, away_),
+            ("Add the Stripe checkout page - remember my dentist appointment on Thursday", dent_, stay_, away_),
+            ("Add the Stripe checkout page (remember my dentist appointment on Thursday)", dent_, stay_, away_),
+            ("Finish the checkout page today because my dentist appointment is on Thursday", dent_, stay_, away_),
+            ("Add the checkout page of the client shop. Remember my dentist on Thursday", "dentist Thursday, said while working on the checkout page of the client shop", stay_, away_),
+            ("Decidimos usar Postgres para la tienda y recuerda mi cita con el dentista el jueves", "cita con el dentista el jueves", "Postgres", "dentista"),
+            ("On decide de prendre Postgres pour la boutique, note aussi mon rendez vous chez le dentiste jeudi", "rendez-vous chez le dentiste jeudi", "Postgres", "dentiste"),
+            ("The budget for the site is 3000 euros. My rent budget is 900 euros, note it", "rent budget 900 euros", "3000", "rent"),
+            ("The dentist wants the appointment page in green. Also remember my dentist appointment on Thursday", dent_, "green", "Thursday"),
+            ("Add a page about hotels in Rome. Remember my trip to Rome in May, hotels are booked", "trip to Rome in May, hotels booked", "Add a page", "my trip"),
+            ("The client Paul wants a wedding page. Remember the wedding of my brother Paul", "wedding of brother Paul", "wants", "brother"),
+            ("Le client veut un bouton vert. Et mon dentiste est le docteur Vauquelin, rendez-vous vendredi matin", "dentiste docteur Vauquelin, rendez-vous vendredi matin", "bouton vert", "rendez-vous"),
+            ("OK, do it. Remember my dentist appointment on Thursday", dent_, "OK, do it.", away_),
+            ("Fix the login. Personal: my wife is pregnant", "Sa femme est enceinte", "login", "pregnant"),
+            ("For today:\n- fix the checkout\n- remember my dentist appointment\ndef total(cart):\n    return sum(cart)", dent_, "For today:\n- fix the checkout\n", away_),
+            ("def total(cart):\n    return sum(cart)\nRemember my dentist appointment", dent_, "def total(cart):\n    return sum(cart)", away_)):
+        here_, own_ = personal.share(t_, n_)
+        report("da", "(kept in the project) " + t_[:60].replace("\n", " "), w_ in here_ and w_ not in own_ and m_ in own_ and m_ not in here_, repr((here_, own_)))
+    clock_ = time.time()
+    personal.share("a" + " " * 200000 + "b, my dentist. " * 20000, dent_)
+    report("da", "(kept in the project) a very long message is read at once", time.time() - clock_ < 2, str(time.time() - clock_))
+
+    # a page brought back on purpose
+    p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort0"), os.path.join(os.path.dirname(p), "daabort0", "vault")))
+    tool("dec", p, "Bash", {"command": "git restore --source=feat vault/overview.md"})
+    stop("dec", p)
+    report("da", "(old project) a page restored by name stays as asked", "MINE" not in page(v, "overview.md") and "OLD" in page(v, "overview.md"), page(v, "overview.md")[-200:])
+
+    # a worktree made while the memory was in git, then the memory leaves git
+    p, v = online("daoldwt", old=True)
+    sh(p, "git worktree add -q ../daoldwttree -b hotwt")
+    wt = os.path.join(os.path.dirname(p), "daoldwttree")
+    ready("dei", p, v)
+    start("dej", wt)
+    stop("dej", wt)
+    sw("keep-local", "--project", p)
+    sh(p, jadd(v, "AFTERKEEP", "Decision=x"))
+    tool("dej", wt, "Bash", {"command": "git merge -q main"})
+    start("dek", wt)
+    x = tool("dek", wt, "Write", {"file_path": os.path.join(wt, "n.py"), "content": "x"})
+    report("da", "(worktree older than keep-local, main merged in) it shares the memory of the project", x != "deny" and not os.path.exists(os.path.join(wt, "vault")) and "AFTERKEEP" in page(v, "log.md"), str(x) + str(os.listdir(wt)))
+
+    # a newer version of a page on the way back
+    p, v = online("danewer")
+    ready("deg", p, v)
+    sh(p, "git branch legacy; rm vault/.gitignore; git add -f vault; git commit -qm memory; rm -rf .git/sealwiki; git checkout -qb feat; echo FEATTODO >> vault/todo.md; git commit -qam ft; git checkout -q main")
+    stop("deg", p)
+    tool("deg", p, "Bash", {"command": "git checkout -q legacy"})
+    stop("deg", p)
+    open(os.path.join(v, "todo.md"), "a").write("LEGACYEDIT\n")
+    stop("deg", p)
+    tool("deg", p, "Bash", {"command": "git checkout -q feat"})
+    x = ask("deg", p)
+    report("da", "(page changed on two branches) the version of this branch stays, the other is kept and said", "FEATTODO" in page(v, "todo.md") and "LEGACYEDIT" not in page(v, "todo.md") and "LEGACYEDIT" in sh(p, "cat .git/sealwiki/memory/vault/before/todo.md").stdout and "todo.md" in x, x[:300])
+
+    # something personal said inside a project
+    p, v = online("daperso")
+    ready("deh", p, v)
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "UserPromptSubmit", "prompt": "Personal: we decide that my doctor is now Dr PERVENCHEX"}), capture_output=True, text=True, env=ENV)
+    mine_ = os.path.join(ENV["HOME"], "sealwiki-personal", "vault")
+    c_ = jadd(mine_, "Doctor", "Decision=Dr PERVENCHEX")
+    tool("deh", p, "Bash", {"command": c_})
+    report("da", "(something personal said inside a project) noted there, it is not asked again", not blocked(stop("deh", p)))
+    sw("close", "--seal", "--project", p, "--session", "none")
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "SessionEnd"}), capture_output=True, text=True, env=ENV)
+    report("da", "(something personal said inside a project) it goes to the personal memory only", "PERVENCHEX" in page(mine_, "log.md") and "PERVENCHEX" not in page(v, "log.md"), page(v, "log.md")[-500:])
+
+    p, v = online("dapull", old=True)
+    sh(p, "git push -q --no-verify origin main")
+    q = os.path.join(os.path.dirname(p), "dapulltwo")
+    sh(p, "git clone -q " + top_ + "/da-dapull.git " + q)
+    ready("da5", q, os.path.join(q, "vault"))
+    open(os.path.join(q, "vault", "todo.md"), "a").write("NOTPUSHED\n")
+    sh(q, "git update-index --assume-unchanged vault/todo.md; git update-index --no-assume-unchanged vault/todo.md; git stash -q; git stash apply -q")
+    sw("keep-local", "--project", p)
+    sh(p, "git push -q origin main")
+    sh(q, "git stash -q")
+    tool("da5", q, "Bash", {"command": "git pull -q"})
+    start("da6", q)
+    report("da", "(pull of a commit that took the memory out of git) the memory of the other clone stays", "KIWI" in page(os.path.join(q, "vault"), "log.md") or page(os.path.join(q, "vault"), "log.md") == page(v, "log.md"), page(os.path.join(q, "vault"), "log.md")[-300:])
+
+    # two copies of one folder, each with its own memory
+    p, v = online("datwin")
+    ready("da7", p, v)
+    q = p + "copy"
+    subprocess.run(["cp", "-R", p, q])
+    for d_, w_ in ((p, "ONLYFIRST"), (q, "ONLYSECOND")):
+        sh(d_, jadd(os.path.join(d_, "vault"), w_, "Decision=x"))
+        sw("close", "--seal", "--project", d_, "--session", "none")
+    sh(p, "git clean -fdxq")
+    start("da8", p)
+    t = page(v, "log.md")
+    report("da", "(folder copied) each finds its own memory", "ONLYFIRST" in t and "ONLYSECOND" not in t, t[-300:])
+
+    p, v = online("dawt")
+    ready("da9", p, v)
+    sh(p, "git worktree add -q ../dawttree -b hot")
+    wt = os.path.join(os.path.dirname(p), "dawttree")
+    start("daa", wt)
+    sh(p, "git clean -fdxq")
+    x = tool("daa", wt, "Bash", {"command": "echo x > q.py"})
+    report("da", "(main checkout wiped) its worktree finds the memory", x != "deny" and os.path.exists(os.path.join(v, "log.md")), str(x))
+    os.remove(os.path.join(v, "01-context", ".keep"))
+    open(os.path.join(v, "02-decisions", "secret.md"), "w").write("SECRET\n")
+    sh(p, jadd(v, "note", "Decision=x"))
+    os.remove(os.path.join(v, "02-decisions", "secret.md"))
+    sh(p, jadd(v, "note2", "Decision=x"))
+    start("dab", p)
+    report("da", "(page removed on purpose) it stays removed, also from the copy", "SECRET" not in sh(p, "cat vault/02-decisions/* .git/sealwiki/memory/vault/vault/02-decisions/*").stdout)
 
 shutil.rmtree(BANC, ignore_errors=True)
 print("ALL PASS (%d)" % len(results) if all(results) else "FAIL (%d/%d)" % (sum(results), len(results)))

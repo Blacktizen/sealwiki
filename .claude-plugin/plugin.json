@@ -1,7 +1,7 @@
 {
   "name": "sealwiki",
-  "version": "0.5.7",
-  "description": "Keeps your project's decision log while you work: every change and stated decision in a sealed Markdown journal, in your own Git repository. The next session starts from it.",
+  "version": "0.6.0",
+  "description": "Keeps your project's decision log while you work: every change and stated decision in a sealed Markdown journal, on your computer only. The next session starts from it.",
   "author": {
     "name": "sealwiki contributors"
   },

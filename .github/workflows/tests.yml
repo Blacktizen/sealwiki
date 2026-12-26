@@ -28,19 +28,8 @@ jobs:
           git config --global user.email ci@example.invalid
       - name: no personal data in the repository (P0)
         run: python3 tools/p0_scan.py --autotest && python3 tools/p0_scan.py
-      - name: every module --autotest
-        shell: bash
-        run: |
-          rouge=0
-          for f in public/bin/*.py; do
-            grep -q -- "--autotest" "$f" || continue
-            if python3 "$f" --autotest > /tmp/out.txt 2>&1; then
-              echo "VERT  $f"
-            else
-              echo "ROUGE $f"; tail -20 /tmp/out.txt; rouge=1
-            fi
-          done
-          exit $rouge
+      - name: self-tests of every module
+        run: python3 tests/run.py
       - name: pip install, then init and close --check
         shell: bash
         run: |
