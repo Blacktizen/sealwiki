@@ -677,7 +677,11 @@ def main(argv=None):
         else:
             sys.stderr.write(USAGE_MSG + "\n")
             return 2
-        return _repair(project, "--forget" in argv)
+        code = _repair(project, "--forget" in argv)
+        if "--forget" in argv and code == 0:
+            import memory_copy  # what was taken out on purpose leaves the copies too
+            memory_copy.refresh(*_locate(project)[:2])
+        return code
     if len(argv) == 2 and argv[0] == "seal-history":
         import history_seal
         code, msg = history_seal.seal_file(argv[1])

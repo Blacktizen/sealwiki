@@ -44,14 +44,14 @@ def ident(text):
     return found.group(0).split("=")[-1].split(" ")[0].strip() if found else ""
 
 
-def carried(sha, without, note):
-    """The first (commit, file) of a memory that the commits up to sha hold, leaving out those the remote has."""
+def carried(shas, without, note):
+    """The first (commit, file) of a memory that these commits and their past hold, leaving out what the remote has."""
     rels = [r for r in note.get("rels", []) if r != "."]
     paths = [":(top,glob)**/log.md"] + [":(top,literal)" + r for r in rels]
     if "." in note.get("rels", []):
         paths = ["."]
-    revs = sha + "\n" + "".join("^" + w + "\n" for w in without)
-    fine, out = git("-c", "core.quotepath=false", "log", "--stdin", "--format=%x01%H", "-c", "--name-only", "--no-renames", "--", *paths, given=revs)
+    revs = "".join(s + "\n" for s in shas) + "".join("^" + w + "\n" for w in without)
+    fine, out = git("-c", "core.quotepath=false", "-c", "log.showRoot=true", "log", "--stdin", "--format=%x01%H", "-c", "--name-only", "--no-renames", "--", *paths, given=revs)
     if not fine:
         raise OSError("git log")
     for block in out.split("\x01")[1:]:
@@ -67,30 +67,29 @@ def carried(sha, without, note):
 
 
 def judge(name, url, refs, note):
-    """(commit, file) that must not leave, or None."""
+    """(commit, file, True when the remote is ahead of us) of a memory that must not leave, or None."""
     if on_this_computer(name, url):
         return None
+    shas, without = [], []
     for line in refs.splitlines():
         words = line.split()
         if len(words) != 4 or not words[1].strip("0"):
             continue  # a branch deleted on the remote
-        kind, sha = git("rev-parse", "-q", "--verify", words[1] + "^{commit}")
-        if not kind:
-            continue
-        has = lambda s: git("cat-file", "-e", s + "^{commit}")[0]
-        without = [words[3]] if words[3].strip("0") and has(words[3]) else []
-        if not carried(sha.strip(), without, note):
-            continue
-        # it may be there already: ask the remote itself, what we remember of it can be another address
-        fine, out = git("ls-remote", url)
-        if not fine:
-            raise OSError("git ls-remote")
-        theirs = sorted({l.split()[0] for l in out.splitlines() if l.strip()})
-        known = git("cat-file", "--batch-check", given="\n".join(theirs) + "\n")[1].splitlines() if theirs else []
-        found = carried(sha.strip(), without + [k.split()[0] for k in known if len(k.split()) == 3 and k.split()[1] in ("commit", "tag")], note)
-        if found:
-            return found
-    return None
+        fine, sha = git("rev-parse", "-q", "--verify", words[1] + "^{commit}")
+        if fine:
+            shas.append(sha.strip())
+        if words[3].strip("0") and git("cat-file", "-e", words[3] + "^{commit}")[0]:
+            without.append(words[3])
+    if not shas or not carried(shas, without, note):
+        return None
+    # it may be there already: ask the remote itself, what we remember of it can be another address
+    fine, out = git("ls-remote", url)
+    if not fine:
+        raise OSError("git ls-remote")
+    theirs = sorted({l.split()[0] for l in out.splitlines() if l.strip()})
+    known = [k.split() for k in git("cat-file", "--batch-check", given="\n".join(theirs) + "\n")[1].splitlines()] if theirs else []
+    found = carried(shas, without + [k[0] for k in known if len(k) == 3 and k[1] in ("commit", "tag")], note)
+    return found and found + (any(k[-1] == "missing" for k in known),)
 
 
 def main():
@@ -103,7 +102,7 @@ def main():
         sys.stderr.write(note["unsure"] + str(error) + "\n")
         return 1
     if found:
-        sys.stderr.write(note["refused"].replace("%FILE%", found[1]).replace("%COMMIT%", found[0]) + "\n")
+        sys.stderr.write(note["refused"].replace("%FILE%", found[1]).replace("%COMMIT%", found[0]) + (note["fetch"] if found[2] else "") + "\n")
         return 1
     return 0
 

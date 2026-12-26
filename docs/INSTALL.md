@@ -44,5 +44,5 @@ claude plugin uninstall sealwiki@sealwiki
 
 retire l'activation et tous les crochets. Restent, parce que ce sont des données : `~/.sealwiki/` et les
 vaults des projets. Dans un projet, supprimer `.git/hooks/pre-push` débranche le crochet git de sealwiki ; un crochet que
-le projet avait avant est à côté, dans `pre-push.before-sealwiki`. Si le projet range ses crochets ailleurs (Husky), leur dossier est noté dans
-`.git/sealwiki/hooks/before` : `git config core.hooksPath <ce dossier>`.
+le projet avait avant est à côté, dans `pre-push.before-sealwiki`. Si le projet range ses crochets ailleurs (Husky),
+`git config --unset include.path sealwiki/config` suffit : son réglage à lui n'a pas été touché.

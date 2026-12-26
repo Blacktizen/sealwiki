@@ -77,12 +77,17 @@ def merge(answers):
 
 def main(names):
     text = sys.stdin.read()
+    said = ""
     try:
         import memory_copy
-        memory_copy.at_event(json.loads(text))  # what git erased is back before anything reads the memory
+        event = json.loads(text)
+        memory_copy.at_event(event)  # what git erased is back before anything reads the memory
+        if event.get("hook_event_name") == "UserPromptSubmit":
+            import i18n
+            said = i18n.tr(memory_copy.to_say(event.get("cwd") or ""))
     except Exception as error:
         sys.stderr.write("memory_copy DOWN: " + str(error) + "\n")
-    answers, plain, failed = [], [], 0
+    answers, plain, failed = [], [said] if said else [], 0
     for name in names:
         out, err, code = play(name, text)
         sys.stderr.write(err)

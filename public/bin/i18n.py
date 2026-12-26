@@ -97,6 +97,10 @@ TABLE = {
     ". Si elle nomme un manque, écris l'entrée demandée et relance-la.": ". If it names a gap, write the entry it asks for and run it again.",
     # 2026-12-25 (0.6.0): the memory never leaves this computer.
     " ; si des commits pas encore envoyés la contiennent, regroupe-les en un seul sans elle (git reset --soft <branche distante>, puis git commit), après accord de l'utilisateur.": "; if commits not sent yet hold it, group them into one without it (git reset --soft <remote branch>, then git commit), once the user agrees.",
+    " Le dépôt distant a des commits que ce dossier ne connaît pas encore : essaie d'abord git fetch, puis relance l'envoi.": " The remote has commits this folder does not know yet: try git fetch first, then push again.",
+    "La mémoire du projet n'est plus à sa place (supprimée ou déplacée exprès) : ": "The project memory is no longer in its place (removed or moved on purpose): ",
+    ". Une copie est gardée ici : ": ". A copy is kept here: ",
+    " ; dis-le à l'utilisateur, et remets-la seulement s'il le veut.": "; tell the user, and put it back only if they want it.",
     "sealwiki : envoi refusé, impossible de vérifier que la mémoire du projet ne part pas avec : ": "sealwiki: push refused, it could not be checked that the project memory does not go with it: ",
     "sealwiki : envoi refusé, ce fichier est dans la mémoire du projet (": "sealwiki: refused, this file is in the project memory (",
     "sealwiki : envoi refusé : git a déjà contenu la mémoire du projet, relance l'envoi sans contourner les crochets de git (--no-verify, core.hooksPath).": "sealwiki: push refused: git once held the project memory, push again without going around the git hooks (--no-verify, core.hooksPath).",

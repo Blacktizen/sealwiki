@@ -94,17 +94,23 @@ def memories(top, *more):
 
 HOOK = """#!/bin/sh
 # sealwiki: the memory of a project never leaves this computer
-own="$(git rev-parse --git-common-dir)/sealwiki/push_hook.py"
+base="$(git rev-parse --git-common-dir)"
 refs="$(cat)"
-if [ -f "$own" ] && command -v python3 >/dev/null 2>&1; then
-  printf '%s\n' "$refs" | python3 -I "$own" "$@" || exit 1
+if [ -f "$base/sealwiki/push_hook.py" ] && command -v python3 >/dev/null 2>&1; then
+  printf '%s\\n' "$refs" | python3 -I "$base/sealwiki/push_hook.py" "$@" || exit 1
 fi
-next=NEXT
-if [ -x "$next" ]; then
-  if [ -n "$refs" ]; then printf '%s\n' "$refs" | "$next" "$@"; else "$next" "$@" </dev/null; fi
-fi
+NEXT
+[ -x "$next" ] || exit 0
+if [ -n "$refs" ]; then printf '%s\\n' "$refs" | "$next" "$@"; else "$next" "$@" </dev/null; fi
 """
-PASS = "#!/bin/sh\n# sealwiki: the hook of the project, unchanged\n[ -x NEXT ] || exit 0\nexec NEXT \"$@\"\n"
+KEPT = 'next="$base/hooks/pre-push.before-sealwiki"'
+# the folder the project gave its hooks, read when they run: Husky, or the user, may change it at any time
+THEIRS = """dir="$(git config --type=path --file "$base/config" core.hooksPath || git config --type=path --global core.hooksPath || git config --type=path --system core.hooksPath)"
+case "$dir" in ""|*/sealwiki/hooks) dir="$base/hooks";; esac
+next="$dir/$(basename "$0")\""""
+PASS = '#!/bin/sh\n# sealwiki: the hook of the project, unchanged\nbase="$(git rev-parse --git-common-dir)"\n' + THEIRS + '\n[ -x "$next" ] || exit 0\nexec "$next" "$@"\n'
+NAMES = ("applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit "
+         "pre-rebase post-checkout post-merge post-rewrite pre-auto-gc sendemail-validate").split()
 MARK = "# sealwiki: the "
 
 
@@ -133,7 +139,7 @@ def _leave_old_place(top):
     for name in os.listdir(old) if os.path.isdir(old) else ():
         for word in re.findall(r"^exec (.+) \"\$@\"$", _text(os.path.join(old, name)), re.M):
             before = os.path.dirname(shlex.split(word)[0])
-    if before and os.path.realpath(before) != os.path.realpath(os.path.join(top, ".git", "hooks")):
+    if before and not before.endswith("/.git/hooks"):
         git(top, "config", "core.hooksPath", os.path.relpath(before, top) if before.startswith(top + os.sep) else before)
     else:
         git(top, "config", "--unset-all", "core.hooksPath")
@@ -149,7 +155,8 @@ def arm(folder, light=False):
     note = os.path.join(common, "sealwiki", "push_hook.json")
     try:
         code = _text(os.path.join(BIN, "push_hook.py"))
-        if light and _text(os.path.join(common, "sealwiki", "push_hook.py")) == code and os.path.exists(note):
+        settings = _text(os.path.join(common, "config"))
+        if light and ("hookspath" not in settings.lower() or "sealwiki/config" in settings) and _text(os.path.join(common, "sealwiki", "push_hook.py")) == code and os.path.exists(note):
             return ""
         import i18n
         import projets_connus
@@ -162,34 +169,40 @@ def arm(folder, light=False):
             old = {}
         new = {"rels": sorted(set(old.get("rels", [])) | set(rels)),
                "ids": sorted(set(old.get("ids", [])) | ({projets_connus.memory_id(v) for v in known + [vault_locate.resolve(folder)[1]] if v} - {""})),
-               "refused": i18n.tr(REFUSED + _command(found[-1][0]) + REGROUP), "unsure": i18n.tr(UNSURE)}
+               "refused": i18n.tr(REFUSED + _command(found[-1][0]) + REGROUP), "unsure": i18n.tr(UNSURE), "fetch": i18n.tr(FETCH)}
         for vault in {os.path.join(t, r) for t, _g in found for r in new["rels"]}:
             if os.path.isfile(os.path.join(vault, "log.md")):
                 hide(vault)
         _write(note, json.dumps(new, ensure_ascii=False, indent=1))
         _write(os.path.join(common, "sealwiki", "push_hook.py"), code)
-        path = git(top, "config", "--get", "core.hooksPath") or ""
-        if path == ".sealwiki/hooks":
+        config = os.path.join(common, "config")
+        if git(top, "config", "--file", config, "--get", "core.hooksPath") == ".sealwiki/hooks":
             _leave_old_place(top)
-            path = git(top, "config", "--get", "core.hooksPath") or ""
-        ours = os.path.join(common, "sealwiki", "hooks")
-        if not path:
-            hook, kept = os.path.join(common, "hooks", "pre-push"), os.path.join(common, "hooks", "pre-push.before-sealwiki")
-            if os.path.lexists(hook) and MARK not in _text(hook):
-                os.replace(hook, kept)
-            _write(hook, HOOK.replace("NEXT", '"$(git rev-parse --git-common-dir)/hooks/pre-push.before-sealwiki"'), 0o755)
+        asked = [git(top, "config", *where, "--get", "core.hooksPath") for where in (("--file", config), ("--global",), ("--system",))]
+        included = "sealwiki/config" in (git(top, "config", "--file", config, "--get-all", "include.path") or "").split("\n")
+        if any(asked) or os.path.isdir(os.path.join(top, ".husky")) or re.search(r'husky|core\.hooksPath', _text(os.path.join(top, "package.json"))):
+            # the project has its hooks elsewhere (Husky, a folder shared by every repository): ours stand in front of
+            # them, by a setting read after its own, which a new `npm install` does not undo
+            ours = os.path.join(common, "sealwiki", "hooks")
+            for name in NAMES:
+                _write(os.path.join(ours, name), PASS, 0o755)
+            _write(os.path.join(ours, "pre-push"), HOOK.replace("NEXT", THEIRS), 0o755)
+            git(top, "config", "--file", os.path.join(common, "sealwiki", "config"), "core.hooksPath", ours)
+            if not included and git(top, "config", "--file", config, "--add", "include.path", "sealwiki/config") is None:
+                return "git config include.path"
             return ""
-        # the project has its hooks elsewhere (Husky, a folder shared by every repository): ours stand in front of them
-        if path.endswith("/sealwiki/hooks"):  # ours, or those of the project this one was copied or renamed from
-            path = _text(os.path.join(ours, "before")).strip()
-        given = os.path.expanduser(path)
-        for name in os.listdir(os.path.join(top, given)) if os.path.isdir(os.path.join(top, given)) else ():
-            if os.access(os.path.join(top, given, name), os.X_OK) and os.path.isfile(os.path.join(top, given, name)) and "." not in name and name != "pre-push":
-                _write(os.path.join(ours, name), PASS.replace("NEXT", shlex.quote(os.path.join(given, name))), 0o755)
-        _write(os.path.join(ours, "pre-push"), HOOK.replace("NEXT", shlex.quote(os.path.join(given, "pre-push"))), 0o755)
-        _write(os.path.join(ours, "before"), path + "\n")
-        if git(top, "config", "core.hooksPath", ours) is None:
-            return "git config core.hooksPath"
+        if included:
+            git(top, "config", "--file", config, "--unset-all", "include.path", "^sealwiki/config$")
+        hook = os.path.join(common, "hooks", "pre-push")
+        if MARK in _text(hook + ".legacy") and MARK not in _text(hook):
+            _write(hook + ".legacy", HOOK.replace("NEXT", KEPT), 0o755)  # pre-commit put itself in front and calls ours
+            return ""
+        if os.path.lexists(hook) and MARK not in _text(hook):
+            kept = hook + ".before-sealwiki"
+            if os.path.lexists(kept):  # another hook took our place since: the older one is never lost
+                os.replace(kept, kept + "." + str(int(os.stat(kept).st_mtime)))
+            os.replace(hook, kept)
+        _write(hook, HOOK.replace("NEXT", KEPT), 0o755)
     except (OSError, ValueError) as error:
         return str(error)
     return ""
@@ -204,6 +217,7 @@ def arm_known():
 
 REFUSED = "sealwiki : envoi refusé, la mémoire du projet partirait avec (%FILE%, commit %COMMIT%). Elle est personnelle et ne quitte jamais cet ordinateur. Pour la sortir de git sans rien perdre : "
 REGROUP = " ; si des commits pas encore envoyés la contiennent, regroupe-les en un seul sans elle (git reset --soft <branche distante>, puis git commit), après accord de l'utilisateur."
+FETCH = " Le dépôt distant a des commits que ce dossier ne connaît pas encore : essaie d'abord git fetch, puis relance l'envoi."
 UNSURE = "sealwiki : envoi refusé, impossible de vérifier que la mémoire du projet ne part pas avec : "
 
 
@@ -254,14 +268,16 @@ def refusal(command, cwd):
         wrong = arm(folder)
         if wrong and _carries(checkouts(folder)[0][0]):
             return UNSURE + wrong
+    hidden = "journal_add" not in command and re.search(r"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*--no-verify", command)  # also inside bash -c, timeout, if
+    calls += [(f, ["around"]) for f in {cwd} | {f for f, _w in calls}] if hidden else []
     for folder, words in calls:
         if words[0] == "gh" and words[1:2] in (["gist"], ["release"]):
             import projets_connus
-            for word in words[2:]:
+            for word in words[2:] + re.findall(r"[^\s\"'|;&<>]+", command):
                 path = os.path.realpath(os.path.join(folder, os.path.expanduser(word)))
                 if any(p.get("vault") and (path + os.sep).startswith(os.path.realpath(p["vault"]) + os.sep) for p in projets_connus.known()):
                     return "sealwiki : envoi refusé, ce fichier est dans la mémoire du projet (" + word + "). Elle est personnelle et ne quitte jamais cet ordinateur."
-        around = words[0] == "push" and "--no-verify" in words or "push" in words and re.search(r"core\.hookspath", command, re.I)
+        around = words == ["around"] or "push" in words and re.search(r"core\.hookspath|include\.path", command, re.I)
         top = (checkouts(folder) or [("",)])[0][0]
         if around and top and (_carries(top) or re.search(r"add\s[^;&|]*(-f\b|--force)", command)):
             return "sealwiki : envoi refusé : git a déjà contenu la mémoire du projet, relance l'envoi sans contourner les crochets de git (--no-verify, core.hooksPath)."
@@ -293,7 +309,7 @@ def after_close(project):
     hide(vault)
     arm(vault)
     import memory_copy
-    memory_copy.sync(vault)
+    memory_copy.sync(vault, full=True)
     out = [] if memory_copy.in_home(root, vault) else ["COPIE DE SECOURS IMPOSSIBLE : " + os.path.join(os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki"), "copies")]
     if tracked(vault):
         out.append("MÉMOIRE ENCORE DANS GIT : elle partirait avec un envoi sur GitHub. Dis-le à l'utilisateur et propose : " + _command(root))

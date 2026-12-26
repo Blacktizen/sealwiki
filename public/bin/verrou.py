@@ -160,6 +160,8 @@ def _cmd_start():
         session_id = payload.get("session_id", "")
         import accueil_guard
         import local_only
+        import memory_copy
+        memory_copy.sync(cwd, full=True)
         local_only.arm(cwd)
         local_only.arm_known()
         accueil_guard.at_start(cwd)  # les crochets du démarrage tournent ensemble : chacun s'en assure
