@@ -96,7 +96,7 @@ TABLE = {
     " fichiers raw": " raw files",
     ". Si elle nomme un manque, écris l'entrée demandée et relance-la.": ". If it names a gap, write the entry it asks for and run it again.",
     # 2026-12-25 (0.6.0): the memory never leaves this computer.
-    " ; si des commits pas encore envoyés la contiennent, regroupe-les en un seul sans elle (git reset --soft <branche distante>, puis git commit), après accord de l'utilisateur.": "; if commits not sent yet hold it, group them into one without it (git reset --soft <remote branch>, then git commit), once the user agrees.",
+    " ; si des commits pas encore envoyés la contiennent, envoie leur travail sans elle, après accord de l'utilisateur : git fetch ; git checkout -b envoi <branche distante> ; git merge --squash <ta branche> ; git rm -rq --cached <dossier de la mémoire> ; git commit ; vérifie que git diff --stat <branche distante> HEAD ne montre que ce travail, puis envoie.": "; if commits not sent yet hold it, send their work without it, once the user agrees: git fetch; git checkout -b to-send <remote branch>; git merge --squash <your branch>; git rm -rq --cached <memory folder>; git commit; check that git diff --stat <remote branch> HEAD shows that work only, then push.",
     " Le dépôt distant a des commits que ce dossier ne connaît pas encore : essaie d'abord git fetch, puis relance l'envoi.": " The remote has commits this folder does not know yet: try git fetch first, then push again.",
     "La mémoire du projet n'est plus à sa place (supprimée ou déplacée exprès) : ": "The project memory is no longer in its place (removed or moved on purpose): ",
     ". Une copie est gardée ici : ": ". A copy is kept here: ",

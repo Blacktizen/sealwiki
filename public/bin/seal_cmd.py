@@ -352,6 +352,9 @@ def verify_manifest(project):
         amputated = True
     if amputated and isinstance(sealed_bytes, int) and _kept_in_git(vault, sealed_bytes, stored.get("log_sha256")):
         amputated = False  # 2026-12-24 (0.5.9): another branch holds the sealed log, nothing is lost
+    if amputated and vault:
+        import memory_copy
+        amputated = not memory_copy.old_shown(vault)  # a branch made before keep-local: the sealed log is in its copy
     if amputated:
         return (9, ["JOURNAL AMPUT\u00c9 : le journal ne contient plus ce qui a \u00e9t\u00e9 "
                     "scell\u00e9 (" + str(sealed_entries) + " entr\u00e9es scell\u00e9es, "

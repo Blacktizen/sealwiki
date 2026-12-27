@@ -5350,6 +5350,26 @@ if run("da"):
     t = page(v, "log.md")
     report("da", "(note taken on a branch made before keep-local) git lets one leave it, the note follows", y and sh(p, "git branch --show-current").stdout.strip() == main_ and "OLDMANGO" in t and "LEAVEKIWI" in t, str((x, y)) + sh(p, "git status --short; git branch").stdout)
 
+    # git does not leave the old branch: the note stays in the log, the end of turn and the check are quiet
+    ready("destay", p, v)
+    tool("destay", p, "Bash", {"command": "git checkout -q feat"})
+    ready("destay", p, v)
+    for k_, c_ in enumerate(("git checkout -q -b stay1", "git checkout nosuch", "git checkout -q stay1", "git checkout HEAD README.md")):
+        note_ = "STAYLEMON%d" % k_
+        tool("destay", p, "Bash", {"command": jadd(v, note_, "Decision=x")})
+        tool("destay", p, "Bash", {"command": c_})
+        x = stop("destay", p)
+        report("da", "(%s on an old branch) the note is still in the log, the turn ends" % c_, note_ in page(v, "log.md") and "block" not in str(x), str(x)[-300:])
+    with open(os.path.join(v, "log.md"), "a") as handle:  # in an editor
+        handle.write("\nHANDFIG\n")
+    tool("destay", p, "Bash", {"command": "git checkout -q " + main_})
+    report("da", "(a line written by hand in the log of an old branch) it is never erased", "HANDFIG" in page(v, "log.md"), sh(p, "git branch").stdout)
+    sh(p, "git checkout -q -- vault/log.md")
+    tool("destay", p, "Bash", {"command": "git checkout -q " + main_})
+    stop("destay", p)
+    t = page(v, "log.md")
+    report("da", "(back from there) every note is in the log", all("STAYLEMON%d" % k_ in t for k_ in range(4)), sh(p, "git branch; git status --short").stdout)
+
     # what stays in the project, what leaves it
     sys.path.insert(0, BIN)
     import personal

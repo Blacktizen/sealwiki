@@ -481,19 +481,41 @@ def erased(folder):
     return False
 
 
-def _leave(vault):
+def _leave(vault, gitdir):
     """Before git leaves a branch made before keep-local: the notes added to its log since the last commit would hold it
     back. Each has its double outside the project and comes back on the next branch; without all the doubles, or with
-    anything else changed in that log, nothing is touched."""
+    anything else written in that log, nothing is touched. What is taken out waits aside: _stayed puts it back."""
     import chain_rules
     import note_keep
+    path = os.path.join(vault, "log.md")
     base = local_only.git(vault, "show", "HEAD:./log.md")
-    now = _read(os.path.join(vault, "log.md")).decode("utf-8", "replace")
+    now = _read(path).decode("utf-8", "replace")
     if not base or not now.startswith(base) or now.strip() == base:
         return
-    before, known = {e["body"] for e in chain_rules.entries(base + "\n")}, {n["body"] for n in note_keep.load(vault)}
-    if all(e["body"] in before | known for e in chain_rules.entries(now)):
-        local_only.git(vault, "checkout", "HEAD", "--", "log.md")
+    left, known = now[len(base):], {n["body"] for n in note_keep.load(vault)}
+    for entry in chain_rules.entries(left):
+        if entry["body"] not in known or not entry["hash"]:
+            return
+        left = left.replace(entry["body"], "", 1)
+    if any(line.strip() and not chain_rules.SEAL.fullmatch(line) for line in left.split("\n")):
+        return  # written by hand between two entries: it has no double
+    _keep(gitdir, "sealwiki-left", {"log": path, "text": now, "head": local_only.git(vault, "rev-parse", "HEAD")})
+    local_only.git(vault, "checkout", "HEAD", "--", "log.md")
+
+
+def _stayed(folder):
+    """git did not leave the old branch after all (refused, a new branch made there, a file asked for): its log is as it was."""
+    for _top, gitdir in local_only.checkouts(folder)[:1]:
+        aside = os.path.join(gitdir, "sealwiki-left")
+        if not os.path.isfile(aside):
+            continue
+        kept = _state(aside)
+        path = kept.get("log") or ""
+        if path and local_only.git(folder, "rev-parse", "HEAD") == kept.get("head") and _read(path).decode("utf-8", "replace").strip() == local_only.git(os.path.dirname(path), "show", "HEAD:./log.md"):
+            with open(path + ".new", "w", encoding="utf-8", newline="") as handle:
+                handle.write(kept["text"])
+            os.replace(path + ".new", path)
+        os.remove(aside)
 
 
 def at_event(payload):
@@ -501,6 +523,10 @@ def at_event(payload):
     cwd = payload.get("cwd") or ""
     if not cwd:
         return
+    try:
+        _stayed(cwd)
+    except (OSError, ValueError, KeyError):
+        pass
     name, given = payload.get("tool_name"), payload.get("tool_input")
     if name and not (name == "Bash" and isinstance(given, dict) and "git" in str(given.get("command"))) and not erased(cwd):
         return
@@ -511,7 +537,9 @@ def at_event(payload):
         except OSError:
             pass
     if name == "Bash" and payload.get("hook_event_name") == "PreToolUse":
+        before = set()  # what git does first in the same command
         for folder, words in local_only._calls(str(given.get("command")), cwd):
+            first, before = before, before | {words[0]}
             for _top, gitdir in local_only.checkouts(folder)[:1] if words[0] in REWRITE else ():
                 files = [os.path.realpath(os.path.join(folder, w)) for w in words[1:] if words[0] in ("restore", "checkout") and w.endswith(".md")]
                 if files:
@@ -520,11 +548,11 @@ def at_event(payload):
                     continue
                 with open(os.path.join(gitdir, "sealwiki-ran"), "w") as handle:
                     handle.write("")
-                if words[0] in ("checkout", "switch") and "--" not in words:
+                if words[0] in ("checkout", "switch") and "--" not in words[:-1] and not first & {"stash", "add", "commit"}:
                     import vault_locate
                     vault = vault_locate.resolve(folder)[1]
                     if vault and old_shown(vault):
-                        _leave(vault)
+                        _leave(vault, gitdir)
     local_only.arm(cwd, light=True)  # Husky may have just been installed
 
 
