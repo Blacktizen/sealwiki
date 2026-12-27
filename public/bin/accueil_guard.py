@@ -183,6 +183,9 @@ def without_memory(cwd, shelves=False):
         return ""
     if not folder or vault_locate.resolve(folder)[0] or refused_memory(folder):
         return ""
+    import memory_copy
+    if memory_copy.erased(folder):  # a merge under way hides the memory: it comes back with the commit, no second one
+        return ""
     return folder
 
 

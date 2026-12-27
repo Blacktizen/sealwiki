@@ -5370,6 +5370,28 @@ if run("da"):
     t = page(v, "log.md")
     report("da", "(back from there) every note is in the log", all("STAYLEMON%d" % k_ in t for k_ in range(4)), sh(p, "git branch; git status --short").stdout)
 
+    # a merge under way takes the log off the disk: no second memory is made
+    tool("demerge", p, "Bash", {"command": "git checkout -q -b tosend feat"})
+    with open(os.path.join(v, "overview.md"), "a") as handle:
+        handle.write("changed elsewhere\n")
+    sh(p, "git add -f vault/overview.md; git commit -qm elsewhere")
+    tool("demerge", p, "Bash", {"command": "git merge --squash " + main_})
+    gone_ = not os.path.exists(os.path.join(v, "log.md"))
+    stop("demerge", p)
+    x = os.path.exists(os.path.join(p, "project-memory")) or os.path.exists(os.path.join(p, ".memoire"))
+    tool("demerge", p, "Bash", {"command": "git rm -rq --cached --ignore-unmatch vault; git commit -qm work"})
+    stop("demerge", p)
+    report("da", "(merge under way, the log is off the disk) no second memory, the first one is back", gone_ and not x and "STAYLEMON0" in page(v, "log.md"), str((gone_, x)) + sh(p, "git status --short; git branch; ls -a").stdout)
+    tool("deadd", p, "Bash", {"command": "git checkout -q feat"})
+    ready("deadd", p, v)
+    tool("deadd", p, "Bash", {"command": jadd(v, "ADDPLUM", "Decision=x")})
+    tool("deadd", p, "Bash", {"command": "echo z > zz.py; git checkout -q -b codeonly && git add zz.py && git commit -qm z"})
+    stop("deadd", p)
+    report("da", "(new branch and commit on an old one) the note is still in the log", "ADDPLUM" in page(v, "log.md"), sh(p, "git log --oneline -3").stdout)
+    tool("deadd", p, "Bash", {"command": "echo z >> zz.py; git add zz.py && git commit -qm z2 && git checkout -q " + main_})
+    stop("deadd", p)
+    report("da", "(commit the code then leave, in one command) it goes through and the note follows", sh(p, "git branch --show-current").stdout.strip() == main_ and "ADDPLUM" in page(v, "log.md"), sh(p, "git status --short; git log --oneline -3").stdout)
+
     # what stays in the project, what leaves it
     sys.path.insert(0, BIN)
     import personal
