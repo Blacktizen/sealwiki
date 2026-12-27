@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 — 2026-12-27
+- After `keep-local`, git lets you leave a branch made before it. sealwiki writes nothing by itself on such a branch, and a note taken there follows you to the next branch. (0.6.0 needed `git checkout -f`.)
+- A merge in conflict that hides the memory for a while no longer makes a second, empty one.
+- A refused push names a way that keeps the commits others have sent.
+
 ## 0.6.0 — 2026-12-26
 - **The memory of a project is personal: it stays on your computer, never in git nor on GitHub.** Git ignores it, the close no longer commits it (`--commit` is accepted and does nothing), and git itself refuses a push that would carry it (a `pre-push` hook; yours keep running). `keep-local` takes out of git a memory that an older version put there.
 - **What git erases comes back.** A copy, refreshed at each turn and before each git command, is kept inside `.git` and put back after a `git clean -x`, a switch to an old branch, a merge or a pull. Every close makes another one in `~/.sealwiki/copies`.

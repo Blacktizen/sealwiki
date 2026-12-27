@@ -228,7 +228,7 @@ def arm_known():
 
 
 REFUSED = "sealwiki : envoi refusé, la mémoire du projet partirait avec (%FILE%, commit %COMMIT%). Elle est personnelle et ne quitte jamais cet ordinateur. Pour la sortir de git sans rien perdre : "
-REGROUP = " ; si des commits pas encore envoyés la contiennent, regroupe-les en un seul sans elle (git reset --soft <branche distante>, puis git commit), après accord de l'utilisateur."
+REGROUP = " ; si des commits pas encore envoyés la contiennent, envoie leur travail sans elle, après accord de l'utilisateur : git checkout <ta branche> ; git fetch ; git checkout -b envoi <branche distante> ; git merge --squash <ta branche> ; git rm -rq --cached --ignore-unmatch <dossier de la mémoire> ; git commit ; vérifie que git diff --stat <branche distante> HEAD -- . ':!<dossier de la mémoire>' ne montre que ce travail (s'il ne montre rien, n'envoie pas) ; git push origin envoi:<nom de la branche sur le serveur>. Fais fusion, git rm et commit dans une seule commande."
 FETCH = " Le dépôt distant a des commits que ce dossier ne connaît pas encore : essaie d'abord git fetch, puis relance l'envoi."
 UNSURE = "sealwiki : envoi refusé, impossible de vérifier que la mémoire du projet ne part pas avec : "
 

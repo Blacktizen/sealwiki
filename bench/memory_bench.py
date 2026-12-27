@@ -3404,7 +3404,7 @@ if run("ci"):
 
     forget()
     shelf = os.path.join(HOME, "PROJETS")
-    os.makedirs(shelf)
+    os.makedirs(shelf, exist_ok=True)
     start("ci7", shelf)
     tool("ci7", shelf, "Bash", {"command": "sh -c 'mkdir -p clientB && echo x > clientB/i.html'"})
     stop("ci7", shelf)
@@ -5321,6 +5321,76 @@ if run("da"):
         tool("deback%d" % k_, p, "Bash", {"command": "git clean -fdxq"})
         stop("deback%d" % k_, p)
         report("da", "(old page brought back, %d) the memory still comes back after a clean" % k_, note_ in page(v, "log.md"), str(sorted(os.listdir(v))) + sh(p, "git log --oneline -3; git branch").stdout)
+
+    # a branch made before keep-local: git lets one leave it, and nothing is lost
+    p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort1"), os.path.join(os.path.dirname(p), "daabort1", "vault")))
+    sh(p, "git reset -q")
+    main_ = sh(p, "git branch --show-current").stdout.strip()
+    ready("deleave", p, v)
+    tool("deleave", p, "Bash", {"command": jadd(v, "LEAVEKIWI", "Decision=x")})
+    stop("deleave", p)
+    tool("deleave", p, "Bash", {"command": "git checkout -q feat"})
+    talk("deleave", p, "What does this branch do?")
+    stop("deleave", p)
+    start("deleave2", p)
+    stop("deleave2", p)
+    dirty_ = sh(p, "git status --porcelain -- vault").stdout
+    tool("deleave2", p, "Bash", {"command": "git checkout -q " + main_})
+    stop("deleave2", p)
+    report("da", "(branch made before keep-local) git lets one leave it, the notes are back", sh(p, "git branch --show-current").stdout.strip() == main_ and "LEAVEKIWI" in page(v, "log.md"), main_ + "|" + dirty_ + "|" + sh(p, "git branch").stdout)
+
+    ready("deleave3", p, v)
+    tool("deleave3", p, "Bash", {"command": "git checkout -q feat"})
+    ready("deleave3", p, v)
+    x = tool("deleave3", p, "Bash", {"command": jadd(v, "OLDMANGO", "Decision=noted on the old branch")})
+    y = "OLDMANGO" in page(v, "log.md")
+    stop("deleave3", p)
+    tool("deleave3", p, "Bash", {"command": "git checkout -q " + main_})
+    stop("deleave3", p)
+    t = page(v, "log.md")
+    report("da", "(note taken on a branch made before keep-local) git lets one leave it, the note follows", y and sh(p, "git branch --show-current").stdout.strip() == main_ and "OLDMANGO" in t and "LEAVEKIWI" in t, str((x, y)) + sh(p, "git status --short; git branch").stdout)
+
+    # git does not leave the old branch: the note stays in the log, the end of turn and the check are quiet
+    ready("destay", p, v)
+    tool("destay", p, "Bash", {"command": "git checkout -q feat"})
+    ready("destay", p, v)
+    for k_, c_ in enumerate(("git checkout -q -b stay1", "git checkout nosuch", "git checkout -q stay1", "git checkout HEAD README.md")):
+        note_ = "STAYLEMON%d" % k_
+        tool("destay", p, "Bash", {"command": jadd(v, note_, "Decision=x")})
+        tool("destay", p, "Bash", {"command": c_})
+        x = stop("destay", p)
+        report("da", "(%s on an old branch) the note is still in the log, the turn ends" % c_, note_ in page(v, "log.md") and "block" not in str(x), str(x)[-300:])
+    with open(os.path.join(v, "log.md"), "a") as handle:  # in an editor
+        handle.write("\nHANDFIG\n")
+    tool("destay", p, "Bash", {"command": "git checkout -q " + main_})
+    report("da", "(a line written by hand in the log of an old branch) it is never erased", "HANDFIG" in page(v, "log.md"), sh(p, "git branch").stdout)
+    sh(p, "git checkout -q -- vault/log.md")
+    tool("destay", p, "Bash", {"command": "git checkout -q " + main_})
+    stop("destay", p)
+    t = page(v, "log.md")
+    report("da", "(back from there) every note is in the log", all("STAYLEMON%d" % k_ in t for k_ in range(4)), sh(p, "git branch; git status --short").stdout)
+
+    # a merge under way takes the log off the disk: no second memory is made
+    tool("demerge", p, "Bash", {"command": "git checkout -q -b tosend feat"})
+    with open(os.path.join(v, "overview.md"), "a") as handle:
+        handle.write("changed elsewhere\n")
+    sh(p, "git add -f vault/overview.md; git commit -qm elsewhere")
+    tool("demerge", p, "Bash", {"command": "git merge --squash " + main_})
+    gone_ = not os.path.exists(os.path.join(v, "log.md"))
+    stop("demerge", p)
+    x = os.path.exists(os.path.join(p, "project-memory")) or os.path.exists(os.path.join(p, ".memoire"))
+    tool("demerge", p, "Bash", {"command": "git rm -rq --cached --ignore-unmatch vault; git commit -qm work"})
+    stop("demerge", p)
+    report("da", "(merge under way, the log is off the disk) no second memory, the first one is back", gone_ and not x and "STAYLEMON0" in page(v, "log.md"), str((gone_, x)) + sh(p, "git status --short; git branch; ls -a").stdout)
+    tool("deadd", p, "Bash", {"command": "git checkout -q feat"})
+    ready("deadd", p, v)
+    tool("deadd", p, "Bash", {"command": jadd(v, "ADDPLUM", "Decision=x")})
+    tool("deadd", p, "Bash", {"command": "echo z > zz.py; git checkout -q -b codeonly && git add zz.py && git commit -qm z"})
+    stop("deadd", p)
+    report("da", "(new branch and commit on an old one) the note is still in the log", "ADDPLUM" in page(v, "log.md"), sh(p, "git log --oneline -3").stdout)
+    tool("deadd", p, "Bash", {"command": "echo z >> zz.py; git add zz.py && git commit -qm z2 && git checkout -q " + main_})
+    stop("deadd", p)
+    report("da", "(commit the code then leave, in one command) it goes through and the note follows", sh(p, "git branch --show-current").stdout.strip() == main_ and "ADDPLUM" in page(v, "log.md"), sh(p, "git status --short; git log --oneline -3").stdout)
 
     # what stays in the project, what leaves it
     sys.path.insert(0, BIN)
