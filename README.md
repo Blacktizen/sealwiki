@@ -8,7 +8,7 @@ Every change and every stated decision goes into a sealed Markdown journal, on y
 The next session starts from it.
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.6.0-blue)
+![version](https://img.shields.io/badge/version-0.6.1-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
@@ -65,7 +65,7 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 At the start of every session, two lines: it is on (and whether an update exists), and how to save.
 
 ```
-➡️ 🦭 sealwiki 0.6.0 is on ✅ up to date
+➡️ 🦭 sealwiki 0.6.1 is on ✅ up to date
 ➡️ say “close” to save to the project memory
 ```
 
@@ -163,7 +163,7 @@ end). Against the answer key: sealwiki, CLAUDE.md and basic-memory 10/10, claude
 - **Nothing lost at the end:** the seal records the size and fingerprint of the log; if its end disappears later (rollback, old copy, sync), `check`, `close --check` and the start-up resume say so.
 - **Fails closed:** an internal error of a guard refuses rather than lets through.
 - **Personal, on your computer only:** the memory never goes into git nor to GitHub. Git ignores it, and git itself refuses a push that would carry it, whoever types it (`--no-verify`, typed by you, goes around). A fresh copy is kept inside `.git` and put back if git wipes the folder (if you removed it on purpose, remove it again: the second time it stays away, and Claude tells you where the last copy is); every close makes another one in `~/.sealwiki/copies`. For an off-site copy, back up that folder to a disk of yours.
-- **A memory an older version put in git?** `sealwiki.py keep-local` takes it out and leaves it whole on the disk. Versions already sent stay in the remote history until you rewrite it. On a branch made before that, git may then refuse to switch back: commit your own code changes, then `git checkout -f main`; the memory returns whole.
+- **A memory an older version put in git?** `sealwiki.py keep-local` takes it out and leaves it whole on the disk. Versions already sent stay in the remote history until you rewrite it.
 
 ## 🌱 Young, and improving with every release
 
