@@ -158,7 +158,7 @@ end). Against the answer key: sealwiki, CLAUDE.md and basic-memory 10/10, claude
 - **Decisions are kept:** when you state a decision in the conversation ("we go with SQLite", "from now on…"), the turn does not end until it is in the journal.
 - **An entry settles only what it names:** one vague note cannot clear several gestures at once.
 - **Every session of the project is checked** at the close, not only the last one.
-- **One project, one memory:** the place decides. What you say in a project stays in its memory, whatever it is about; what you say outside any project goes to a personal memory of its own, `~/sealwiki-personal` (or `$SEALWIKI_PERSONAL`).
+- **One project, one memory:** the place decides. What you say in a project stays in its memory, whatever it is about; what you say outside any project goes to the one project Claude worked on to answer, or else to a personal memory of its own, `~/sealwiki-personal` (or `$SEALWIKI_PERSONAL`). A session run in a temporary folder (`/tmp`) is not kept.
 - **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` chains the log again without losing an entry and keeps a copy.
 - **Nothing lost at the end:** the seal records the size and fingerprint of the log; if its end disappears later (rollback, old copy, sync), `check`, `close --check` and the start-up resume say so.
 - **Fails closed:** an internal error of a guard refuses rather than lets through.

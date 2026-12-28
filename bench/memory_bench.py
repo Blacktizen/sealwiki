@@ -5307,6 +5307,29 @@ print(held, n(), sorted(r.FAILED))"""
     x = subprocess.run([sys.executable, "-c", code_, BIN, v], capture_output=True, text=True, env=ENV)
     report("da", "(memory busy) nothing written without its turn, it is said, then written once", x.stdout.strip() == "(0, ['debusy']) 1 []", x.stdout + x.stderr[-600:])
 
+    talk("debusytwo", p, "TMPKIWI please")
+    end_ = json.dumps({"session_id": "debusytwo", "cwd": p, "hook_event_name": "SessionEnd"})
+    both_ = [subprocess.Popen([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"], stdin=subprocess.PIPE, env=dict(ENV, TMPDIR=tempfile.mkdtemp(dir=BANC)), text=True) for _ in range(4)]
+    for one_ in both_:
+        one_.stdin.write(end_)
+        one_.stdin.close()
+    for one_ in both_:
+        one_.wait()
+    report("da", "(windows with different TMPDIR) written once", page(v, "log.md").count("TMPKIWI") == 1, str(page(v, "log.md").count("TMPKIWI")))
+    code_ = """import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import requests_record as r
+v = os.path.realpath(sys.argv[2])
+import fcntl
+h = open(r._Lock(v).path, "a")
+fcntl.flock(h, fcntl.LOCK_EX)
+t = time.time()
+for s in "abcd":
+    r.record(os.path.dirname(v), [s], v, wait=1)
+print(time.time() - t < 2.5, len(r.FAILED))"""
+    x = subprocess.run([sys.executable, "-c", code_, BIN, v], capture_output=True, text=True, env=ENV)
+    report("da", "(memory busy) waited for once, not once per session", x.stdout.strip() == "True 4", x.stdout + x.stderr[-600:])
+
     # one old page brought back does not switch the copy off
     for k_, c_ in enumerate(("git checkout feat -- vault/overview.md", "git add -f vault/overview.md", "git checkout feat -- vault/overview.md && git commit -qm page")):
         p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort%d" % k_), os.path.join(os.path.dirname(p), "daabort%d" % k_, "vault")))

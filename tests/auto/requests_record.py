@@ -5,6 +5,7 @@ import shutil
 
 def _autotest():
     """Seven proofs inside a temporary folder: one PASS or FAIL line each."""
+    import tempfile
     tmp = tempfile.mkdtemp()
     os.environ["SEALWIKI_HOME"] = os.path.join(tmp, "home")
     os.environ["SEALWIKI_SESSIONS"] = os.path.join(tmp, "sessions")

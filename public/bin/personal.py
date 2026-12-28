@@ -1,7 +1,7 @@
 """personal.py - the personal memory: one vault of its own, for what belongs to no project (2026-12-24, 0.5.9).
 
 The place decides (2026-12-28, 0.6.2): what is said in a project stays in its memory, whatever it is about; what is
-said outside any project (health, family, an idea) goes here. Never into git. It is not listed among the projects a folder can be attached to."""
+said outside any project goes to the one project its turn worked on, or else (health, family, an idea) here. Never into git. It is not listed among the projects a folder can be attached to."""
 import datetime
 import glob
 import os

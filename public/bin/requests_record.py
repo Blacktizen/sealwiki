@@ -7,7 +7,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import textwrap
 
 BIN = os.path.dirname(os.path.abspath(__file__))
@@ -267,6 +266,7 @@ def _written_until(log_text):
 
 
 FAILED = set()  # sessions whose requests could not be written this time
+BUSY = set()  # memories found busy by this process: waited for once, not once per session
 
 
 class _Busy(OSError):
@@ -278,9 +278,9 @@ class _Lock:
     same requests twice (2026-12-24, 0.5.9). Never entered without the lock (0.6.2): past `wait` seconds, _Busy."""
 
     def __init__(self, name, wait=10):
-        import hashlib
+        import journal_add
         self.wait = wait
-        self.path = os.path.join(tempfile.gettempdir(), "sealwiki-r-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16] + ".lock")
+        self.path = journal_add.lock_path("sealwiki-r-", name)
 
     def __enter__(self):
         import fcntl
@@ -348,15 +348,17 @@ def record(project, sessions=None, vault=None, wait=10):
     vault = vault or vault_locate.resolve(os.path.abspath(project))[1]
     if not vault:
         return 0
+    place = os.path.realpath(vault)
     try:
-        with _Lock(os.path.realpath(vault), wait):
-            return _record(project, sessions, vault)
+        with _Lock(place, 0 if place in BUSY else wait) as held:
+            return _record(project, sessions, vault, held)
     except _Busy:
+        BUSY.add(place)
         FAILED.update(sessions or ["?"])
         return 0
 
 
-def _record(project, sessions=None, vault=None):
+def _record(project, sessions=None, vault=None, held=None):
     """Append one requests entry per session of project holding new user requests.
     `sessions` (2026-12-11, lot 52): an explicit list of session ids — only those sessions
     are recorded, whatever the age of their journal (the SessionEnd hook and start-up pass
@@ -398,7 +400,8 @@ def _record(project, sessions=None, vault=None):
                  "--field", FIELD_UNTIL + "=" + str(last_seq),
                  "--field", FIELD_SAID + "=" + (SAID.get((session, last_seq)) or "?"),
                  "--field", FIELD_TEXTS + "=" + joined],
-                capture_output=True, text=True)
+                capture_output=True, text=True,
+                pass_fds=(held.fileno(),) if held else ())  # killed here, the lock lasts until that entry is written
             if proc.returncode != 0:
                 FAILED.add(session)
                 break  # the rest is taken again at the next recording: nothing is skipped
