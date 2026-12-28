@@ -5288,6 +5288,14 @@ if run("da"):
     tool("dehalfdec", p, "Bash", {"command": jadd(v, "Said", "Decision=ship the release on Friday")})
     report("da", "(decision said in a project) a personal note does not settle it, a project note does", x and not blocked(stop("dehalfdec", p)), str(x))
 
+    p, v = online("daclone")
+    ready("declone", p, v)
+    q = os.path.join(p, "lib")
+    sh(p, "git init -q lib && git -C lib remote add origin https://example.invalid/x")
+    talk("declone", q, "CLONEFIG the port is now 9000")
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"], input=json.dumps({"session_id": "declone", "cwd": q}), capture_output=True, text=True, env=ENV)
+    report("da", "(said in a clone inside the project) kept in the project", "CLONEFIG" in page(v, "log.md") and "CLONEFIG" not in page(mine_, "log.md"), page(v, "log.md")[-300:])
+
     # a memory busy for long: never written without its turn (0.6.2)
     p, v = online("dabusy")
     ready("debusy", p, v)

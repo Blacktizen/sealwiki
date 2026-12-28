@@ -2,6 +2,7 @@
 
 ## 0.6.2 — unreleased
 - **The place decides.** What you say in a project stays in the memory of that project, even personal; what you say outside any project goes to the one project Claude worked on to answer, or else to your personal memory. sealwiki no longer tries to guess which half of a message is personal.
+- A request said while Claude is in a repository cloned inside your project stays in that project.
 - Two windows writing for more than 10 seconds could write the same request twice. Nothing is written without its turn any more, even when a window is killed or uses another `TMPDIR`; what had to wait is taken again at the next start.
 - `SECURITY.md` no longer advises to push the memory to a remote: it stays on your computer.
 

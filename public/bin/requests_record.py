@@ -150,11 +150,15 @@ def owned_requests(session):
     projects = [(p["root"], os.path.realpath(p["vault"])) for p in projets_connus.known() if p.get("vault")]
     mine, seen, turns = os.path.realpath(personal.vault()), {}, []
     lives = _lives(session)
+    opened = []  # the folder the session was opened in
 
     def where(obj):
         """(memory of the folder, written memories, named memories, said nowhere)"""
         cwd = obj.get("cwd")
         place = _vault_at(cwd, seen) if isinstance(cwd, str) and os.path.isdir(cwd) else ""
+        if not place and opened and isinstance(cwd, str) and os.path.isdir(cwd) \
+                and os.path.realpath(cwd).startswith(os.path.realpath(opened[0]) + os.sep):
+            place = _vault_at(opened[0], seen)  # in a clone without a memory, inside the project the session is open in (0.6.2)
         if not place and obj.get("vault"):
             # the folder is gone (deleted worktree, renamed project): its memory was noted then
             place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
@@ -173,6 +177,8 @@ def owned_requests(session):
             continue
         if not isinstance(obj, dict):
             continue
+        if not opened and isinstance(obj.get("cwd"), str):
+            opened.append(obj["cwd"])
         for question, answer in obj.get("answers") or ():
             # what the user answers to a question belongs to the same turn, and to the same project
             if isinstance(obj.get("seq"), int) and answer.strip():
