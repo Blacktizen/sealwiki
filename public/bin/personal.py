@@ -43,6 +43,18 @@ def ensure():
     return vault()
 
 
+def place(cwd, opened=""):
+    """The memory of what is said in cwd, "" outside any project. A clone without a memory, inside the project the
+    session was opened in, belongs to that project; a folder marked "none" does not (0.6.2)."""
+    import vault_locate
+    found = vault_locate.resolve(cwd)[1]
+    if not found and opened and os.path.realpath(cwd).startswith(os.path.realpath(opened) + os.sep):
+        import accueil_guard
+        if not accueil_guard.refused_memory(cwd):
+            found = vault_locate.resolve(opened)[1]
+    return found or ""
+
+
 def temporary(cwd):
     """True for a temporary folder: automatic runs, not the user's life."""
     real, home = os.path.realpath(cwd), os.path.realpath(os.path.expanduser("~"))

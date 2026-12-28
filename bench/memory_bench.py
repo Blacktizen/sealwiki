@@ -5296,6 +5296,48 @@ if run("da"):
     subprocess.run([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"], input=json.dumps({"session_id": "declone", "cwd": q}), capture_output=True, text=True, env=ENV)
     report("da", "(said in a clone inside the project) kept in the project", "CLONEFIG" in page(v, "log.md") and "CLONEFIG" not in page(mine_, "log.md"), page(v, "log.md")[-300:])
 
+    talk("declone2", p, "hello")
+    talk("declone2", q, "we go with SQLite for the base")
+    x = str(stop("declone2", q))
+    report("da", "(decided in a clone inside the project) asked for in the project", os.path.join("daclone", "vault") in x and "sealwiki-personal" not in x, x[:500])
+    n_ = os.path.join(p, "private")
+    os.makedirs(n_)
+    open(os.path.join(n_, ".memoire"), "w").write("none\n")
+    talk("declone3", p, "hello")
+    talk("declone3", n_, "NONEFIG a word")
+    hook_ = lambda s_, d_: subprocess.run([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"], input=json.dumps({"session_id": s_, "cwd": d_}), capture_output=True, text=True, env=ENV)
+    hook_("declone3", n_)
+    report("da", "(said in a folder marked none) not in the project", "NONEFIG" not in page(v, "log.md"))
+
+    # a folder of projects opened by itself
+    shelf_ = os.path.join(ENV["HOME"], "dev")
+    for name_ in ("alpha", "beta"):
+        os.makedirs(os.path.join(shelf_, name_))
+        sh(os.path.join(shelf_, name_), "git init -q")
+        sw("init", "--project", os.path.join(shelf_, name_), "--name", name_)
+    a_ = os.path.join(shelf_, "alpha")
+    time.sleep(1.1)
+    talk("deshelf", shelf_, "SHELFKIWI add a page to alpha")
+    tool("deshelf", shelf_, "Bash", {"command": "echo x > alpha/page.py"})
+    tool("deshelf", shelf_, "Bash", {"command": jadd(os.path.join(a_, "vault"), "page.py", "Decision=page.py")})
+    x = str(stop("deshelf", shelf_))
+    hook_("deshelf", shelf_)
+    report("da", "(folder of projects) no memory of its own, the request goes to the project", not os.path.exists(os.path.join(shelf_, "vault")) and "SHELFKIWI" in page(os.path.join(a_, "vault"), "log.md"), x[:400] + str(os.listdir(shelf_)))
+    for k_, c_ in enumerate(("cd dev/alpha && ls", "cat dev/alpha/page.py")):
+        talk("derel%d" % k_, ENV["HOME"], "RELKIWI%d question" % k_)
+        tool("derel%d" % k_, ENV["HOME"], "Bash", {"command": c_})
+        hook_("derel%d" % k_, ENV["HOME"])
+        report("da", "(at home) a project reached by a relative path: " + c_, "RELKIWI%d" % k_ in page(os.path.join(a_, "vault"), "log.md") and "RELKIWI%d" % k_ not in page(mine_, "log.md"))
+
+    # files a program leaves by running
+    p, v = online("damade")
+    open(os.path.join(p, "main.py"), "w").write("import os\nos.makedirs('__pycache__', exist_ok=True)\nopen('__pycache__/util.cpython-399.pyc', 'w').write('x')\nopen('.DS_Store', 'w').write('x')\n")
+    sh(p, "git add -A; git commit -qm py")
+    ready("demade", p, v)
+    tool("demade", p, "Bash", {"command": "python3 main.py"})
+    x = stop("demade", p)
+    report("da", "(running a program) the files it leaves ask for no note", not blocked(x), str(x)[:400])
+
     # a memory busy for long: never written without its turn (0.6.2)
     p, v = online("dabusy")
     ready("debusy", p, v)

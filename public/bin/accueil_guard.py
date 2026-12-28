@@ -548,11 +548,11 @@ def pre(payload):
     return json.dumps({"hookSpecificOutput": answer}, ensure_ascii=False), vault
 
 
-def changed_since(folder, since):
-    """True si un fichier du dossier a été écrit depuis cet instant (un script, npm init... que la commande ne montre pas)."""
+def changed_since(folder, since, apart=()):
+    """apart : des dossiers à ne pas regarder. True si un fichier du dossier a été écrit depuis cet instant (un script, npm init... que la commande ne montre pas)."""
     seen = 0
     for here, folders, files in os.walk(folder):
-        folders[:] = [f for f in folders if f not in SKIP]
+        folders[:] = [f for f in folders if f not in SKIP and os.path.join(here, f) not in apart]
         for name in files:
             seen += 1
             if seen > SCAN_LIMIT:
@@ -608,14 +608,17 @@ def stop(payload):
     since = _started(session)
     if since is None:
         return "", ""
+    apart = ()
     if is_shelf(folder):  # a script made a project in a folder of projects: that one needs a memory, not the shelf
         held = [d for d in projects_in(folder) if not vault_locate.resolve(d)[0] and not refused_memory(d)
                 and changed_since(d, max(since, _last_seal(session)))]
         folder = held[0] if held else ("" if always_shelf(folder) else folder)
         if not folder:
             return "", ""
+        if not held:  # work in the projects that have their memory never gives one to the folder that holds them (0.6.2)
+            apart = {d for d in projects_in(folder) if vault_locate.resolve(d)[0] or refused_memory(d)}
     # ce qui précède une clôture scellée est réglé : on n'y revient pas une fois la session close
-    if not changed_since(folder, max(since, _last_seal(session))):
+    if not changed_since(folder, max(since, _last_seal(session)), apart):
         return "", ""
     active = bool(payload.get("stop_hook_active"))
     projects = attachable()

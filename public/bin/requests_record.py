@@ -84,6 +84,24 @@ def _vault_at(path, seen):
     return seen[path]
 
 
+CD = re.compile(r"""(?:^|[\n;&|(])\s*(?:cd|pushd)\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|()<>"']+))""")
+
+
+def _reached(fields, cwd):
+    """The folders a command works in without a full path: the one it starts in, those it goes to with "cd dev/shop",
+    and "dev/shop/a.py" (0.6.2)."""
+    command = fields.get("command") if isinstance(fields, dict) else None
+    if not isinstance(command, str) or not isinstance(cwd, str) or not os.path.isabs(cwd):
+        return []
+    out, here = [cwd], cwd
+    for groups in CD.findall(command):
+        here = os.path.normpath(os.path.join(here, os.path.expanduser(next(g for g in groups if g))))
+        out.append(here)
+    words = [w for w in re.split(r"[\s\"';|&()<>=,`]+", command) if "/" in w and not w.startswith(("/", "~", "$", "-"))]
+    out += [os.path.join(cwd, w) for w in words[:200]]
+    return [path for path in out if os.path.exists(path)]
+
+
 def _touched(obj, seen, projects):
     """(vaults a call writes to, vaults it names)."""
     raw = obj.get("input")
@@ -112,6 +130,7 @@ def _touched(obj, seen, projects):
                          [m[1] for m in QUOTED.findall(value)])
     # the path of sealwiki itself, in every journal_add call, is not the project worked on
     named = {_vault_at(path, seen) for path in paths if path.count("/") > 1 and not os.path.realpath(path).startswith(os.path.realpath(BIN) + os.sep)}
+    named |= {_vault_at(path, seen) for path in _reached(fields, obj.get("cwd"))}
     for root, vault in projects:  # a folder with a space in its name is cut by the pattern above
         if " " in root and root in raw:
             named.add(vault)
@@ -155,10 +174,12 @@ def owned_requests(session):
     def where(obj):
         """(memory of the folder, written memories, named memories, said nowhere)"""
         cwd = obj.get("cwd")
-        place = _vault_at(cwd, seen) if isinstance(cwd, str) and os.path.isdir(cwd) else ""
-        if not place and opened and isinstance(cwd, str) and os.path.isdir(cwd) \
-                and os.path.realpath(cwd).startswith(os.path.realpath(opened[0]) + os.sep):
-            place = _vault_at(opened[0], seen)  # in a clone without a memory, inside the project the session is open in (0.6.2)
+        place = ""
+        if isinstance(cwd, str) and os.path.isdir(cwd):
+            if (cwd,) not in seen:
+                found = personal.place(cwd, opened[0] if opened else "")
+                seen[(cwd,)] = os.path.realpath(found) if found else ""
+            place = seen[(cwd,)]
         if not place and obj.get("vault"):
             # the folder is gone (deleted worktree, renamed project): its memory was noted then
             place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
