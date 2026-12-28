@@ -62,15 +62,6 @@ def _clean(text):
     return " ".join("".join(" " if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in text).split())
 
 
-# left in the project when something goes to the personal memory: nothing leaves without a trace
-TRACE = "[demande personnelle : gardée dans la mémoire personnelle]"
-
-
-def _lines(text):
-    """The same, line by line: a new line ends what was said on the one before."""
-    return "\n".join(_clean(line) for line in text.splitlines())
-
-
 def _is_request(text):
     """True when a prompt text is a request of the user (non-empty, no harness marker)."""
     stripped = text.strip()
@@ -92,17 +83,6 @@ def _vault_at(path, seen):
         found = vault_locate.resolve(path)[1]
         seen[path] = os.path.realpath(found) if found else ""
     return seen[path]
-
-
-def _noted(obj):
-    """The text of a note: title and fields."""
-    import r1_rules
-    try:
-        fields = json.loads(obj.get("input") or "")
-        command = fields.get("command") if isinstance(fields, dict) else ""
-    except ValueError:
-        command = ""
-    return r1_rules.entry_named(obj, command or "") or ""
 
 
 def _touched(obj, seen, projects):
@@ -164,12 +144,11 @@ def _lives(session):
 
 def owned_requests(session):
     """[(seq, text, set of vaults)] of a session, oldest first: one vault per project, nothing else in it (2026-12-24,
-    0.5.9). A request said inside a project belongs to it. Said outside any project, it belongs to the project its own
+    0.5.9). A request said inside a project belongs to it, whatever it is about (0.6.2: nothing is sorted). Said outside any project, it belongs to the project its own
     turn wrote to, or else to the only one its turn worked with; otherwise it is personal."""
     import personal
     import projets_connus
     projects = [(p["root"], os.path.realpath(p["vault"])) for p in projets_connus.known() if p.get("vault")]
-    notes = {}  # place of a turn in the list -> what it noted in the personal memory
     mine, seen, turns = os.path.realpath(personal.vault()), {}, []
     lives = _lives(session)
 
@@ -202,26 +181,18 @@ def owned_requests(session):
                 turns.append((obj["seq"], _clean("(à la question « " + question + " ») " + answer if question else answer)) + last[2:])
                 SAID[(session, obj["seq"])] = str(obj.get("ts") or "")[:16].replace("T", " ")
         if obj.get("event") != "prompt":
-            if turns and (turns[-1][2] == "" or os.path.basename(personal.root()) in str(obj.get("input"))):
+            if turns and turns[-1][2] == "":
                 wrote, named = _touched(obj, seen, projects)
-                if mine in wrote:
-                    notes[len(turns) - 1] = notes.get(len(turns) - 1, "") + " " + _noted(obj)
                 turns[-1][3].update(wrote)
                 turns[-1][4].update(named)
             continue
         seq, body, cwd = obj.get("seq"), obj.get("text"), obj.get("cwd")
         if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(body, str) or not _is_request(body):
             continue
-        turns.append((seq, _lines(body)) + where(obj))
+        turns.append((seq, _clean(body)) + where(obj))
         SAID[(session, seq)] = str(obj.get("ts") or "")[:16].replace("T", " ")
     out = []
-    for rank, (seq, body, place, wrote, named, nowhere) in enumerate(turns):
-        if place and place != mine and notes.get(rank):  # said in a project, and partly noted in the personal memory
-            here, own = personal.share(body, notes[rank])
-            if own:
-                out.append((seq, _clean(own), {mine}))
-                out.append((seq, _clean(here + " " + TRACE), {place}))
-                continue
+    for seq, body, place, wrote, named, nowhere in turns:
         if place:
             owners = {place}
         elif mine in wrote:
@@ -234,7 +205,7 @@ def owned_requests(session):
             owners = named
         else:
             owners = set() if nowhere else {mine}
-        out.append((seq, _clean(body), owners))
+        out.append((seq, body, owners))
     return out
 
 
@@ -298,31 +269,47 @@ def _written_until(log_text):
 FAILED = set()  # sessions whose requests could not be written this time
 
 
+class _Busy(OSError):
+    """Another process still holds the lock."""
+
+
 class _Lock:
     """One process at a time for "read what is written, then add": the hooks of a start-up run together and wrote the
-    same requests twice (2026-12-24, 0.5.9). Waits 10 seconds at most."""
+    same requests twice (2026-12-24, 0.5.9). Never entered without the lock (0.6.2): past `wait` seconds, _Busy."""
 
-    def __init__(self, name):
+    def __init__(self, name, wait=10):
         import hashlib
+        self.wait = wait
         self.path = os.path.join(tempfile.gettempdir(), "sealwiki-r-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16] + ".lock")
 
     def __enter__(self):
         import fcntl
         import time
         self.handle = open(self.path, "a+", encoding="utf-8")
-        for _ in range(200):
+        end = time.monotonic() + self.wait
+        while True:
             try:
                 fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
+                return self.handle
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    self.handle.close()
+                    raise _Busy("sealwiki: another window is still writing here")
                 time.sleep(0.05)
-        return self.handle
 
     def __exit__(self, *_exc):
         self.handle.close()
 
 
 def catch_up(cwd, session):
+    """_catch_up(), left to the window already doing it when that one takes long."""
+    try:
+        _catch_up(cwd, session)
+    except _Busy:
+        pass
+
+
+def _catch_up(cwd, session):
     """At start-up, before anything is shown: the requests of the sessions that died reach their memories. The hooks
     of one start-up all call it: the first one works, the others wait for it and find it done."""
     import time
@@ -355,13 +342,18 @@ def catch_up(cwd, session):
         handle.write(session + "\n" + str(time.time()))
 
 
-def record(project, sessions=None, vault=None):
-    """_record() alone on its memory."""
+def record(project, sessions=None, vault=None, wait=10):
+    """_record() alone on its memory. A memory still busy after `wait` seconds is said in FAILED: these requests are
+    in the session journal, and the next start takes them again."""
     vault = vault or vault_locate.resolve(os.path.abspath(project))[1]
     if not vault:
         return 0
-    with _Lock(os.path.realpath(vault)):
-        return _record(project, sessions, vault)
+    try:
+        with _Lock(os.path.realpath(vault), wait):
+            return _record(project, sessions, vault)
+    except _Busy:
+        FAILED.update(sessions or ["?"])
+        return 0
 
 
 def _record(project, sessions=None, vault=None):
@@ -467,7 +459,7 @@ def follow(old_vaults, vault):
         except OSError:
             continue
         if any(json.dumps(old, ensure_ascii=False) in text for old in old_vaults):
-            record(os.path.dirname(vault), [os.path.splitext(os.path.basename(path))[0]], vault)
+            record(os.path.dirname(vault), [os.path.splitext(os.path.basename(path))[0]], vault, wait=60)
 
 
 def file_session(session):

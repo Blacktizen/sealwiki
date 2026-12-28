@@ -6,8 +6,8 @@ its attack surface is the local files it reads and writes.
 
 **Threat model.** sealwiki protects the journal and its own settings from the assistant inside Claude Code
 (`write_guard.py`) and makes any change to past journal entries visible (SHA-256 chain). It does **not** resist
-someone with full rights on the account outside Claude Code: the hashes are not signed. Push the vault's
-repository to a remote to anchor its history.
+someone with full rights on the account outside Claude Code: the hashes are not signed. The memory stays on your
+computer, never on GitHub: for a second copy, back up `~/.sealwiki/copies` to a disk of yours.
 
 **Reporting.** Please open a GitHub security advisory on this repository (Security → Report a vulnerability)
 rather than a public issue. Describe the steps to reproduce and the version (`sealwiki.py --version` or `CHANGELOG.md`).

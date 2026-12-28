@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2 — unreleased
+- **The place decides.** What you say in a project stays in the memory of that project, even personal; what you say outside any project goes to your personal memory. sealwiki no longer tries to guess which half of a message is personal.
+- Two windows writing for more than 10 seconds could write the same request twice. Nothing is written without its turn any more; what had to wait is taken again at the next start.
+- `SECURITY.md` no longer advises to push the memory to a remote: it stays on your computer.
+
 ## 0.6.1 — 2026-12-27
 - After `keep-local`, git lets you leave a branch made before it. sealwiki writes nothing by itself on such a branch, and a note taken there follows you to the next branch. (0.6.0 needed `git checkout -f`.)
 - A merge in conflict that hides the memory for a while no longer makes a second, empty one.
