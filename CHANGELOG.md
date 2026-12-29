@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.2 — unreleased
+## 0.6.2 — 2026-12-29
 - **The place decides.** What you say in a project stays in the memory of that project, even personal; what you say outside any project goes to the one project Claude worked on to answer, or else to your personal memory. sealwiki no longer tries to guess which half of a message is personal.
 - What you say or decide while Claude is in a repository cloned inside your project stays in that project.
 - A folder that holds several projects (`~/dev`) no longer gets a memory of its own because Claude worked in one of them.
