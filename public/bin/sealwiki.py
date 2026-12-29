@@ -17,7 +17,7 @@ if BIN not in sys.path:
 REPO = os.path.dirname(os.path.dirname(BIN))
 HOOKS_JSON = os.path.join(REPO, "hooks", "hooks.json")
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 FORMAT_VERSION = 1
 API_VERSION = "1.0"  # the core modules a module may import (docs/MODULES.md); major = breaking change
 CORE_NAMES = ("doctor", "init", "check", "repair", "close", "keep-local", "seal-history", "version", "modules", "attach")
@@ -398,7 +398,7 @@ import personal
 SIMPLE = ("Avec l'utilisateur, parle simplement de « la mémoire du projet » : pas de hook, de journal, de sceau "
           "ni de nombre de fichiers, sauf s'il le demande. La mémoire (vault/) est personnelle : "
           "elle reste sur cet ordinateur, jamais dans git ni sur GitHub. "
-          "S'il dit une chose personnelle, sans rapport avec ce projet, ne la note pas ici mais dans sa mémoire à lui (et ici ce qui, dans le même message, est pour le projet) : python3 "
+          "Ce qu'il dit ici appartient à ce projet, même personnel : ne trie pas. S'il demande lui-même de noter une chose dans sa mémoire personnelle : python3 "
           + shlex.quote(os.path.join(BIN, "journal_add.py")) + " --vault " + shlex.quote(personal.vault()) + " --title T --field Decision=D. "
           "S'il veut rattacher ce dossier à un autre projet, une seule commande, "
           "jamais à la main : python3 " + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " attach --project <ce dossier> --to <nom du projet>.")
@@ -439,9 +439,9 @@ def _personal_context(session):
     except Exception:
         return ""
     return ("Mémoire personnelle de l'utilisateur : " + vault + "\n"
-            "Un projet = une mémoire, et rien d'autre dedans. Ce qui n'appartient à aucun projet (santé, famille, idées, vie) se note ici : python3 "
+            "Un projet = une mémoire. Ce qui est dit hors de tout projet (santé, famille, idées, vie) se note ici : python3 "
             + shlex.quote(os.path.join(BIN, "journal_add.py")) + " --vault " + shlex.quote(vault) + " --title T --field Decision=D. "
-            "N'écris jamais une information personnelle dans la mémoire d'un projet, et ne mets jamais cette mémoire dans git ni en ligne. "
+            "Ne mets jamais cette mémoire dans git ni en ligne. "
             "À la clôture d'une conversation personnelle : mets son overview.md à jour, puis python3 "
             + shlex.quote(os.path.join(BIN, "sealwiki.py")) + " close --seal --project " + shlex.quote(personal.root()) + ".\n\n"
             + "\n".join(lines))

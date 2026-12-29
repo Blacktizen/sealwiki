@@ -40,12 +40,25 @@ def vault_files(vault):
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 
 
+def lock_path(prefix, name):
+    """The lock file of a name: one fixed place, since two windows may not share the same TMPDIR (0.6.2)."""
+    import hashlib
+    name = prefix + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16] + ".lock"
+    folder = os.path.join(os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki"), "locks")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        if os.access(folder, os.W_OK):
+            return os.path.join(folder, name)
+    except OSError:
+        pass
+    return os.path.join(tempfile.gettempdir(), name)
+
+
 def vault_lock(vault):
     """One writer at a time per vault: two concurrent appends forked the chain (2026-12-03).
     Returns the locked file handle; the caller closes it."""
-    import fcntl, hashlib
-    name = "sealwiki-" + hashlib.sha256(os.path.realpath(vault).encode("utf-8")).hexdigest()[:16] + ".lock"
-    lock = open(os.path.join(tempfile.gettempdir(), name), "a")
+    import fcntl
+    lock = open(lock_path("sealwiki-", os.path.realpath(vault)), "a")
     fcntl.flock(lock, fcntl.LOCK_EX)
     return lock
 

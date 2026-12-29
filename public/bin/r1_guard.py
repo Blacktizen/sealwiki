@@ -270,12 +270,19 @@ def exempt(command, entry):
         return False
 
 
+def _here(folder, entries):
+    """The memory of what is said in this folder, for a session opened where its first event says."""
+    import personal
+    opened = next((e["cwd"] for e in entries if isinstance(e.get("cwd"), str)), "")
+    return personal.place(folder, opened) if folder else ""
+
+
 def placed(missing, folder, entries):
     """[(vault, kind, text)] for each file, commit and decision still to note: one project, its own memory. A file or a
     commit made in beta from a session open in alpha belongs to beta; what is said outside any project is personal
     (2026-12-24, 0.5.9)."""
     import vault_locate
-    here = vault_locate.resolve(folder)[1] if folder else ""
+    here = _here(folder, entries)
     written, git, out = {}, {}, []
     paths = [p for item in missing for p in getattr(item, "paths", ())] or r1_rules.executed_writes(entries)
     for path in paths:
@@ -315,7 +322,7 @@ LABELS = {"git": "the git command", "decision": "the decision", "personal": "wha
 def memory_of(missing, folder, entries):
     """(memory the note belongs to, what belongs to other memories as {memory: names})."""
     import vault_locate
-    here = vault_locate.resolve(folder)[1] if folder else ""
+    here = _here(folder, entries)
     places = {}
     for vault, kind, text in placed(missing, folder, entries):
         label = LABELS.get(kind, text)

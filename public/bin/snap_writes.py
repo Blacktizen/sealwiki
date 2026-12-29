@@ -175,6 +175,13 @@ def _sha(path, limit):
 
 
 SKIP = {".git", ".sealwiki", "node_modules", "__pycache__", ".venv", "venv", "Library", ".cache"}
+MADE = ("__pycache__", ".DS_Store")  # left by running a program or opening a folder: nobody wrote them (0.6.2)
+
+
+def _made(rel):
+    return rel.endswith((".pyc", ".pyo")) or any(part in MADE for part in rel.split("/"))
+
+
 MOST = 20000  # files: past it, no snapshot
 
 
@@ -198,6 +205,8 @@ def _walk(root, limit):
         if time.monotonic() > limit or len(out) > MOST:
             return None
         for name in files:
+            if _made(name):
+                continue
             path = os.path.join(folder, name)
             try:
                 info = os.lstat(path)
@@ -229,6 +238,8 @@ def snapshot(root, limit=None):
             return None
         result = {}
         for rel in files + ignored:
+            if _made(rel):
+                continue
             result[rel] = _sha(os.path.join(root, rel), limit)
         return result
     except Exception:

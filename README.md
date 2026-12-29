@@ -8,7 +8,7 @@ Every change and every stated decision goes into a sealed Markdown journal, on y
 The next session starts from it.
 
 [![tests](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml/badge.svg)](https://github.com/Blacktizen/sealwiki/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.6.1-blue)
+![version](https://img.shields.io/badge/version-0.6.2-blue)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)
@@ -65,7 +65,7 @@ Check everything at any time with **`/sealwiki:doctor`**: one OK or FAIL line pe
 At the start of every session, two lines: it is on (and whether an update exists), and how to save.
 
 ```
-➡️ 🦭 sealwiki 0.6.1 is on ✅ up to date
+➡️ 🦭 sealwiki 0.6.2 is on ✅ up to date
 ➡️ say “close” to save to the project memory
 ```
 
@@ -158,7 +158,7 @@ end). Against the answer key: sealwiki, CLAUDE.md and basic-memory 10/10, claude
 - **Decisions are kept:** when you state a decision in the conversation ("we go with SQLite", "from now on…"), the turn does not end until it is in the journal.
 - **An entry settles only what it names:** one vague note cannot clear several gestures at once.
 - **Every session of the project is checked** at the close, not only the last one.
-- **One project, one memory:** nothing else goes in it. What belongs to no project goes to a personal memory of its own, `~/sealwiki-personal` (or `$SEALWIKI_PERSONAL`).
+- **One project, one memory:** the place decides. What you say in a project stays in its memory, whatever it is about; what you say outside any project goes to the one project Claude worked on to answer, or else to a personal memory of its own, `~/sealwiki-personal` (or `$SEALWIKI_PERSONAL`). A session run in a temporary folder (`/tmp`) is not kept.
 - **Crash-safe:** entries are verified before they are written and synced to disk; a line cut by a crash is set aside and the chain resumes; `sealwiki.py repair` chains the log again without losing an entry and keeps a copy.
 - **Nothing lost at the end:** the seal records the size and fingerprint of the log; if its end disappears later (rollback, old copy, sync), `check`, `close --check` and the start-up resume say so.
 - **Fails closed:** an internal error of a guard refuses rather than lets through.

@@ -142,7 +142,7 @@ def seal(project, session=None):
     # journal before the manifest is computed, so the seal counts those entries too.
     try:
         requests_record.FAILED.clear()
-        requests_record.record(project)
+        requests_record.record(project, wait=60)
     except Exception:
         requests_record.FAILED.add("?")  # 2026-12-09 (0.4.8 lot 28): a request-recording error never prevents the seal
     if requests_record.FAILED:  # ... but it is said (2026-12-24)

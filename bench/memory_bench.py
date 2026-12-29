@@ -5263,50 +5263,122 @@ if run("da"):
     start("den", p)
     report("da", "(search) a memory hidden the old way is searchable again", "*" not in page(v, ".gitignore").splitlines() and "!*" in page(v, ".ignore") and "vault" not in sh(p, "git status --porcelain -uall").stdout, page(v, ".gitignore"))
 
-    # half for the project, half personal
+    # the place decides (0.6.2): what is said in a project stays there whole, even personal, even noted elsewhere too
     mine_ = os.path.join(ENV["HOME"], "sealwiki-personal", "vault")
     talk = lambda s_, d_, t_: subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": s_, "cwd": d_, "hook_event_name": "UserPromptSubmit", "prompt": t_}), capture_output=True, text=True, env=ENV)
-    for k_, (t_, n_, w_, m_, b_) in enumerate((
-            ("The client prefers blue buttons on the checkout. Also my dentist is on Thursday, remember it", "dentist on Thursday", "blue buttons", "dentist", False),
-            ("We decide to ship the release on Friday. Also remember my dentist on Friday", "dentist on Friday", "ship the release", "dentist", True),
-            ("On décide de livrer la version vendredi. Et note mon dentiste vendredi matin", "dentiste vendredi matin", "livrer la version", "dentiste", True),
-            ("We decide to ship the release on Friday", "dentist on Friday", "ship the release", "", True),
-            ("We decide to use Postgres for the shop, and personal: I decided to go to Rome in May", "go to Rome in May", "use Postgres", "Rome", True),
-            ("The client wants the page in green and my dentist is now Dr Vauquelin", "dentist Dr Vauquelin", "in green", "Vauquelin", False),
-            ("Au passage, rien à voir : on a décidé que notre dentiste sera le docteur Vauquelin", "Le dentiste sera le docteur Vauquelin", "", "Vauquelin", False))):
+    for k_, (t_, n_, words_) in enumerate((
+            ("The client prefers blue buttons on the checkout. Also my dentist is on Thursday, remember it", "dentist on Thursday", ("blue buttons", "my dentist is on Thursday")),
+            ("Personal: my doctor is Dr VAUQUELINZ", "Dr VAUQUELINZ", ("Personal: my doctor is Dr VAUQUELINZ",)),
+            ("Perso : dentiste jeudi\nPasse le panier en Postgres", "", ("dentiste jeudi", "en Postgres")))):
         p, v = online("dahalf%d" % k_)
         s_ = "dehalf%d" % k_
         ready(s_, p, v)
         talk(s_, p, t_)
-        tool(s_, p, "Bash", {"command": jadd(mine_, "Note", "Decision=" + n_)})
+        if n_:
+            tool(s_, p, "Bash", {"command": jadd(mine_, "Note", "Decision=" + n_)})
         x = blocked(stop(s_, p))
-        if x:  # the decision of the project is still asked for, although the other one was noted
-            tool(s_, p, "Bash", {"command": jadd(v, "Said", "Decision=" + w_.split()[-1])})
-            x = not blocked(stop(s_, p))
         sw("close", "--seal", "--project", p, "--session", s_)
         t = page(v, "log.md")
-        report("da", "(message for the project and personal, %d) each part in its memory" % k_, x == b_ and (not w_ or w_ in t) and (not m_ or m_ not in t and m_ in page(mine_, "log.md")), str(x) + t[-500:])
+        report("da", "(said in a project, %d) kept whole there, never copied to the personal memory by itself" % k_, not x and all(w in t for w in words_) and "Demandes-de: " + s_ not in page(mine_, "log.md") and (not n_ or n_ in page(mine_, "log.md")), str(x) + t[-500:])
+    p, v = online("dahalfdec")
+    ready("dehalfdec", p, v)
+    talk("dehalfdec", p, "We decide to ship the release on Friday. Also remember my dentist on Friday")
+    tool("dehalfdec", p, "Bash", {"command": jadd(mine_, "Note", "Decision=dentist on Friday")})
+    x = blocked(stop("dehalfdec", p))
+    tool("dehalfdec", p, "Bash", {"command": jadd(v, "Said", "Decision=ship the release on Friday")})
+    report("da", "(decision said in a project) a personal note does not settle it, a project note does", x and not blocked(stop("dehalfdec", p)), str(x))
 
-    # the lines of a message, and the notes made with the MCP tool
-    for k_, t_ in enumerate(("Perso : dentiste jeudi\nPasse le panier en Postgres", "Perso : dentiste jeudi\n\nPasse le panier en Postgres", "Personal: dentiste jeudi then passe le panier en Postgres")):
-        p, v = online("daline%d" % k_)
-        ready("deline%d" % k_, p, v)
-        talk("deline%d" % k_, p, t_)
-        tool("deline%d" % k_, p, "Bash", {"command": jadd(mine_, "Note", "Decision=dentiste jeudi")})
-        stop("deline%d" % k_, p)
-        sw("close", "--seal", "--project", p, "--session", "deline%d" % k_)
-        t = page(v, "log.md")
-        report("da", "(line after line, %d) the request stays in the project, the rest leaves a trace" % k_, "en Postgres" in t and "dentiste" not in t and "[demande personnelle" in t, t[-400:])
-    p, v = online("damcp")
-    ready("demcp", p, v)
-    talk("demcp", p, "Remember my cardiologist appointment on Thursday")
-    given_ = {"vault": mine_, "title": "Cardiologist", "fields": {"Decision": "cardiologist appointment on Thursday"}}
-    for event_, more_ in (("PreToolUse", {}), ("PostToolUse", {"tool_response": {"content": "APPENDED entry 1 to log.md"}})):
-        subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps(dict({"session_id": "demcp", "cwd": p, "hook_event_name": event_, "tool_name": "mcp__plugin_sealwiki_sealwiki__journal_add", "tool_input": given_}, **more_)), capture_output=True, text=True, env=ENV)
-    sh(p, jadd(mine_, "Cardiologist", "Decision=cardiologist appointment on Thursday"))  # what the MCP server does
-    stop("demcp", p)
-    sw("close", "--seal", "--project", p, "--session", "demcp")
-    report("da", "(MCP note) a personal request leaves the project", "cardiologist" not in page(v, "log.md") and "[demande personnelle" in page(v, "log.md") and "cardiologist appointment" in page(mine_, "log.md"), page(v, "log.md")[-400:])
+    p, v = online("daclone")
+    ready("declone", p, v)
+    q = os.path.join(p, "lib")
+    sh(p, "git init -q lib && git -C lib remote add origin https://example.invalid/x")
+    talk("declone", q, "CLONEFIG the port is now 9000")
+    subprocess.run([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"], input=json.dumps({"session_id": "declone", "cwd": q}), capture_output=True, text=True, env=ENV)
+    report("da", "(said in a clone inside the project) kept in the project", "CLONEFIG" in page(v, "log.md") and "CLONEFIG" not in page(mine_, "log.md"), page(v, "log.md")[-300:])
+
+    talk("declone2", p, "hello")
+    talk("declone2", q, "we go with SQLite for the base")
+    x = str(stop("declone2", q))
+    report("da", "(decided in a clone inside the project) asked for in the project", os.path.join("daclone", "vault") in x and "sealwiki-personal" not in x, x[:500])
+    n_ = os.path.join(p, "private")
+    os.makedirs(n_)
+    open(os.path.join(n_, ".memoire"), "w").write("none\n")
+    talk("declone3", p, "hello")
+    talk("declone3", n_, "NONEFIG a word")
+    hook_ = lambda s_, d_: subprocess.run([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"], input=json.dumps({"session_id": s_, "cwd": d_}), capture_output=True, text=True, env=ENV)
+    hook_("declone3", n_)
+    report("da", "(said in a folder marked none) not in the project", "NONEFIG" not in page(v, "log.md"))
+
+    # a folder of projects opened by itself
+    shelf_ = os.path.join(ENV["HOME"], "dev")
+    for name_ in ("alpha", "beta"):
+        os.makedirs(os.path.join(shelf_, name_))
+        sh(os.path.join(shelf_, name_), "git init -q")
+        sw("init", "--project", os.path.join(shelf_, name_), "--name", name_)
+    a_ = os.path.join(shelf_, "alpha")
+    time.sleep(1.1)
+    talk("deshelf", shelf_, "SHELFKIWI add a page to alpha")
+    tool("deshelf", shelf_, "Bash", {"command": "echo x > alpha/page.py"})
+    tool("deshelf", shelf_, "Bash", {"command": jadd(os.path.join(a_, "vault"), "page.py", "Decision=page.py")})
+    x = str(stop("deshelf", shelf_))
+    hook_("deshelf", shelf_)
+    report("da", "(folder of projects) no memory of its own, the request goes to the project", not os.path.exists(os.path.join(shelf_, "vault")) and "SHELFKIWI" in page(os.path.join(a_, "vault"), "log.md"), x[:400] + str(os.listdir(shelf_)))
+    for k_, c_ in enumerate(("cd dev/alpha && ls", "cat dev/alpha/page.py")):
+        talk("derel%d" % k_, ENV["HOME"], "RELKIWI%d question" % k_)
+        tool("derel%d" % k_, ENV["HOME"], "Bash", {"command": c_})
+        hook_("derel%d" % k_, ENV["HOME"])
+        report("da", "(at home) a project reached by a relative path: " + c_, "RELKIWI%d" % k_ in page(os.path.join(a_, "vault"), "log.md") and "RELKIWI%d" % k_ not in page(mine_, "log.md"))
+
+    # files a program leaves by running
+    p, v = online("damade")
+    open(os.path.join(p, "main.py"), "w").write("import os\nos.makedirs('__pycache__', exist_ok=True)\nopen('__pycache__/util.cpython-399.pyc', 'w').write('x')\nopen('.DS_Store', 'w').write('x')\n")
+    sh(p, "git add -A; git commit -qm py")
+    ready("demade", p, v)
+    tool("demade", p, "Bash", {"command": "python3 main.py"})
+    x = stop("demade", p)
+    report("da", "(running a program) the files it leaves ask for no note", not blocked(x), str(x)[:400])
+
+    # a memory busy for long: never written without its turn (0.6.2)
+    p, v = online("dabusy")
+    ready("debusy", p, v)
+    talk("debusy", p, "BUSYPAPAYA please")
+    code_ = """import os, sys
+sys.path.insert(0, sys.argv[1])
+import requests_record as r
+v = os.path.realpath(sys.argv[2])
+n = lambda: open(os.path.join(v, "log.md")).read().count("BUSYPAPAYA")
+with r._Lock(v):
+    r.record(os.path.dirname(v), ["debusy"], v, wait=0.3)
+    held = (n(), sorted(r.FAILED))
+r.FAILED.clear()
+r.record(os.path.dirname(v), ["debusy"], v)
+r.record(os.path.dirname(v), ["debusy"], v)
+print(held, n(), sorted(r.FAILED))"""
+    x = subprocess.run([sys.executable, "-c", code_, BIN, v], capture_output=True, text=True, env=ENV)
+    report("da", "(memory busy) nothing written without its turn, it is said, then written once", x.stdout.strip() == "(0, ['debusy']) 1 []", x.stdout + x.stderr[-600:])
+
+    talk("debusytwo", p, "TMPKIWI please")
+    end_ = json.dumps({"session_id": "debusytwo", "cwd": p, "hook_event_name": "SessionEnd"})
+    both_ = [subprocess.Popen([sys.executable, "-I", os.path.join(BIN, "requests_record.py"), "--hook"], stdin=subprocess.PIPE, env=dict(ENV, TMPDIR=tempfile.mkdtemp(dir=BANC)), text=True) for _ in range(4)]
+    for one_ in both_:
+        one_.stdin.write(end_)
+        one_.stdin.close()
+    for one_ in both_:
+        one_.wait()
+    report("da", "(windows with different TMPDIR) written once", page(v, "log.md").count("TMPKIWI") == 1, str(page(v, "log.md").count("TMPKIWI")))
+    code_ = """import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import requests_record as r
+v = os.path.realpath(sys.argv[2])
+import fcntl
+h = open(r._Lock(v).path, "a")
+fcntl.flock(h, fcntl.LOCK_EX)
+t = time.time()
+for s in "abcd":
+    r.record(os.path.dirname(v), [s], v, wait=1)
+print(time.time() - t < 2.5, len(r.FAILED))"""
+    x = subprocess.run([sys.executable, "-c", code_, BIN, v], capture_output=True, text=True, env=ENV)
+    report("da", "(memory busy) waited for once, not once per session", x.stdout.strip() == "True 4", x.stdout + x.stderr[-600:])
 
     # one old page brought back does not switch the copy off
     for k_, c_ in enumerate(("git checkout feat -- vault/overview.md", "git add -f vault/overview.md", "git checkout feat -- vault/overview.md && git commit -qm page")):
@@ -5392,35 +5464,6 @@ if run("da"):
     stop("deadd", p)
     report("da", "(commit the code then leave, in one command) it goes through and the note follows", sh(p, "git branch --show-current").stdout.strip() == main_ and "ADDPLUM" in page(v, "log.md"), sh(p, "git status --short; git log --oneline -3").stdout)
 
-    # what stays in the project, what leaves it
-    sys.path.insert(0, BIN)
-    import personal
-    dent_, stay_, away_ = "dentist appointment on Thursday", "checkout", "dentist"
-    for t_, n_, w_, m_ in (
-            ("Add the Stripe checkout page, remember my dentist appointment on Thursday", dent_, stay_, away_),
-            ("Remember my dentist appointment on Thursday, and add the Stripe checkout page", dent_, stay_, away_),
-            ("Remember my dentist appointment on Thursday, add the Stripe checkout page", dent_, stay_, away_),
-            ("Add the Stripe checkout page - remember my dentist appointment on Thursday", dent_, stay_, away_),
-            ("Add the Stripe checkout page (remember my dentist appointment on Thursday)", dent_, stay_, away_),
-            ("Finish the checkout page today because my dentist appointment is on Thursday", dent_, stay_, away_),
-            ("Add the checkout page of the client shop. Remember my dentist on Thursday", "dentist Thursday, said while working on the checkout page of the client shop", stay_, away_),
-            ("Decidimos usar Postgres para la tienda y recuerda mi cita con el dentista el jueves", "cita con el dentista el jueves", "Postgres", "dentista"),
-            ("On decide de prendre Postgres pour la boutique, note aussi mon rendez vous chez le dentiste jeudi", "rendez-vous chez le dentiste jeudi", "Postgres", "dentiste"),
-            ("The budget for the site is 3000 euros. My rent budget is 900 euros, note it", "rent budget 900 euros", "3000", "rent"),
-            ("The dentist wants the appointment page in green. Also remember my dentist appointment on Thursday", dent_, "green", "Thursday"),
-            ("Add a page about hotels in Rome. Remember my trip to Rome in May, hotels are booked", "trip to Rome in May, hotels booked", "Add a page", "my trip"),
-            ("The client Paul wants a wedding page. Remember the wedding of my brother Paul", "wedding of brother Paul", "wants", "brother"),
-            ("Le client veut un bouton vert. Et mon dentiste est le docteur Vauquelin, rendez-vous vendredi matin", "dentiste docteur Vauquelin, rendez-vous vendredi matin", "bouton vert", "rendez-vous"),
-            ("OK, do it. Remember my dentist appointment on Thursday", dent_, "OK, do it.", away_),
-            ("Fix the login. Personal: my wife is pregnant", "Sa femme est enceinte", "login", "pregnant"),
-            ("For today:\n- fix the checkout\n- remember my dentist appointment\ndef total(cart):\n    return sum(cart)", dent_, "For today:\n- fix the checkout\n", away_),
-            ("def total(cart):\n    return sum(cart)\nRemember my dentist appointment", dent_, "def total(cart):\n    return sum(cart)", away_)):
-        here_, own_ = personal.share(t_, n_)
-        report("da", "(kept in the project) " + t_[:60].replace("\n", " "), w_ in here_ and w_ not in own_ and m_ in own_ and m_ not in here_, repr((here_, own_)))
-    clock_ = time.time()
-    personal.share("a" + " " * 200000 + "b, my dentist. " * 20000, dent_)
-    report("da", "(kept in the project) a very long message is read at once", time.time() - clock_ < 2, str(time.time() - clock_))
-
     # a page brought back on purpose
     p, v = map(os.path.realpath, (os.path.join(os.path.dirname(p), "daabort0"), os.path.join(os.path.dirname(p), "daabort0", "vault")))
     tool("dec", p, "Bash", {"command": "git restore --source=feat vault/overview.md"})
@@ -5453,18 +5496,6 @@ if run("da"):
     tool("deg", p, "Bash", {"command": "git checkout -q feat"})
     x = ask("deg", p)
     report("da", "(page changed on two branches) the version of this branch stays, the other is kept and said", "FEATTODO" in page(v, "todo.md") and "LEGACYEDIT" not in page(v, "todo.md") and "LEGACYEDIT" in sh(p, "cat .git/sealwiki/memory/vault/before/todo.md").stdout and "todo.md" in x, x[:300])
-
-    # something personal said inside a project
-    p, v = online("daperso")
-    ready("deh", p, v)
-    subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "UserPromptSubmit", "prompt": "Personal: we decide that my doctor is now Dr PERVENCHEX"}), capture_output=True, text=True, env=ENV)
-    mine_ = os.path.join(ENV["HOME"], "sealwiki-personal", "vault")
-    c_ = jadd(mine_, "Doctor", "Decision=Dr PERVENCHEX")
-    tool("deh", p, "Bash", {"command": c_})
-    report("da", "(something personal said inside a project) noted there, it is not asked again", not blocked(stop("deh", p)))
-    sw("close", "--seal", "--project", p, "--session", "none")
-    subprocess.run([sys.executable, "-I", os.path.join(BIN, "hook.py"), "session_log"], input=json.dumps({"session_id": "deh", "cwd": p, "hook_event_name": "SessionEnd"}), capture_output=True, text=True, env=ENV)
-    report("da", "(something personal said inside a project) it goes to the personal memory only", "PERVENCHEX" in page(mine_, "log.md") and "PERVENCHEX" not in page(v, "log.md"), page(v, "log.md")[-500:])
 
     p, v = online("dapull", old=True)
     sh(p, "git push -q --no-verify origin main")

@@ -7,7 +7,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import textwrap
 
 BIN = os.path.dirname(os.path.abspath(__file__))
@@ -62,15 +61,6 @@ def _clean(text):
     return " ".join("".join(" " if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in text).split())
 
 
-# left in the project when something goes to the personal memory: nothing leaves without a trace
-TRACE = "[demande personnelle : gardée dans la mémoire personnelle]"
-
-
-def _lines(text):
-    """The same, line by line: a new line ends what was said on the one before."""
-    return "\n".join(_clean(line) for line in text.splitlines())
-
-
 def _is_request(text):
     """True when a prompt text is a request of the user (non-empty, no harness marker)."""
     stripped = text.strip()
@@ -94,15 +84,22 @@ def _vault_at(path, seen):
     return seen[path]
 
 
-def _noted(obj):
-    """The text of a note: title and fields."""
-    import r1_rules
-    try:
-        fields = json.loads(obj.get("input") or "")
-        command = fields.get("command") if isinstance(fields, dict) else ""
-    except ValueError:
-        command = ""
-    return r1_rules.entry_named(obj, command or "") or ""
+CD = re.compile(r"""(?:^|[\n;&|(])\s*(?:cd|pushd)\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|()<>"']+))""")
+
+
+def _reached(fields, cwd):
+    """The folders a command works in without a full path: the one it starts in, those it goes to with "cd dev/shop",
+    and "dev/shop/a.py" (0.6.2)."""
+    command = fields.get("command") if isinstance(fields, dict) else None
+    if not isinstance(command, str) or not isinstance(cwd, str) or not os.path.isabs(cwd):
+        return []
+    out, here = [cwd], cwd
+    for groups in CD.findall(command):
+        here = os.path.normpath(os.path.join(here, os.path.expanduser(next(g for g in groups if g))))
+        out.append(here)
+    words = [w for w in re.split(r"[\s\"';|&()<>=,`]+", command) if "/" in w and not w.startswith(("/", "~", "$", "-"))]
+    out += [os.path.join(cwd, w) for w in words[:200]]
+    return [path for path in out if os.path.exists(path)]
 
 
 def _touched(obj, seen, projects):
@@ -133,6 +130,7 @@ def _touched(obj, seen, projects):
                          [m[1] for m in QUOTED.findall(value)])
     # the path of sealwiki itself, in every journal_add call, is not the project worked on
     named = {_vault_at(path, seen) for path in paths if path.count("/") > 1 and not os.path.realpath(path).startswith(os.path.realpath(BIN) + os.sep)}
+    named |= {_vault_at(path, seen) for path in _reached(fields, obj.get("cwd"))}
     for root, vault in projects:  # a folder with a space in its name is cut by the pattern above
         if " " in root and root in raw:
             named.add(vault)
@@ -164,19 +162,24 @@ def _lives(session):
 
 def owned_requests(session):
     """[(seq, text, set of vaults)] of a session, oldest first: one vault per project, nothing else in it (2026-12-24,
-    0.5.9). A request said inside a project belongs to it. Said outside any project, it belongs to the project its own
+    0.5.9). A request said inside a project belongs to it, whatever it is about (0.6.2: nothing is sorted). Said outside any project, it belongs to the project its own
     turn wrote to, or else to the only one its turn worked with; otherwise it is personal."""
     import personal
     import projets_connus
     projects = [(p["root"], os.path.realpath(p["vault"])) for p in projets_connus.known() if p.get("vault")]
-    notes = {}  # place of a turn in the list -> what it noted in the personal memory
     mine, seen, turns = os.path.realpath(personal.vault()), {}, []
     lives = _lives(session)
+    opened = []  # the folder the session was opened in
 
     def where(obj):
         """(memory of the folder, written memories, named memories, said nowhere)"""
         cwd = obj.get("cwd")
-        place = _vault_at(cwd, seen) if isinstance(cwd, str) and os.path.isdir(cwd) else ""
+        place = ""
+        if isinstance(cwd, str) and os.path.isdir(cwd):
+            if (cwd,) not in seen:
+                found = personal.place(cwd, opened[0] if opened else "")
+                seen[(cwd,)] = os.path.realpath(found) if found else ""
+            place = seen[(cwd,)]
         if not place and obj.get("vault"):
             # the folder is gone (deleted worktree, renamed project): its memory was noted then
             place = os.path.realpath(projets_connus.moved_to(obj["vault"]))
@@ -195,6 +198,8 @@ def owned_requests(session):
             continue
         if not isinstance(obj, dict):
             continue
+        if not opened and isinstance(obj.get("cwd"), str):
+            opened.append(obj["cwd"])
         for question, answer in obj.get("answers") or ():
             # what the user answers to a question belongs to the same turn, and to the same project
             if isinstance(obj.get("seq"), int) and answer.strip():
@@ -202,26 +207,18 @@ def owned_requests(session):
                 turns.append((obj["seq"], _clean("(à la question « " + question + " ») " + answer if question else answer)) + last[2:])
                 SAID[(session, obj["seq"])] = str(obj.get("ts") or "")[:16].replace("T", " ")
         if obj.get("event") != "prompt":
-            if turns and (turns[-1][2] == "" or os.path.basename(personal.root()) in str(obj.get("input"))):
+            if turns and turns[-1][2] == "":
                 wrote, named = _touched(obj, seen, projects)
-                if mine in wrote:
-                    notes[len(turns) - 1] = notes.get(len(turns) - 1, "") + " " + _noted(obj)
                 turns[-1][3].update(wrote)
                 turns[-1][4].update(named)
             continue
         seq, body, cwd = obj.get("seq"), obj.get("text"), obj.get("cwd")
         if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(body, str) or not _is_request(body):
             continue
-        turns.append((seq, _lines(body)) + where(obj))
+        turns.append((seq, _clean(body)) + where(obj))
         SAID[(session, seq)] = str(obj.get("ts") or "")[:16].replace("T", " ")
     out = []
-    for rank, (seq, body, place, wrote, named, nowhere) in enumerate(turns):
-        if place and place != mine and notes.get(rank):  # said in a project, and partly noted in the personal memory
-            here, own = personal.share(body, notes[rank])
-            if own:
-                out.append((seq, _clean(own), {mine}))
-                out.append((seq, _clean(here + " " + TRACE), {place}))
-                continue
+    for seq, body, place, wrote, named, nowhere in turns:
         if place:
             owners = {place}
         elif mine in wrote:
@@ -234,7 +231,7 @@ def owned_requests(session):
             owners = named
         else:
             owners = set() if nowhere else {mine}
-        out.append((seq, _clean(body), owners))
+        out.append((seq, body, owners))
     return out
 
 
@@ -296,33 +293,50 @@ def _written_until(log_text):
 
 
 FAILED = set()  # sessions whose requests could not be written this time
+BUSY = set()  # memories found busy by this process: waited for once, not once per session
+
+
+class _Busy(OSError):
+    """Another process still holds the lock."""
 
 
 class _Lock:
     """One process at a time for "read what is written, then add": the hooks of a start-up run together and wrote the
-    same requests twice (2026-12-24, 0.5.9). Waits 10 seconds at most."""
+    same requests twice (2026-12-24, 0.5.9). Never entered without the lock (0.6.2): past `wait` seconds, _Busy."""
 
-    def __init__(self, name):
-        import hashlib
-        self.path = os.path.join(tempfile.gettempdir(), "sealwiki-r-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16] + ".lock")
+    def __init__(self, name, wait=10):
+        import journal_add
+        self.wait = wait
+        self.path = journal_add.lock_path("sealwiki-r-", name)
 
     def __enter__(self):
         import fcntl
         import time
         self.handle = open(self.path, "a+", encoding="utf-8")
-        for _ in range(200):
+        end = time.monotonic() + self.wait
+        while True:
             try:
                 fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
+                return self.handle
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    self.handle.close()
+                    raise _Busy("sealwiki: another window is still writing here")
                 time.sleep(0.05)
-        return self.handle
 
     def __exit__(self, *_exc):
         self.handle.close()
 
 
 def catch_up(cwd, session):
+    """_catch_up(), left to the window already doing it when that one takes long."""
+    try:
+        _catch_up(cwd, session)
+    except _Busy:
+        pass
+
+
+def _catch_up(cwd, session):
     """At start-up, before anything is shown: the requests of the sessions that died reach their memories. The hooks
     of one start-up all call it: the first one works, the others wait for it and find it done."""
     import time
@@ -355,16 +369,23 @@ def catch_up(cwd, session):
         handle.write(session + "\n" + str(time.time()))
 
 
-def record(project, sessions=None, vault=None):
-    """_record() alone on its memory."""
+def record(project, sessions=None, vault=None, wait=10):
+    """_record() alone on its memory. A memory still busy after `wait` seconds is said in FAILED: these requests are
+    in the session journal, and the next start takes them again."""
     vault = vault or vault_locate.resolve(os.path.abspath(project))[1]
     if not vault:
         return 0
-    with _Lock(os.path.realpath(vault)):
-        return _record(project, sessions, vault)
+    place = os.path.realpath(vault)
+    try:
+        with _Lock(place, 0 if place in BUSY else wait) as held:
+            return _record(project, sessions, vault, held)
+    except _Busy:
+        BUSY.add(place)
+        FAILED.update(sessions or ["?"])
+        return 0
 
 
-def _record(project, sessions=None, vault=None):
+def _record(project, sessions=None, vault=None, held=None):
     """Append one requests entry per session of project holding new user requests.
     `sessions` (2026-12-11, lot 52): an explicit list of session ids — only those sessions
     are recorded, whatever the age of their journal (the SessionEnd hook and start-up pass
@@ -406,7 +427,8 @@ def _record(project, sessions=None, vault=None):
                  "--field", FIELD_UNTIL + "=" + str(last_seq),
                  "--field", FIELD_SAID + "=" + (SAID.get((session, last_seq)) or "?"),
                  "--field", FIELD_TEXTS + "=" + joined],
-                capture_output=True, text=True)
+                capture_output=True, text=True,
+                pass_fds=(held.fileno(),) if held else ())  # killed here, the lock lasts until that entry is written
             if proc.returncode != 0:
                 FAILED.add(session)
                 break  # the rest is taken again at the next recording: nothing is skipped
@@ -467,7 +489,7 @@ def follow(old_vaults, vault):
         except OSError:
             continue
         if any(json.dumps(old, ensure_ascii=False) in text for old in old_vaults):
-            record(os.path.dirname(vault), [os.path.splitext(os.path.basename(path))[0]], vault)
+            record(os.path.dirname(vault), [os.path.splitext(os.path.basename(path))[0]], vault, wait=60)
 
 
 def file_session(session):
