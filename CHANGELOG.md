@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.0 — unreleased
+- **The bridge: one notepad shared by all your projects.** A plain file on your computer, `~/sealwiki-bridge/notes.md`. Say "note in the bridge that..." from any project: every project sees it at its next start. What several projects need to know, a list, a problem to fix elsewhere. Correct or erase a line like in any notepad. It never goes into git.
+
 ## 0.6.2 — 2026-12-29
 - **The place decides.** What you say in a project stays in the memory of that project, even personal; what you say outside any project goes to the one project Claude worked on to answer, or else to your personal memory. sealwiki no longer tries to guess which half of a message is personal.
 - What you say or decide while Claude is in a repository cloned inside your project stays in that project.

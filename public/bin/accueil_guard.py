@@ -158,8 +158,9 @@ def broken_link(folder):
 
 
 def refused_memory(folder):
-    """True quand l'utilisateur a écrit lui-même « none » ou « aucune » dans .memoire, ici ou au-dessus."""
-    return _mark(folder)[1].lower() in AUCUNE
+    """True quand l'utilisateur a écrit lui-même « none » ou « aucune » dans .memoire, ici ou au-dessus. The bridge is a notepad, never a project (0.7.0)."""
+    import bridge
+    return _mark(folder)[1].lower() in AUCUNE or bridge.holds(folder)
 
 
 def attachable():
