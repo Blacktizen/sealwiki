@@ -15,6 +15,7 @@ if BIN not in sys.path:
 
 import entry_scope
 import session_log
+import bridge
 import vault_locate
 
 # 2026-12-09 (0.4.8 lot 27) : la cloture scellee enregistre les demandes de l'utilisateur,
@@ -114,6 +115,12 @@ def _touched(obj, seen, projects):
         fields = json.loads(raw)
     except ValueError:  # a very long input is kept cut in the session journal
         fields = {}
+    command = fields.get("command") if isinstance(fields, dict) else None
+    if isinstance(command, str) and ("public/bin/bridge.py" in raw or bridge.root() + os.sep in raw):
+        # a note in the bridge talks about any project: only the memory written beside it says where the work is (0.7.0)
+        import r1_rules
+        wrote = {os.path.realpath(v) for v in r1_rules.log_vaults(command, obj.get("cwd") or "")}
+        return wrote, wrote
     if obj.get("tool") in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         # the file written says where the work is, never what the text written in it talks about
         target = (fields.get("file_path") or fields.get("notebook_path")) if isinstance(fields, dict) else None
