@@ -15,6 +15,7 @@ if BIN not in sys.path:
 
 import entry_scope
 import session_log
+import bridge
 import vault_locate
 
 # 2026-12-09 (0.4.8 lot 27) : la cloture scellee enregistre les demandes de l'utilisateur,
@@ -102,10 +103,6 @@ def _reached(fields, cwd):
     return [path for path in out if os.path.exists(path)]
 
 
-# what is noted in the bridge: a quoted text (<<'END' ... END), or the words of the command
-BRIDGED = re.compile(r"""(public/bin/bridge\.py["']?)(?:[ \t]*<<-?[ \t]*["']?(\w+)["']?(.*)\n(?:.*\n)*?[ \t]*\2(?=\s|$)|(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+)+)""")
-
-
 def _touched(obj, seen, projects):
     """(vaults a call writes to, vaults it names)."""
     raw = obj.get("input")
@@ -118,11 +115,12 @@ def _touched(obj, seen, projects):
         fields = json.loads(raw)
     except ValueError:  # a very long input is kept cut in the session journal
         fields = {}
-    if "public/bin/bridge.py" in raw and isinstance(fields, dict) and isinstance(fields.get("command"), str):
-        # a note in the bridge talks about any project: its text never says where the work is (0.7.0)
-        fields["command"] = BRIDGED.sub(lambda m: m[1] + (m[3] or ""), fields["command"])
-        raw = json.dumps(fields, ensure_ascii=False)
-        paths = set(PATHS.findall(raw))
+    command = fields.get("command") if isinstance(fields, dict) else None
+    if isinstance(command, str) and ("public/bin/bridge.py" in raw or bridge.root() + os.sep in raw):
+        # a note in the bridge talks about any project: only the memory written beside it says where the work is (0.7.0)
+        import r1_rules
+        wrote = {os.path.realpath(v) for v in r1_rules.log_vaults(command, obj.get("cwd") or "")}
+        return wrote, wrote
     if obj.get("tool") in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         # the file written says where the work is, never what the text written in it talks about
         target = (fields.get("file_path") or fields.get("notebook_path")) if isinstance(fields, dict) else None

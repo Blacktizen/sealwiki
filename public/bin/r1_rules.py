@@ -779,6 +779,9 @@ def counts_as_write(path, cwd):
         return False
     if ".sealwiki" in normalized.split("/")[:-1]:
         return False
+    import bridge
+    if bridge.holds(full):  # writing in the notepad is already a note (0.7.0)
+        return False
     if os.path.basename(full) in ("overview.md", "todo.md") and os.path.isfile(full) and os.path.getsize(full):
         # 2026-12-24 (0.5.9): these two pages ARE the memory; an entry saying they were written adds nothing to it
         import vault_locate

@@ -5598,7 +5598,8 @@ if run("db"):
     tool("db2", b_, "Bash", {"command": here + "\necho x > beside.py"})
     s = stop("db2", b_)
     report("db", "a file written after such a note is still asked for", blocked(s) and "beside.py" in s, s[:300])
-    for k, cmd in enumerate((BRIDGE + ' "MYNOTE the file ' + b_ + '/index.html is late"', BRIDGE + " <<'END'\nMYNOTE " + b_ + "/index.html is late\nEND")):
+    for k, cmd in enumerate((BRIDGE + ' "MYNOTE the file ' + b_ + '/index.html is late"', BRIDGE + " <<'END'\nMYNOTE " + b_ + "/index.html is late\nEND",
+                             'echo "see ' + b_ + '/z.txt" | ' + BRIDGE, "sed -i.bak 's#" + b_ + "/index.html#x#' ~/sealwiki-bridge/notes.md")):
         ses = "db6%d" % k
         start(ses, HOME)
         prompt(ses, HOME, "MYDOCTOR%d said to rest, note in the bridge that the site is late" % k)
@@ -5610,10 +5611,20 @@ if run("db"):
     ses = "db7"
     start(ses, HOME)
     prompt(ses, HOME, "WORKED there and noted")
-    tool(ses, HOME, "Bash", {"command": BRIDGE + ' "x" && cat ' + b_ + "/z.txt"})
+    tool(ses, HOME, "Bash", {"command": BRIDGE + ' "x" && ' + jadd(vb, "beside a note", "Decision=done")})
     stop(ses, HOME)
     fire("SessionEnd", {"session_id": ses, "cwd": HOME, "hook_event_name": "SessionEnd", "reason": "exit", "transcript_path": ""}, HOME)
     report("db", "the work beside a note still says which project", "WORKED there" in page(vb, "log.md"), page(vb, "log.md")[-300:])
+    gone = os.path.join(BANC, "gone")
+    os.makedirs(gone)
+    subprocess.run("rmdir " + gone + "; " + BRIDGE + " '--- 👍'", shell=True, cwd=gone, env=ENV)
+    report("db", "a note is kept from an erased folder, whatever its text", "] --- 👍" in reads(), reads()[-200:])
+    ENV["SEALWIKI_BRIDGE"] = os.path.join(a_, "notepad")
+    ready("db9", a_, va)
+    tool("db9", a_, "Bash", {"command": BRIDGE + ' "inside a project"'})
+    s = stop("db9", a_)
+    del ENV["SEALWIKI_BRIDGE"]
+    report("db", "(notepad placed in a project) a note asks for nothing", not blocked(s) and "inside a project" in open(os.path.join(a_, "notepad", "notes.md")).read(), s[:300])
     os.remove(os.path.join(HOME, "sealwiki-bridge", ".gitignore"))
     open(os.path.join(HOME, "sealwiki-bridge", "mine.md"), "w").write("x")
     subprocess.run(["git", "init", "-q", HOME], env=ENV)
