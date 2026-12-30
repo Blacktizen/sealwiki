@@ -102,6 +102,10 @@ def _reached(fields, cwd):
     return [path for path in out if os.path.exists(path)]
 
 
+# what is noted in the bridge: a quoted text (<<'END' ... END), or the words of the command
+BRIDGED = re.compile(r"""(public/bin/bridge\.py["']?)(?:[ \t]*<<-?[ \t]*["']?(\w+)["']?(.*)\n(?:.*\n)*?[ \t]*\2(?=\s|$)|(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+)+)""")
+
+
 def _touched(obj, seen, projects):
     """(vaults a call writes to, vaults it names)."""
     raw = obj.get("input")
@@ -114,6 +118,11 @@ def _touched(obj, seen, projects):
         fields = json.loads(raw)
     except ValueError:  # a very long input is kept cut in the session journal
         fields = {}
+    if "public/bin/bridge.py" in raw and isinstance(fields, dict) and isinstance(fields.get("command"), str):
+        # a note in the bridge talks about any project: its text never says where the work is (0.7.0)
+        fields["command"] = BRIDGED.sub(lambda m: m[1] + (m[3] or ""), fields["command"])
+        raw = json.dumps(fields, ensure_ascii=False)
+        paths = set(PATHS.findall(raw))
     if obj.get("tool") in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         # the file written says where the work is, never what the text written in it talks about
         target = (fields.get("file_path") or fields.get("notebook_path")) if isinstance(fields, dict) else None

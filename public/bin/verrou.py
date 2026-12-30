@@ -66,13 +66,27 @@ def clear_read(vault, session):
 ALIVE_MINUTES = 30
 
 
+CWD = re.compile(rb'"cwd":\s*("(?:[^"\\]|\\.)*")')
+
+
+def _worked_in(path, root):
+    """True if a session may have worked in this project: its folders alone are read, not each of its events. Every
+    start reads every session ever kept, and was slower each month (0.7.0)."""
+    try:
+        with open(path, "rb") as handle:
+            found = set(CWD.findall(handle.read()))
+        return any(vault_locate.resolve(folder)[0] == root for folder in map(json.loads, found) if folder)
+    except (OSError, ValueError):
+        return True  # in doubt, the whole session is read, as before
+
+
 def sessions_of(root, current):
     sroot = session_log.sessions_root()
     pattern = os.path.join(sroot, "*", "*.jsonl")
     candidates = []
     for p in glob.glob(pattern):
         name = os.path.splitext(os.path.basename(p))[0]
-        if name == current:
+        if name == current or not _worked_in(p, root):
             continue
         entries = r1_guard.load_entries(name)
         if any(
@@ -161,6 +175,9 @@ def _cmd_start():
         import accueil_guard
         import local_only
         import memory_copy
+        home = os.environ.get("SEALWIKI_HOME") or os.path.expanduser("~/.sealwiki")
+        if os.path.isdir(home):
+            local_only.hide(home)  # a home folder kept in git never takes the session journals along (0.7.0)
         memory_copy.sync(cwd, full=True)
         local_only.arm(cwd)
         local_only.arm_known()
