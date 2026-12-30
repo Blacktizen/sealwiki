@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 — unreleased
+## 0.7.0 — 2026-12-30
 - **The bridge: one notepad shared by all your projects.** A plain file on your computer, `~/sealwiki-bridge/notes.md`. Say "note in the bridge that..." from any project: every project sees it at its next start. What several projects need to know, a list, a problem to fix elsewhere. Correct or erase a line like in any notepad. It never goes into git.
 - A project opens faster when many past sessions are kept: only the folders of the others are read.
 - In a home folder kept in git, the session journals (`~/.sealwiki`) no longer go into git.
