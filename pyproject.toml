@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sealwiki"
 version = "0.7.0"
-description = "Sealed Markdown+Git memory for Claude Code: append-only journal, end-of-turn check, resume at start."
+description = "Project memory for Claude Code: every change and decision in a sealed Markdown journal, on your computer only."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

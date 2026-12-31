@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 430" width="860" height="430" role="img" aria-label="sealwiki demo: start banner, R1 blocks a commit without a journal entry, the entry is written, a tampered journal is detected">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 430" width="860" height="430" role="img" aria-label="sealwiki example: a decision made on Monday is recalled, with its reason, in a new session on Thursday">
   <style>
     .bg { fill: #0d1117; }
     .bar { fill: #161b22; }
@@ -21,19 +21,16 @@
   <circle cx="20" cy="16" r="6" fill="#f85149"/><circle cx="40" cy="16" r="6" fill="#d29922"/><circle cx="60" cy="16" r="6" fill="#3fb950"/>
   <text x="430" y="21" text-anchor="middle" class="dim">claude — ~/code/demo-app</text>
 
-  <g class="l s1"><text x="20" y="62"><tspan class="dim">$</tspan> claude</text></g>
-  <g class="l s2"><text x="20" y="88">➡️ 🦭 sealwiki 0.5.9 <tspan class="ok">is on ✅ up to date</tspan></text></g>
-  <g class="l s3"><text x="20" y="110" class="warn">➡️ say “close” to save to the project memory</text></g>
-
-  <g class="l s4"><text x="20" y="146"><tspan class="you">&gt;</tspan> add notes.py and commit it</text></g>
-  <g class="l s5"><text x="20" y="170"><tspan class="dim">●</tspan> Bash  git commit -m "add notes.py"   <tspan class="dim">[main 3f2a1c0]</tspan></text></g>
-  <g class="l s6"><text x="20" y="194" class="bad">✖ R1 MISSING: 1 gesture(s) without a log entry: git commit -m "add notes.py"</text></g>
-  <g class="l s7"><text x="20" y="218"><tspan class="dim">●</tspan> journal_add  title="commit 3f2a1c0: add notes.py"  Files=notes.py</text></g>
-  <g class="l s8"><text x="20" y="242" class="ok">✔ entry 3 appended — chain intact, turn done</text></g>
-
-  <g class="l s9"><text x="20" y="282" class="dim"># later, someone edits an old decision by hand…</text></g>
-  <g class="l s10"><text x="20" y="306"><tspan class="dim">$</tspan> sed -i 's/SQLite file/PostgreSQL file/' vault/log.md</text></g>
-  <g class="l s11"><text x="20" y="330"><tspan class="dim">$</tspan> python3 tools/verify_log.py vault/log.md</text></g>
-  <g class="l s12"><text x="20" y="354" class="bad">BROKEN entry 2 was rewritten (## [2026-12-01 10:12] Storage: SQLite, not PostgreSQL)</text></g>
-  <g class="l s12"><text x="20" y="390" class="dim">No database. No model call. No telemetry. Just Markdown, Git and SHA-256.</text></g>
+  <g class="l s1"><text x="20" y="62" xml:space="preserve" class="dim">Monday</text></g>
+  <g class="l s2"><text x="20" y="88" xml:space="preserve" class="you">&gt; let&#x27;s go with SQLite: single user, no server to run</text></g>
+  <g class="l s3"><text x="20" y="114" xml:space="preserve">● Noted: SQLite, because there is one user and no server to run.</text></g>
+  <g class="l s4"><text x="20" y="140" xml:space="preserve" class="you">&gt; close</text></g>
+  <g class="l s5"><text x="20" y="166" xml:space="preserve" class="ok">✔ Session saved to the project memory</text></g>
+  <g class="l s6"><text x="20" y="208" xml:space="preserve" class="dim">Thursday, a new session</text></g>
+  <g class="l s7"><text x="20" y="234" xml:space="preserve">➡️ 🦭 sealwiki 0.7.0 is on ✅ up to date</text></g>
+  <g class="l s8"><text x="20" y="260" xml:space="preserve">➡️ say “close” to save to the project memory</text></g>
+  <g class="l s9"><text x="20" y="286" xml:space="preserve" class="you">&gt; where were we? and why SQLite again?</text></g>
+  <g class="l s10"><text x="20" y="312" xml:space="preserve">● Notes are stored in SQLite. You chose it on Monday: single user,</text></g>
+  <g class="l s11"><text x="20" y="338" xml:space="preserve">  no server to run. Left to do: the export to CSV.</text></g>
+  <g class="l s12"><text x="20" y="380" xml:space="preserve" class="ok">On your computer only. Plain Markdown. Zero dependencies.</text></g>
 </svg>
